@@ -89,7 +89,14 @@ export const shareSourceId = (): string | null => (share ? shareSource : null);
 /** Transmissão feita pelo app Android: o vídeo sai por uma conexão nativa, fora desta página. */
 let nativeShare: { names: string[] } | null = null;
 let nativeWaiting: { resolve: () => void; reject: (e: Error) => void } | null = null;
-let retries = 0;
+/** Tentativas seguidas de refazer a conexão de mídia; zera quando ela volta a ficar boa. */
+let connRetries = 0;
+/** Tentativas seguidas de puxar faixas que ainda não estavam prontas. */
+let pullRetries = 0;
+let restartTimer: ReturnType<typeof setTimeout> | undefined;
+let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
+/** Remetente da faixa do microfone na chamada atual (para trocar a faixa sem renegociar). */
+let micSender: RTCRtpSender | null = null;
 let queue: Promise<void> = Promise.resolve();
 
 const pulled = new Map<string, Pulled>();
@@ -97,7 +104,27 @@ const byMid = new Map<string, Pulled>();
 const audioEls = new Map<string, HTMLAudioElement>();
 const screenStreams = new Map<string, MediaStream>();
 
-const sfu = (action: string, body?: unknown) => request<any>('voice.sfu', { action, body });
+const sfu = (action: string, body?: unknown) => (fakeSfuOn() ? fakeSfu(action, body) : request<any>('voice.sfu', { action, body }));
+
+// Só em desenvolvimento: um "servidor de voz" de mentira dentro da própria página, para testar o
+// caminho do microfone (publicar, trocar de faixa, reconectar) sem depender do serviço de verdade.
+const fakeSfuOn = (): boolean => import.meta.env.DEV && Boolean(localStorage.getItem('concord.fakeSfu'));
+let fakePeer: RTCPeerConnection | null = null;
+async function fakeSfu(action: string, body: any): Promise<any> {
+  if (action === 'session') {
+    fakePeer?.close();
+    fakePeer = new RTCPeerConnection();
+    (window as any).__fakeSfu = fakePeer;
+    return { sessionId: `fake-${Date.now()}` };
+  }
+  if (action === 'tracks' && body?.sessionDescription && fakePeer) {
+    await fakePeer.setRemoteDescription(body.sessionDescription);
+    await fakePeer.setLocalDescription(await fakePeer.createAnswer());
+    await waitIce(fakePeer);
+    return { sessionDescription: { type: 'answer', sdp: fakePeer.localDescription!.sdp }, tracks: body.tracks };
+  }
+  return { tracks: [] };
+}
 const bump = () => patch({ mediaRev: getState().mediaRev + 1 });
 
 /** Enfileira uma operação: o SFU exige uma negociação por vez em cada sessão. */
@@ -143,17 +170,44 @@ let pttDown = false;
 let localOpen = false;
 const levelListeners = new Set<(level: number, open: boolean) => void>();
 
-function openRaw(): Promise<MediaStream> {
-  if (import.meta.env.DEV && localStorage.getItem('concord.fakeMedia')) return Promise.resolve(fakeAudio());
+/** O sistema ou o navegador negou o microfone: não adianta insistir sozinho (e na web isso reabriria o pedido). */
+let micDenied = false;
+
+async function openRaw(): Promise<MediaStream> {
+  if (import.meta.env.DEV && localStorage.getItem('concord.failMic')) throw new DOMException('teste', 'NotFoundError');
+  if (import.meta.env.DEV && localStorage.getItem('concord.fakeMedia')) return fakeAudio();
   const s = getState().settings;
-  return navigator.mediaDevices.getUserMedia({
-    audio: {
-      deviceId: s.inputDeviceId !== 'default' ? { exact: s.inputDeviceId } : undefined,
-      echoCancellation: s.echoCancellation,
-      noiseSuppression: s.noiseSuppression,
-      autoGainControl: s.autoGain,
-    },
-  });
+  const base = { echoCancellation: s.echoCancellation, noiseSuppression: s.noiseSuppression, autoGainControl: s.autoGain };
+  const open = async (audio: MediaTrackConstraints) => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio });
+    micDenied = false;
+    return stream;
+  };
+  try {
+    return await open({ ...base, deviceId: s.inputDeviceId !== 'default' ? { exact: s.inputDeviceId } : undefined });
+  } catch (e) {
+    const name = (e as DOMException)?.name;
+    if (name === 'NotAllowedError' || name === 'SecurityError') {
+      micDenied = true;
+      throw e;
+    }
+    // O aparelho escolhido sumiu (fone desconectado) ou recusou os ajustes: cai para o padrão do sistema.
+    console.warn('[voz] microfone escolhido indisponível, usando o padrão', e);
+    try {
+      return await open(base);
+    } catch {
+      return await open({});
+    }
+  }
+}
+
+/** A faixa do aparelho morreu (desconectado, driver reiniciado): reabre sem a pessoa precisar sair da sala. */
+function watchRaw(raw: MediaStream): void {
+  for (const t of raw.getAudioTracks()) {
+    t.addEventListener('ended', () => {
+      if (input?.raw === raw) void replaceRaw();
+    });
+  }
 }
 
 function postGate(): void {
@@ -182,6 +236,7 @@ async function buildInput(): Promise<Input> {
   if (gate) {
     vol.connect(gate).connect(dest);
     gate.port.onmessage = (e) => {
+      lastGate = Date.now();
       const { level, open } = e.data as { level: number; open: boolean };
       for (const l of levelListeners) l(level, open);
       if (open !== localOpen) {
@@ -193,6 +248,8 @@ async function buildInput(): Promise<Input> {
     vol.connect(dest);
   }
   input = { ctx, raw, source, vol, gate, dest };
+  lastGate = Date.now();
+  watchRaw(raw);
   postGate();
   return input;
 }
@@ -225,10 +282,19 @@ function closeInput(): void {
   void cur.ctx.close().catch(() => undefined);
 }
 
+let replacing = false;
+let replaceAgain = false;
+
 /** Troca o aparelho (ou o tratamento de ruído) mantendo a mesma faixa enviada. */
 async function replaceRaw(): Promise<void> {
   const cur = input;
-  if (!cur) return;
+  // Sem microfone aberto (falhou ao entrar na sala): tenta abrir agora.
+  if (!cur) return void ensureMic();
+  if (replacing) {
+    replaceAgain = true;
+    return;
+  }
+  replacing = true;
   try {
     const raw = await openRaw();
     if (input !== cur) return raw.getTracks().forEach((t) => t.stop());
@@ -237,11 +303,97 @@ async function replaceRaw(): Promise<void> {
     cur.raw = raw;
     cur.source = cur.ctx.createMediaStreamSource(raw);
     cur.source.connect(cur.vol);
+    watchRaw(raw);
     patch({ micError: false });
   } catch {
     patch({ micError: true });
+  } finally {
+    replacing = false;
+    if (replaceAgain) {
+      replaceAgain = false;
+      void replaceRaw();
+    }
   }
 }
+
+/**
+ * Garante que, estando numa sala, o microfone está aberto e ligado à chamada.
+ * Cobre: microfone que falhou ao entrar, aparelho trocado e áudio reconstruído depois de travar.
+ */
+let ensuring = false;
+async function ensureMic(): Promise<void> {
+  if (ensuring || !pc || !channelId) return;
+  ensuring = true;
+  const g = gen;
+  try {
+    const inp = await acquireInput('voice');
+    if (g !== gen || !pc) return;
+    const track = inp.dest.stream.getAudioTracks()[0];
+    track.enabled = !getState().myVoice?.muted;
+    if (micSender) {
+      if (micSender.track !== track) await micSender.replaceTrack(track);
+    } else {
+      await enqueue(async (g2) => {
+        if (pc && !micSender) await publishMic(pc, g2);
+      });
+    }
+    const me = getState().me;
+    if (me && !inp.gate) watchLevel(me.id, inp.dest.stream, true);
+    patch({ micError: false });
+  } catch {
+    patch({ micError: true });
+  } finally {
+    ensuring = false;
+  }
+}
+
+// Vigia do microfone: o áudio do sistema pode parar sem avisar (aparelho removido, áudio suspenso,
+// motor de áudio travado). A cada 2 s confere e conserta sozinho, sem a pessoa sair da sala.
+let lastGate = 0;
+let lastTick = Date.now();
+let lastFix = 0;
+setInterval(() => {
+  const now = Date.now();
+  const gap = now - lastTick;
+  lastTick = now;
+  // A página ficou congelada (celular em segundo plano, PC em suspensão): os tempos não valem.
+  if (gap > 6000) {
+    lastGate = now;
+    return;
+  }
+  const cur = input;
+  if (!cur) {
+    // Na sala, sem microfone: tenta de novo de tempos em tempos (menos quando foi negado pelo sistema).
+    if (pc && channelId && !inputBuilding && !micDenied && now - lastFix > 5000) {
+      lastFix = now;
+      void ensureMic();
+    }
+    return;
+  }
+  if (cur.ctx.state !== 'running') void cur.ctx.resume().catch(() => undefined);
+  if (now - lastFix < 5000) return;
+  if (cur.raw.getAudioTracks().every((t) => t.readyState === 'ended')) {
+    lastFix = now;
+    void replaceRaw();
+  } else if (cur.ctx.state === 'closed' || (cur.gate && cur.ctx.state === 'running' && now - lastGate > 5000)) {
+    // O portão parou de responder: o motor de áudio travou. Reconstrói tudo e religa na chamada.
+    lastFix = now;
+    console.warn('[voz] áudio do microfone travou; reconstruindo');
+    closeInput();
+    if (inputUsers.preview) void acquireInput('preview').catch(() => patch({ micError: true }));
+    void ensureMic();
+  }
+}, 2000);
+
+// Fone conectado ou desconectado: reabre o microfone (o aparelho padrão pode ter mudado).
+let deviceTimer: ReturnType<typeof setTimeout> | undefined;
+navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+  clearTimeout(deviceTimer);
+  deviceTimer = setTimeout(() => {
+    micDenied = false;
+    if (input || (pc && channelId)) void replaceRaw();
+  }, 800);
+});
 
 export function startMicPreview(): Promise<unknown> {
   return acquireInput('preview').catch(() => patch({ micError: true }));
@@ -261,17 +413,60 @@ function micTrack(): MediaStreamTrack | null {
 // ------------------------------------------------------------------ entrar / sair
 
 function start(ch: string, isRetry = false): void {
-  const tries = retries;
+  const tries = connRetries;
   stop();
-  retries = isRetry ? tries : 0;
+  connRetries = isRetry ? tries : 0;
   const g = gen;
   channelId = ch;
   window.ConcordNative?.setInCall(true);
-  queue = setup(g).catch((e) => console.error('[voz] falha ao entrar', e));
+  queue = setup(g).catch((e) => {
+    console.error('[voz] falha ao entrar', e);
+    // Falha passageira (rede, servidor de voz): tenta de novo sozinho em vez de deixar a sala muda.
+    if (g === gen) scheduleRestart();
+  });
+}
+
+/** Refaz a conexão de mídia da sala atual, com espera crescente (1 s, 2 s, 4 s… até 15 s). */
+function scheduleRestart(): void {
+  if (restartTimer || !channelId) return;
+  const delay = Math.min(1000 * 2 ** connRetries++, 15000);
+  restartTimer = setTimeout(() => {
+    restartTimer = undefined;
+    const s = getState();
+    // Sem conexão com o servidor, quem religa a voz é a reconexão (ela entra na sala de novo).
+    if (channelId && s.status === 'ready' && s.myVoice?.channelId === channelId) start(channelId, true);
+  }, delay);
+}
+
+/** Envia o microfone para a chamada (primeira vez nesta conexão). */
+async function publishMic(conn: RTCPeerConnection, g: number): Promise<void> {
+  const track = micTrack();
+  if (!track || micSender) return;
+  track.enabled = !getState().myVoice?.muted;
+  const tr = conn.addTransceiver(track, { direction: 'sendonly' });
+  micSender = tr.sender;
+  try {
+    await conn.setLocalDescription(await conn.createOffer());
+    await waitIce(conn);
+    const res = await sfu('tracks', {
+      sessionDescription: { type: 'offer', sdp: conn.localDescription!.sdp },
+      tracks: [{ location: 'local', mid: tr.mid, trackName: 'mic' }],
+    });
+    if (g !== gen) return;
+    if (!res.sessionDescription || (res.tracks ?? []).some((t: any) => t.errorCode)) throw new Error('O servidor de voz recusou o microfone');
+    await conn.setRemoteDescription(res.sessionDescription);
+  } catch (e) {
+    if (conn === pc) micSender = null;
+    throw e;
+  }
+  // Sem o portão (worklet indisponível), mede o próprio microfone do jeito simples.
+  const me = getState().me;
+  if (me && input && !input.gate) watchLevel(me.id, input.dest.stream, true);
+  await publish();
 }
 
 async function setup(g: number): Promise<void> {
-  if (!getState().sfu) return;
+  if (!getState().sfu && !fakeSfuOn()) return;
   const { sessionId } = await sfu('session');
   if (g !== gen) return;
   mySid = sessionId;
@@ -280,40 +475,43 @@ async function setup(g: number): Promise<void> {
   pc = conn;
   conn.ontrack = onTrack;
   conn.onconnectionstatechange = () => {
-    if (conn !== pc || conn.connectionState !== 'failed') return;
-    // A conexão de mídia caiu: refaz tudo, no máximo algumas vezes seguidas.
-    if (retries++ < 3 && channelId) setTimeout(() => channelId && conn === pc && start(channelId, true), 1000);
+    if (conn !== pc) return;
+    const st = conn.connectionState;
+    clearTimeout(disconnectTimer);
+    disconnectTimer = undefined;
+    if (st === 'connected') connRetries = 0;
+    // A conexão de mídia caiu: refaz tudo, quantas vezes for preciso enquanto a pessoa estiver na sala.
+    else if (st === 'failed') scheduleRestart();
+    // "Desconectada" costuma voltar sozinha em instantes; se não voltar, não espera o tempo todo do navegador.
+    else if (st === 'disconnected') {
+      disconnectTimer = setTimeout(() => {
+        if (conn === pc && conn.connectionState === 'disconnected') scheduleRestart();
+      }, 7000);
+    }
   };
 
   try {
     await acquireInput('voice');
   } catch {
+    // Entra ouvindo; o vigia do microfone continua tentando abrir e liga na chamada quando conseguir.
     patch({ micError: true });
   }
   if (g !== gen) return;
 
-  const track = micTrack();
-  if (track) {
-    track.enabled = !getState().myVoice?.muted;
-    const tr = conn.addTransceiver(track, { direction: 'sendonly' });
-    await conn.setLocalDescription(await conn.createOffer());
-    await waitIce(conn);
-    const res = await sfu('tracks', {
-      sessionDescription: { type: 'offer', sdp: conn.localDescription!.sdp },
-      tracks: [{ location: 'local', mid: tr.mid, trackName: 'mic' }],
-    });
-    if (g !== gen) return;
-    await conn.setRemoteDescription(res.sessionDescription);
-    // Sem o portão (worklet indisponível), mede o próprio microfone do jeito simples.
-    const me = getState().me;
-    if (me && input && !input.gate) watchLevel(me.id, input.dest.stream, true);
-    await publish();
-  }
+  await publishMic(conn, g);
+  if (g !== gen) return;
   await syncNow(g);
 }
 
 function stop(): void {
   gen++;
+  clearTimeout(restartTimer);
+  restartTimer = undefined;
+  clearTimeout(disconnectTimer);
+  disconnectTimer = undefined;
+  micSender = null;
+  pullRetries = 0;
+  blocked.clear();
   for (const el of audioEls.values()) {
     el.pause();
     el.srcObject = null;
@@ -396,7 +594,11 @@ async function syncNow(g: number): Promise<void> {
       await sfu('renegotiate', { sessionDescription: { type: 'answer', sdp: conn.localDescription!.sdp } });
     }
     // A faixa pode ainda não estar pronta do lado de quem publica: tenta de novo em instantes.
-    if (failed && retries++ < 5) setTimeout(() => voiceHooks.sync(), 1500);
+    if (failed) {
+      if (pullRetries++ < 8) setTimeout(() => voiceHooks.sync(), 1500);
+    } else {
+      pullRetries = 0;
+    }
   }
 
   // Quem parou de transmitir sai da lista do que estou assistindo.
@@ -417,12 +619,34 @@ function onTrack(ev: RTCTrackEvent): void {
     el.autoplay = true;
     audioEls.set(item.key, el);
     applyFlags();
-    void el.play().catch(() => undefined);
+    void el.play().catch(() => {
+      // O navegador segurou o som até a pessoa tocar na página: libera no próximo clique ou tecla.
+      blocked.add(el);
+      armUnblock();
+    });
     if (item.trackName === 'mic') watchLevel(item.userId, stream, false);
   } else {
     screenStreams.set(item.userId, stream);
     bump();
   }
+}
+
+const blocked = new Set<HTMLAudioElement>();
+let unblockArmed = false;
+function armUnblock(): void {
+  if (unblockArmed) return;
+  unblockArmed = true;
+  const go = () => {
+    unblockArmed = false;
+    window.removeEventListener('pointerdown', go, true);
+    window.removeEventListener('keydown', go, true);
+    void audioCtx?.resume().catch(() => undefined);
+    void input?.ctx.resume().catch(() => undefined);
+    for (const el of blocked) void el.play().catch(() => undefined);
+    blocked.clear();
+  };
+  window.addEventListener('pointerdown', go, true);
+  window.addEventListener('keydown', go, true);
 }
 
 function drop(item: Pulled): void {
@@ -738,7 +962,16 @@ function fakeScreen(w: number, h: number, fps: number, audio: boolean): MediaStr
 
 voiceHooks.start = start;
 voiceHooks.stop = stop;
-voiceHooks.sync = () => void enqueue(syncNow);
+voiceHooks.sync = () =>
+  void enqueue(async (g) => {
+    try {
+      await syncNow(g);
+    } catch (e) {
+      // Falhou no meio (rede): sem isto a pessoa ficaria sem ouvir alguém até a próxima mudança na sala.
+      console.error('[voz] falha ao sincronizar', e);
+      if (g === gen && pullRetries++ < 8) setTimeout(() => voiceHooks.sync(), 2000);
+    }
+  });
 voiceHooks.flags = applyFlags;
 
 // Mesa de som: cada pessoa da sala toca o arquivo no próprio aparelho (não passa pelo microfone).
@@ -796,5 +1029,8 @@ configurePtt();
 
 if (import.meta.env.DEV) {
   // Só em desenvolvimento: permite inspecionar a conexão pelo console.
-  (window as any).__voice = { pc: () => pc, pulled, audioEls, screenStreams, share: () => share, input: () => input };
+  (window as any).__voice = {
+    pc: () => pc, pulled, audioEls, screenStreams, share: () => share, input: () => input,
+    micSender: () => micSender, restart: scheduleRestart, retries: () => connRetries,
+  };
 }

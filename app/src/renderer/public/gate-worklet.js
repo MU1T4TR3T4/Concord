@@ -18,7 +18,16 @@ class GateProcessor extends AudioWorkletProcessor {
   process(inputs, outputs) {
     const input = inputs[0];
     const output = outputs[0];
-    if (!input || !input[0]) return true;
+    if (!input || !input[0]) {
+      // Sem entrada (aparelho sendo trocado): continua dando sinal de vida para a interface.
+      if (++this.blocks >= 18) {
+        this.port.postMessage({ level: 0, open: false });
+        this.open = false;
+        this.blocks = 0;
+        this.peak = 0;
+      }
+      return true;
+    }
 
     const ch = input[0];
     let sum = 0;

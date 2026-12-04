@@ -226,6 +226,37 @@ function setupInvites(): void {
   });
 }
 
+// ------------------------------------------------------------------ chamar a atenção (treme a janela)
+
+let shaking = false;
+
+function setupNudge(): void {
+  ipcMain.handle('window:nudge', () => {
+    const w = win;
+    if (!w || w.isDestroyed() || shaking) return;
+    // Aparece sem roubar o foco de um jogo; o ícone pisca na barra de tarefas até a pessoa olhar.
+    if (w.isMinimized()) w.restore();
+    else if (!w.isVisible()) w.showInactive();
+    w.flashFrame(true);
+    w.once('focus', () => w.flashFrame(false));
+    // Maximizada ou em tela cheia não dá para mover: aí quem treme é o conteúdo (CSS).
+    if (w.isMaximized() || w.isFullScreen()) return;
+    const [x, y] = w.getPosition();
+    shaking = true;
+    let n = 0;
+    const timer = setInterval(() => {
+      if (w.isDestroyed()) { clearInterval(timer); shaking = false; return; }
+      if (++n > 22) {
+        clearInterval(timer);
+        shaking = false;
+        w.setPosition(x, y);
+        return;
+      }
+      w.setPosition(x + Math.round((Math.random() - 0.5) * 36), y + Math.round((Math.random() - 0.5) * 36));
+    }, 40);
+  });
+}
+
 // ------------------------------------------------------------------ janela
 
 function createWindow(): void {
@@ -278,6 +309,7 @@ if (!app.requestSingleInstanceLock()) {
     setupUpdater();
     setupInvites();
     setupControl();
+    setupNudge();
     createWindow();
   });
   app.on('will-quit', () => {

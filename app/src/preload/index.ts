@@ -31,6 +31,8 @@ contextBridge.exposeInMainWorld('concord', {
       ipcRenderer.on('control:ended', (_e, reason: string) => cb(reason));
     },
   },
+  /** Chamar a atenção: treme a janela do app e pisca o ícone na barra de tarefas. */
+  nudge: () => ipcRenderer.invoke('window:nudge'),
   update: {
     version: () => ipcRenderer.invoke('update:version'),
     check: () => ipcRenderer.invoke('update:check'),

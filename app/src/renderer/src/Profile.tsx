@@ -94,6 +94,7 @@ export function ProfileModal({ s, userId }: { s: State; userId: string }) {
           </button>
         )}
 
+        <EntrySound s={s} user={user} mine={mine} busy={busy} run={run} />
         {s.me!.admin && <AdminTools s={s} user={user} inCall={Boolean(room)} busy={busy} run={run} />}
         <button className="btn ghost" onClick={close}>Fechar</button>
       </div>
@@ -108,7 +109,8 @@ function AdminTools({ s, user, inCall, busy, run }: {
   const [confirmKick, setConfirmKick] = useState(false);
   const has = new Set(user.badges ?? []);
   const toggle = (id: string) => {
-    const next = has.has(id) ? [...has].filter((x) => x !== id) : [...has, id];
+    const rivals = new Set(BADGE_GROUPS.find((g) => g.exclusive && g.badges.some((b) => b.id === id))?.badges.map((b) => b.id));
+    const next = has.has(id) ? [...has].filter((x) => x !== id) : [...[...has].filter((x) => !rivals.has(x)), id];
     void run('admin.badges', { userId: user.id, badges: next });
   };
   const group = s.view.kind === 'group' ? s.groups.find((g) => g.id === (s.view as { groupId: string }).groupId) : undefined;
@@ -123,14 +125,13 @@ function AdminTools({ s, user, inCall, busy, run }: {
           <div className="badge-picker">
             {g.badges.map((b) => (
               <button key={b.id} type="button" disabled={busy} title={b.text}
-                className={`badge-chip${has.has(b.id) ? ' on' : ''}`} onClick={() => toggle(b.id)}>
+                className={`badge-chip${has.has(b.id) ? ' on' : ''}${b.level ? ` dirt lv${b.level}` : ''}`} onClick={() => toggle(b.id)}>
                 <span>{b.emoji}</span> {b.name}
               </button>
             ))}
           </div>
         </div>
       ))}
-      <EntrySound s={s} user={user} busy={busy} run={run} />
       {(inCall || canKick) && <div className="admin-sub">Ações</div>}
       {inCall && user.id !== s.me!.id && (
         <button className="btn danger wide" disabled={busy} onClick={() => void run('admin.voice.kick', { userId: user.id })}>
@@ -149,11 +150,15 @@ function AdminTools({ s, user, inCall, busy, run }: {
   );
 }
 
-/** Som que toca para a sala quando a pessoa entra em uma chamada. Só o admin define. */
-function EntrySound({ s, user, busy, run }: {
-  s: State; user: User; busy: boolean; run: (op: string, d: Record<string, unknown>) => Promise<void>;
+/**
+ * Som que toca para a sala quando a pessoa entra em uma chamada.
+ * Todo mundo escolhe o dos outros; ninguém escolhe o próprio.
+ */
+function EntrySound({ s, user, mine, busy, run }: {
+  s: State; user: User; mine: boolean; busy: boolean; run: (op: string, d: Record<string, unknown>) => Promise<void>;
 }) {
   const [pick, setPick] = useState('');
+  const [over, setOver] = useState(false);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const groupName = (id: string | null | undefined) => s.groups.find((g) => g.id === id)?.name ?? 'Grupo';
@@ -174,15 +179,38 @@ function EntrySound({ s, user, busy, run }: {
     setSending(false);
   }
 
+  if (mine) {
+    return (
+      <div className="entry-box">
+        <div className="admin-sub">🚪 Seu som de entrada</div>
+        <div className="entry-now">
+          {user.entrySound
+            ? <span className="grow ellipsis">{user.entrySound.emoji} {user.entrySound.name}</span>
+            : <span className="muted">Nenhum ainda.</span>}
+        </div>
+        <div className="muted small">Quem escolhe o seu som são os outros. Você escolhe o deles!</div>
+      </div>
+    );
+  }
+
   return (
-    <div>
-      <div className="admin-sub">Som de entrada</div>
+    <div className="entry-box">
+      <div className="admin-sub">🚪 Som de entrada de {user.displayName}</div>
       <div className="entry-now">
         {user.entrySound
           ? <><span className="grow ellipsis">{user.entrySound.emoji} {user.entrySound.name}</span>
-              <button type="button" className="btn ghost small" disabled={busy} onClick={() => void run('admin.entry.clear', { userId: user.id })}>Remover</button></>
+              <button type="button" className="btn ghost small" disabled={busy} onClick={() => void run('entry.clear', { userId: user.id })}>Remover</button></>
           : <span className="muted">Nenhum. Toca para a sala quando a pessoa entra em uma chamada.</span>}
       </div>
+      <label className={`entry-drop${over ? ' over' : ''}`}
+        onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e) => { e.preventDefault(); setOver(false); void upload(e.dataTransfer.files?.[0]); }}>
+        <b>{sending ? 'Enviando…' : 'Arraste um som aqui'}</b>
+        <span>ou clique para escolher um arquivo (até 10 s)</span>
+        <input type="file" accept="audio/*,video/webm,video/mp4,.mp3,.ogg,.wav,.m4a" hidden disabled={sending}
+          onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} />
+      </label>
       <div className="entry-row">
         <select value={pick} onChange={(e) => setPick(e.target.value)}>
           <option value="">Escolher um som que já existe…</option>
@@ -191,13 +219,8 @@ function EntrySound({ s, user, busy, run }: {
           ))}
         </select>
         <button type="button" className="btn primary small" disabled={busy || !pick}
-          onClick={() => { void run('admin.entry.set', { userId: user.id, soundId: pick }); setPick(''); }}>Definir</button>
+          onClick={() => { void run('entry.set', { userId: user.id, soundId: pick }); setPick(''); }}>Definir</button>
       </div>
-      <label className="btn ghost small entry-upload">
-        {sending ? 'Enviando…' : 'Enviar um som novo (até 10 s)'}
-        <input type="file" accept="audio/*,video/webm,video/mp4,.mp3,.ogg,.wav,.m4a" hidden disabled={sending}
-          onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} />
-      </label>
       {note && <div className="error">{note}</div>}
     </div>
   );

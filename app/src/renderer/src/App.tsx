@@ -594,6 +594,15 @@ function Chat({ s, channelId, title, icon, placeholder }: { s: State; channelId:
     return () => window.removeEventListener('focus', onFocus);
   }, [channelId]);
 
+  async function nudge() {
+    try {
+      await request('nudge', { channelId });
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
   async function send(e: FormEvent) {
     e.preventDefault();
     const content = text.trim();
@@ -637,6 +646,8 @@ function Chat({ s, channelId, title, icon, placeholder }: { s: State; channelId:
       {error && <div className="error inline">{error}</div>}
       <form className="composer" onSubmit={send}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} maxLength={2000} />
+        <button type="button" className="nudge-btn" onClick={() => void nudge()}
+          title="Chamar a atenção: treme a tela e toca um alarme em quem está nesta conversa">📳</button>
       </form>
     </>
   );

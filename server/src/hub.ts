@@ -70,10 +70,14 @@ export class Hub extends DurableObject<Env> {
   private lastEntry = new Map<string, number>();
   /** Último som tocado por usuário, para segurar quem aperta sem parar. */
   private lastSound = new Map<string, number>();
+  /** Último "chamar a atenção" de cada pessoa, para ninguém ficar tremendo a tela dos outros sem parar. */
+  private lastNudge = new Map<string, number>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    // Sinal de vida dos aplicativos: respondido sem acordar o servidor.
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
@@ -216,10 +220,8 @@ export class Hub extends DurableObject<Env> {
     if (data.byteLength > MAX_SOUND_BYTES) throw new Fail('Som grande demais (máximo 512 KB)');
 
     if (scope === 'entry') {
-      // Som de entrada: o admin escolhe para outra pessoa; fica guardado em nome dela.
-      this.requireAdmin(uid);
-      const target = this.user(String(url.searchParams.get('userId') ?? ''));
-      if (!target) throw new Fail('Usuário não encontrado');
+      // Som de entrada: qualquer um escolhe o dos outros, ninguém escolhe o próprio; fica guardado em nome da pessoa.
+      const target = this.entryTarget(uid, url.searchParams.get('userId'));
       this.sql.exec("DELETE FROM sounds WHERE scope = 'entry' AND owner_id = ?", target.id);
       this.sql.exec(
         'INSERT INTO sounds (id, scope, group_id, owner_id, name, emoji, mime, data, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -565,6 +567,23 @@ export class Hub extends DurableObject<Env> {
         this.sendTo(audience, 'msg.new', { ...m, author });
         return null;
       }
+      // Chamar a atenção: treme a tela e toca um som em quem está naquela conversa.
+      case 'nudge': {
+        const channelId = String(d.channelId ?? '');
+        const audience = this.textAudience(uid, channelId);
+        const now = Date.now();
+        const wait = 10_000 - (now - (this.lastNudge.get(uid) ?? 0));
+        if (wait > 0) throw new Fail(`Espere ${Math.ceil(wait / 1000)} s para chamar a atenção de novo`);
+        this.lastNudge.set(uid, now);
+        const content = '📳 Chamou a atenção!';
+        const m = { id: crypto.randomUUID(), channelId, userId: uid, content, createdAt: now };
+        this.sql.exec('INSERT INTO messages (id, channel_id, user_id, content, created_at) VALUES (?,?,?,?,?)',
+          m.id, channelId, uid, content, now);
+        const author = this.user(uid)!.displayName;
+        this.sendTo(audience, 'msg.new', { ...m, author });
+        this.sendTo(audience.filter((x) => x !== uid), 'nudge', { channelId, from: uid, author });
+        return null;
+      }
       case 'msg.history': {
         const channelId = String(d.channelId ?? '');
         this.textAudience(uid, channelId);
@@ -592,11 +611,16 @@ export class Hub extends DurableObject<Env> {
         this.pushUser(target.id, uid);
         return null;
       }
+      case 'entry.set':
       case 'admin.entry.set': {
-        this.requireAdmin(uid);
-        const target = this.user(String(d.userId ?? ''));
-        if (!target) throw new Fail('Usuário não encontrado');
-        const src = this.one('SELECT id FROM sounds WHERE id = ?', String(d.soundId ?? ''));
+        const target = this.entryTarget(uid, d.userId);
+        // Só vale um som que a pessoa enxerga: dos grupos dela ou dos sons pessoais dela.
+        const src = this.one(
+          `SELECT id FROM sounds WHERE id = ? AND (
+             (scope = 'user' AND owner_id = ?)
+             OR (scope = 'group' AND group_id IN (SELECT group_id FROM group_members WHERE user_id = ?)))`,
+          String(d.soundId ?? ''), uid, uid,
+        );
         if (!src) throw new Fail('Som não encontrado');
         // Guarda uma cópia: o som de entrada continua valendo mesmo que o original seja apagado.
         const id = crypto.randomUUID();
@@ -609,9 +633,9 @@ export class Hub extends DurableObject<Env> {
         this.pushUser(target.id, uid);
         return null;
       }
+      case 'entry.clear':
       case 'admin.entry.clear': {
-        this.requireAdmin(uid);
-        const target = String(d.userId ?? '');
+        const target = this.entryTarget(uid, d.userId).id;
         this.sql.exec("DELETE FROM sounds WHERE scope = 'entry' AND owner_id = ?", target);
         this.pushUser(target, uid);
         return null;
@@ -664,7 +688,7 @@ export class Hub extends DurableObject<Env> {
         let entrySound: string | null = null;
         const es = prev === ch.id ? null : this.one("SELECT id FROM sounds WHERE scope = 'entry' AND owner_id = ?", uid);
         const now = Date.now();
-        if (es && now - (this.lastEntry.get(uid) ?? 0) > 8000) {
+        if (es && now - (this.lastEntry.get(uid) ?? 0) > 20_000) {
           this.lastEntry.set(uid, now);
           entrySound = String(es.id);
           const others = this.sockets(ws).filter((x) => x.att.vc === ch.id).map((x) => x.att.uid);
@@ -868,6 +892,19 @@ export class Hub extends DurableObject<Env> {
 
   private adminUser(): string {
     return (this.env.ADMIN_USER ?? '').trim().toLowerCase();
+  }
+
+  /**
+   * Regra do som de entrada: todo mundo escolhe o dos outros (amigos e gente dos mesmos grupos),
+   * e ninguém — nem o admin — escolhe o próprio.
+   */
+  private entryTarget(uid: string, userId: unknown) {
+    const target = this.user(String(userId ?? ''));
+    if (!target) throw new Fail('Usuário não encontrado');
+    if (target.id === uid) throw new Fail('Você não pode escolher o seu próprio som de entrada. Peça para um amigo!');
+    const admin = this.user(uid)?.username === this.adminUser();
+    if (!admin && !this.audienceOf(uid).has(target.id)) throw new Fail('Vocês precisam ser amigos ou estar no mesmo grupo');
+    return target;
   }
 
   private requireAdmin(uid: string): void {

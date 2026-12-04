@@ -6,13 +6,28 @@ export interface Badge {
   emoji: string;
   name: string;
   text: string;
+  /** Nível de sujeira (1 a 6): o selo aparece com o nome escrito, em maiúsculo, ao lado da pessoa. */
+  level?: number;
 }
 
 /**
  * Selos que o admin pode dar às pessoas. O id é o que fica gravado no servidor:
  * pode acrescentar selos à vontade, mas não troque o id de um que já existe.
  */
-export const BADGE_GROUPS: { title: string; badges: Badge[] }[] = [
+export const BADGE_GROUPS: { title: string; exclusive?: boolean; badges: Badge[] }[] = [
+  {
+    // Níveis de sujeira, do mais leve ao pior. Cada pessoa fica com um só.
+    title: 'Sujeira (um nível por pessoa)',
+    exclusive: true,
+    badges: [
+      { id: 'sujeirinha', emoji: '🧽', name: 'SUJEIRINHA', text: 'Nível 1. Uma sujeirinha de leve, quase inocente.', level: 1 },
+      { id: 'sujeira', emoji: '🗑️', name: 'SUJEIRA', text: 'Nível 2. Já fez sujeira e todo mundo viu.', level: 2 },
+      { id: 'sujeirovski', emoji: '🪳', name: 'SUJEIROVSKI', text: 'Nível 3. Sujeira com sobrenome e passaporte.', level: 3 },
+      { id: 'sujeirao', emoji: '🐷', name: 'SUJEIRÃO', text: 'Nível 4. Sujeira grande, sem vergonha nenhuma.', level: 4 },
+      { id: 'sujeiraco', emoji: '💩', name: 'SUJEIRAÇO', text: 'Nível 5. Sujeira de respeito, difícil de limpar.', level: 5 },
+      { id: 'sujeira-master', emoji: '☣️', name: 'SUJEIRA MASTER', text: 'Nível máximo. A sujeira em pessoa.', level: 6 },
+    ],
+  },
   {
     title: 'Dinheiro',
     badges: [
@@ -86,7 +101,8 @@ export function badgesOf(user: User | undefined): Badge[] {
     const b = BY_ID.get(id);
     if (b) out.push(b);
   }
-  return out;
+  // O selo de sujeira vem na frente: ele aparece por extenso e não pode ficar escondido no "+N".
+  return [...out.filter((b) => b.level), ...out.filter((b) => !b.level)];
 }
 
 export function findUser(s: State, id: string): User | undefined {
@@ -107,12 +123,12 @@ export function Badges({ user, max = 5 }: { user: User | undefined; max?: number
   return (
     <span className="seals" onMouseLeave={() => setTip(null)}>
       {shown.map((b) => (
-        <span className="seal" key={b.id} aria-label={`${b.name}: ${b.text}`}
+        <span className={b.level ? `seal dirt lv${b.level}` : 'seal'} key={b.id} aria-label={`${b.name}: ${b.text}`}
           onMouseEnter={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             setTip({ badge: b, x: r.left + r.width / 2, y: r.top });
           }}>
-          {b.emoji}
+          {b.emoji}{b.level ? <b>{b.name}</b> : null}
         </span>
       ))}
       {list.length > max && <span className="seal more">+{list.length - max}</span>}

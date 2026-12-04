@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { shakeAndRing } from './nudge';
 
 // No app de computador a URL vem do build; na versão web o servidor é a própria origem da página.
 export const SERVER_URL: string =
@@ -377,7 +378,23 @@ function connect(): void {
     }
   };
 
+  // Sinal de vida: uma conexão "meio morta" (Wi-Fi oscilou, PC voltou da suspensão) parece aberta mas
+  // não entrega nada. Sem isto o app ficaria parado sem saber; com isto ele percebe e reconecta.
+  let lastSeen = Date.now();
+  let pongs = false;
+  const beat = setInterval(() => {
+    if (ws !== sock) return clearInterval(beat);
+    if (sock.readyState !== WebSocket.OPEN) return;
+    if (pongs && Date.now() - lastSeen > 70_000) return sock.close();
+    sock.send('ping');
+  }, 25_000);
+
   sock.onmessage = (e) => {
+    lastSeen = Date.now();
+    if (e.data === 'pong') {
+      pongs = true;
+      return;
+    }
     const m = JSON.parse(String(e.data));
     if (m.ev) return onEvent(m.ev, m.d);
     const p = pending.get(m.id);
@@ -388,6 +405,7 @@ function connect(): void {
   };
 
   sock.onclose = () => {
+    clearInterval(beat);
     if (ws !== sock) return;
     ws = null;
     voiceHooks.stop();
@@ -517,6 +535,12 @@ function handleEvent(ev: string, d: any): void {
         patch.unread = { ...state.unread, [m.channelId]: (state.unread[m.channelId] ?? 0) + 1 };
       }
       set(patch);
+      break;
+    }
+    case 'nudge': {
+      const sink = state.settings.outputDeviceId === 'default' ? '' : state.settings.outputDeviceId;
+      shakeAndRing(sink, state.settings.outputVolume);
+      set({ notice: `📳 ${d.author} chamou a sua atenção!` });
       break;
     }
     case 'voice.update': {
