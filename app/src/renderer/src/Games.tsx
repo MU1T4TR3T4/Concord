@@ -109,7 +109,28 @@ export function GamePlayer({ s }: { s: State }) {
     else if (started.current && players.length) post({ t: 'players', hostId: players[0].id, players });
   }, [players]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Não deixa a tela do telefone apagar no meio da partida (onde o aparelho permite).
+  useEffect(() => {
+    type Lock = { release: () => Promise<void> };
+    const wl = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<Lock> } }).wakeLock;
+    if (!wl) return;
+    let lock: Lock | null = null;
+    let off = false;
+    const hold = () => {
+      if (document.visibilityState !== 'visible') return;
+      wl.request('screen').then((l) => { if (off) void l.release(); else lock = l; }).catch(() => undefined);
+    };
+    hold();
+    document.addEventListener('visibilitychange', hold);
+    return () => {
+      off = true;
+      document.removeEventListener('visibilitychange', hold);
+      void lock?.release().catch(() => undefined);
+    };
+  }, []);
+
   if (!game) return null;
+  const canFullscreen = typeof box.current?.requestFullscreen === 'function' || typeof document.documentElement.requestFullscreen === 'function';
   const fullscreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();
     else void box.current?.requestFullscreen?.().catch(() => undefined);
@@ -124,7 +145,7 @@ export function GamePlayer({ s }: { s: State }) {
           {play.solo ? 'Teste sozinho: os outros não entram nesta partida' : `Na partida: ${players.map((p) => p.name).join(', ') || 'entrando…'}`}
         </span>
         <span className="grow" />
-        <button className="btn ghost small" onClick={fullscreen} title="Tela cheia"><Icon name="expand" size={16} /></button>
+        {canFullscreen && <button className="btn ghost small" onClick={fullscreen} title="Tela cheia"><Icon name="expand" size={16} /></button>}
         <button className="btn danger small" onClick={quitGame}>Sair do jogo</button>
       </header>
       <iframe ref={frame} title={game.name} src={gameUrl(game)} sandbox="allow-scripts allow-pointer-lock"
