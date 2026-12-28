@@ -65,6 +65,22 @@ export interface Participant {
   tracks: string[];
   /** Quem esta pessoa autorizou a controlar a tela que ela transmite. */
   controlBy?: string | null;
+  /** Jogo que a pessoa está jogando com a sala, e desde quando (o mais antigo é o anfitrião). */
+  game?: string | null;
+  gameSince?: number;
+}
+
+export interface Game {
+  id: string;
+  name: string;
+  about: string;
+  /** Endereço da página do jogo, relativo ao servidor. */
+  url: string;
+  builtin: boolean;
+  ownerId: string | null;
+  owner: string;
+  size: number;
+  createdAt: number;
 }
 
 export interface PttKey {
@@ -122,6 +138,7 @@ function loadSettings(): Settings {
 
 export type View =
   | { kind: 'home'; dmUserId?: string }
+  | { kind: 'games' }
   | { kind: 'group'; groupId: string; channelId?: string };
 
 export interface State {
@@ -162,6 +179,10 @@ export interface State {
   pendingInvite: string | null;
   /** Sons dos meus grupos e os meus sons pessoais. */
   sounds: Sound[];
+  /** Jogos disponíveis no servidor. */
+  games: Game[];
+  /** Jogo aberto agora: com a sala de voz (todos na mesma partida) ou sozinho, para testar. */
+  play: { gameId: string; solo: boolean } | null;
   /** Pessoa cujo cartão de perfil está aberto. */
   profileUserId: string | null;
   /** Aviso passageiro no topo (ex.: "você foi removido do grupo"). */
@@ -229,6 +250,11 @@ export function sendNow(op: string, d: Record<string, unknown>): void {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ op, d }));
 }
 
+/** Mensagens de jogo vindas dos outros jogadores; quem as recebe é a tela do jogo (Games.tsx). */
+export const gameHooks = {
+  msg: (_from: string, _data: unknown): void => undefined,
+};
+
 /** Ligações com o motor de voz (voice.ts), preenchidas quando ele carrega. */
 export const voiceHooks = {
   start: (_channelId: string): void => undefined,
@@ -273,6 +299,8 @@ const initial: State = {
   mobileMain: false,
   pendingInvite: inviteFromUrl(),
   sounds: [],
+  games: [],
+  play: null,
   profileUserId: null,
   notice: null,
   updatePrompt: null,
@@ -334,6 +362,7 @@ export function activeTextChannel(s: State = state): string | null {
   if (s.view.kind === 'home') {
     return s.view.dmUserId && s.me ? dmChannelId(s.me.id, s.view.dmUserId) : null;
   }
+  if (s.view.kind !== 'group') return null;
   const { groupId, channelId } = s.view;
   const ch = s.groups.find((g) => g.id === groupId)?.channels.find((c) => c.id === channelId);
   return ch?.type === 'text' ? ch.id : null;
@@ -433,6 +462,7 @@ function applySnapshot(snap: any): void {
     voice: snap.voice,
     sfu: snap.sfu,
     sounds: snap.sounds ?? [],
+    games: snap.games ?? [],
     messages: {},
     historyEnd: {},
     myVoice: null,
@@ -440,6 +470,7 @@ function applySnapshot(snap: any): void {
   });
   // Depois de uma queda, volta para a sala de voz em que estava.
   if (wasIn) void joinVoice(wasIn.channelId, wasIn).catch(() => undefined);
+  else if (state.play && !state.play.solo) set({ play: null });
 }
 
 function onEvent(ev: string, d: any): void {
@@ -448,7 +479,7 @@ function onEvent(ev: string, d: any): void {
   // A sala em que eu estava sumiu (apagada, ou saí do grupo): desliga o áudio.
   if (hadVoice && !state.myVoice) {
     voiceHooks.stop();
-    set({ watching: {}, speaking: {}, sharing: false });
+    set({ watching: {}, speaking: {}, sharing: false, play: state.play?.solo ? state.play : null });
   }
 }
 
@@ -562,6 +593,15 @@ function handleEvent(ev: string, d: any): void {
     case 'sound.played':
       // Só toca para quem está de fato naquela sala de voz.
       if (state.myVoice?.channelId === d.channelId) voiceHooks.playSound(d.soundId, d.userId);
+      break;
+    case 'games.update': {
+      const games = d as Game[];
+      // O jogo aberto foi apagado: fecha.
+      set({ games, play: state.play && !games.some((g) => g.id === state.play!.gameId) ? null : state.play });
+      break;
+    }
+    case 'game.msg':
+      gameHooks.msg(d.from, d.d);
       break;
     case 'voice.snapshot':
       set({ voice: { ...state.voice, ...d } });
@@ -704,12 +744,15 @@ export async function joinVoice(channelId: string, keep?: { muted: boolean; deaf
   if (joined?.entrySound && state.me) voiceHooks.playSound(joined.entrySound, state.me.id);
   if (muted || deafened) await request('voice.state', { muted, deafened });
   voiceHooks.start(channelId);
+  // Depois de uma queda de conexão, volta também para a partida que estava aberta.
+  const play = state.play;
+  if (play && !play.solo) void request('game.play', { gameId: play.gameId }).catch(() => set({ play: null }));
 }
 
 export async function leaveVoice(): Promise<void> {
   if (!state.myVoice) return;
   voiceHooks.stop();
-  set({ myVoice: null, watching: {}, speaking: {}, sharing: false });
+  set({ myVoice: null, watching: {}, speaking: {}, sharing: false, play: state.play?.solo ? state.play : null });
   await request('voice.leave').catch(() => undefined);
 }
 
@@ -721,6 +764,55 @@ export async function setVoiceFlags(flags: { muted?: boolean; deafened?: boolean
   set({ myVoice: { ...state.myVoice, muted, deafened } });
   voiceHooks.flags();
   await request('voice.state', { muted, deafened });
+}
+
+// ------------------------------------------------------------------ jogos
+
+export function gameUrl(g: Game): string {
+  return SERVER_URL + g.url;
+}
+
+/** Abre um jogo: com a sala de voz em que estou (todos na mesma partida) ou sozinho, só para testar. */
+export async function playGame(gameId: string, solo: boolean): Promise<void> {
+  if (!solo) {
+    if (!state.myVoice) throw new Error('Entre em uma sala de voz para jogar com a sala');
+    await request('game.play', { gameId });
+  } else if (state.play && !state.play.solo) {
+    await request('game.quit').catch(() => undefined);
+  }
+  set({ play: { gameId, solo } });
+}
+
+export function quitGame(): void {
+  const play = state.play;
+  if (!play) return;
+  set({ play: null });
+  if (!play.solo) void request('game.quit').catch(() => undefined);
+}
+
+export const deleteGame = (gameId: string) => request('game.delete', { gameId });
+
+export const MAX_GAME_BYTES = 60 * 1024 * 1024;
+export const MAX_GAME_FILE_BYTES = 25 * 1024 * 1024;
+export const MAX_GAME_FILES = 600;
+const GAME_CHUNK_BYTES = 1_500_000;
+
+/** Envia os arquivos de um jogo, em pedaços. Ele só aparece para todos quando o envio termina. */
+export async function uploadGame(
+  name: string, entry: string, files: { path: string; data: Blob }[], onProgress: (sent: number, total: number) => void,
+): Promise<void> {
+  const total = files.reduce((n, f) => n + f.data.size, 0);
+  const { id } = await upload(`/api/games?${new URLSearchParams({ name })}`, new Blob([]), 'application/octet-stream');
+  let sent = 0;
+  for (const f of files) {
+    for (let i = 0, at = 0; at < f.data.size || i === 0; i++, at += GAME_CHUNK_BYTES) {
+      const part = f.data.slice(at, at + GAME_CHUNK_BYTES);
+      await upload(`/api/games/${id}/file?${new URLSearchParams({ path: f.path, i: String(i) })}`, part, 'application/octet-stream');
+      sent += part.size;
+      onProgress(sent, total);
+    }
+  }
+  await upload(`/api/games/${id}/done?${new URLSearchParams({ entry })}`, new Blob([]), 'application/octet-stream');
 }
 
 if (localStorage.getItem(TOKEN_KEY)) connect();

@@ -13,6 +13,7 @@ import { SettingsModal } from './Settings';
 import { VoiceActions, VoiceStage } from './VoiceStage';
 import { ProfileModal, openProfile } from './Profile';
 import { Badges } from './Badges';
+import { GamePlayer, GamesView } from './Games';
 
 export function App() {
   const s = useStore();
@@ -68,9 +69,10 @@ export function App() {
         <UserPanel s={s} openSettings={() => setSettings(true)} />
       </aside>
       <main className="main">
-        {group ? <GroupMain s={s} group={group} /> : <HomeMain s={s} ask={setForm} />}
+        {s.view.kind === 'games' ? <GamesView s={s} /> : group ? <GroupMain s={s} group={group} /> : <HomeMain s={s} ask={setForm} />}
       </main>
       {group && <Members s={s} group={group} />}
+      {s.play && <GamePlayer key={s.play.gameId + s.play.solo} s={s} />}
       {form && <FormModal spec={form} onClose={() => setForm(null)} />}
       {settings && <SettingsModal s={s} onClose={() => setSettings(false)} />}
       {s.profileUserId && <ProfileModal key={s.profileUserId} s={s} userId={s.profileUserId} />}
@@ -280,6 +282,11 @@ function Rail({ s, ask }: { s: State; ask: Ask }) {
         <Icon name="users" size={22} />
         {(dmUnread || pending > 0) && <span className="badge" />}
       </button>
+      <button className={`rail-item games${s.view.kind === 'games' ? ' active' : ''}`} title="Jogos"
+        onClick={() => setView({ kind: 'games' })}>
+        <Icon name="game" size={22} />
+        {Object.values(s.voice).some((ps) => ps.some((p) => p.game)) && <span className="badge" />}
+      </button>
       <div className="rail-sep" />
       {s.groups.map((g) => {
         const unread = g.channels.some((c) => s.unread[c.id]);
@@ -319,7 +326,7 @@ function HomeSidebar({ s }: { s: State }) {
   const pending = s.friends.filter((f) => f.status === 'incoming').length;
   return (
     <div className="side-scroll">
-      <button className={`row${!view.dmUserId ? ' active' : ''}`} onClick={() => setView({ kind: 'home' })}>
+      <button className={`row${s.view.kind === 'home' && !view.dmUserId ? ' active' : ''}`} onClick={() => setView({ kind: 'home' })}>
         <Icon name="users" /> <span className="grow">Amigos</span>
         {pending > 0 && <span className="count">{pending}</span>}
       </button>

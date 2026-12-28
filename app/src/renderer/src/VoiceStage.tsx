@@ -5,6 +5,7 @@ import { Avatar, Back, Icon, IconButton } from './ui';
 import { SoundBoard, SoundUpload, voiceGroup } from './Sounds';
 import { openProfile } from './Profile';
 import { Badges } from './Badges';
+import { RoomGame } from './Games';
 import { beginControl, canHostControl, endControl, grantControl, revokeControl, toggleGameMouse } from './remote';
 
 const isScreen = (t: string) => t.startsWith('screen');
@@ -62,6 +63,8 @@ export function VoiceStage({ s, group, channel }: { s: State; group: Group; chan
         {inRoom && !s.sfu && <div className="error">O áudio ainda não foi ativado no servidor.</div>}
         {inRoom && s.micError && <div className="error">Não consegui abrir seu microfone. Você ouve os outros, mas eles não ouvem você.</div>}
 
+        <RoomGame s={s} channelId={channel.id} inRoom={inRoom} />
+
         {streamers.length > 0 && (
           <div className="streams">
             {streamers.map((p) => (
@@ -78,6 +81,7 @@ export function VoiceStage({ s, group, channel }: { s: State; group: Group; chan
                 <Avatar name={nameOf(p.userId)} id={p.userId} size={64} />
                 <div className="tile-name">
                   <span className="ellipsis">{nameOf(p.userId)}</span>
+                  {p.game && <Icon name="game" size={15} />}
                   {p.deafened ? <Icon name="earOff" size={15} /> : p.muted ? <Icon name="micOff" size={15} /> : null}
                 </div>
               </button>

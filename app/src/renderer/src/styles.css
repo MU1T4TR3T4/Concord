@@ -463,3 +463,28 @@ a.link { text-decoration: none; }
   padding: 7px 10px; background: rgba(7, 5, 12, .85); border: 1px solid var(--line); border-radius: 10px; font-size: 13px;
 }
 .control-host select { max-width: 190px; }
+
+/* ---- Jogos */
+.stage.games { gap: 14px; }
+.game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+.game-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.game-card h2 { font-size: 16px; }
+.game-art { height: 92px; border-radius: 10px; display: grid; place-items: center; color: var(--accent-soft); background: linear-gradient(135deg, var(--bg-4), var(--bg-3)); }
+.game-about { font-size: 12.5px; min-height: 32px; }
+.game-live { font-size: 12.5px; color: var(--ok); }
+.game-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: auto; }
+.game-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+.topbar .btn { display: inline-flex; align-items: center; gap: 6px; }
+.btn.danger-text:hover { color: var(--danger); }
+.game-help { color: var(--muted); font-size: 13px; }
+.game-help summary { cursor: pointer; }
+.game-help pre { background: var(--bg-0); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; font-size: 12px; color: var(--text); user-select: text; }
+.room-game { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: var(--bg-3); border: 1px solid var(--accent); color: var(--text); }
+.room-game.idle { border-color: var(--line); background: transparent; color: var(--muted); font-size: 13px; }
+.room-game .muted { font-size: 12.5px; }
+.game-player { position: fixed; inset: 0; z-index: 40; background: #000; display: flex; flex-direction: column; }
+.game-player iframe { flex: 1; width: 100%; border: 0; min-height: 0; background: #000; }
+.game-bar { height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding: 0 10px 0 14px; background: var(--bg-0); border-bottom: 1px solid var(--line); color: var(--accent-soft); }
+.game-bar strong { color: var(--text); max-width: 30vw; }
+.game-who { color: var(--muted); font-size: 12.5px; }
+@media (max-width: 760px) { .game-who { display: none; } }

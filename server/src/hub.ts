@@ -22,6 +22,9 @@ interface Att {
   ss?: string | null;
   /** Controle remoto: quem esta pessoa autorizou a mexer na tela que ela transmite. */
   ct?: string | null;
+  /** Jogo que esta pessoa está jogando com a sala (id do jogo) e desde quando: o mais antigo é o anfitrião. */
+  gm?: string | null;
+  gj?: number;
 }
 
 interface UserRow {
@@ -41,6 +44,32 @@ const SOUND_MIME = /^(audio\/|video\/(webm|mp4|ogg)|application\/ogg)/;
 const IMAGE_MIME = /^image\/(jpeg|png|webp)$/;
 
 type Row = Record<string, SqlStorageValue>;
+
+// ---- jogos
+/** Jogos que vêm com o servidor (arquivos em /games/<id>/, publicados junto com a versão web). */
+const BUILTIN_GAMES = [
+  { id: 'linha-de-fogo', name: 'Linha de Fogo', about: 'Tiro em primeira pessoa, 5 contra 5. Quem está na sala joga a mesma partida.', url: '/games/linha-de-fogo/' },
+];
+const GAME_CHUNK_BYTES = 1_500_000; // cada pedaço cabe com folga no limite de 2 MB por linha do banco
+const MAX_GAME_BYTES = 60 * 1024 * 1024;
+const MAX_GAME_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_GAME_FILES = 600;
+const MAX_GAMES = 30;
+const MAX_GAMES_PER_USER = 8;
+const GAME_PATH_RE = /^[A-Za-z0-9_\-. ()+@]+(\/[A-Za-z0-9_\-. ()+@]+)*$/;
+/** Mensagens de jogo por segundo e tamanho de cada uma: o repasse passa por este servidor. */
+const GAME_MSGS_PER_SECOND = 45;
+const MAX_GAME_MSG_CHARS = 2000;
+/** Os jogos enviados rodam isolados: sem acesso à conta, aos cookies ou à página do Concord. */
+const GAME_SANDBOX = 'sandbox allow-scripts allow-pointer-lock';
+const GAME_MIME: Record<string, string> = {
+  html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8',
+  mjs: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json', map: 'application/json',
+  txt: 'text/plain; charset=utf-8', md: 'text/plain; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg',
+  jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', ico: 'image/x-icon', avif: 'image/avif', wasm: 'application/wasm',
+  glb: 'model/gltf-binary', gltf: 'model/gltf+json', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', m4a: 'audio/mp4',
+  mp4: 'video/mp4', webm: 'video/webm', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
+};
 
 const SFU_BASE = 'https://rtc.live.cloudflare.com/v1/apps';
 const USERNAME_RE = /^[a-z0-9_.]{3,20}$/;
@@ -72,6 +101,8 @@ export class Hub extends DurableObject<Env> {
   private lastSound = new Map<string, number>();
   /** Último "chamar a atenção" de cada pessoa, para ninguém ficar tremendo a tela dos outros sem parar. */
   private lastNudge = new Map<string, number>();
+  /** Mensagens de jogo de cada pessoa no segundo atual. */
+  private gameRate = new Map<string, { t: number; n: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -110,6 +141,14 @@ export class Hub extends DurableObject<Env> {
         created_at INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS idx_sounds_group ON sounds (group_id);
       CREATE INDEX IF NOT EXISTS idx_sounds_owner ON sounds (owner_id, scope);
+      -- Jogos enviados pelas pessoas: os arquivos ficam em pedaços. ready = 0 enquanto o envio não termina.
+      CREATE TABLE IF NOT EXISTS games (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT NOT NULL, entry TEXT NOT NULL DEFAULT '',
+        size INTEGER NOT NULL DEFAULT 0, files INTEGER NOT NULL DEFAULT 0, ready INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS game_files (
+        game_id TEXT NOT NULL, path TEXT NOT NULL, i INTEGER NOT NULL, data BLOB NOT NULL,
+        PRIMARY KEY (game_id, path, i));
     `);
     // Coluna acrescentada depois da primeira versão; em banco novo ou já migrado, segue adiante.
     try {
@@ -163,8 +202,11 @@ export class Hub extends DurableObject<Env> {
       return this.blob('SELECT mime, data FROM sounds WHERE id = ?', url.pathname.slice('/api/sound/'.length));
     }
 
+    if (req.method === 'GET' && url.pathname.startsWith('/api/game/')) return this.gameFile(url.pathname.slice('/api/game/'.length));
+
     if (req.method !== 'POST') return json({ error: 'Método não permitido' }, 405);
     try {
+      if (url.pathname === '/api/games' || url.pathname.startsWith('/api/games/')) return json(await this.uploadGame(req, url));
       if (url.pathname === '/api/avatar') return json(await this.uploadAvatar(req));
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -249,6 +291,122 @@ export class Hub extends DurableObject<Env> {
     const sound = this.soundObj(this.one(SOUND_COLS + ' WHERE id = ?', id)!);
     this.sendTo(gid ? this.memberIds(gid) : [uid], 'sound.added', sound);
     return sound;
+  }
+
+  // ---------------------------------------------------------------- Jogos
+
+  /** Jogos disponíveis: os que vêm com o servidor e os que as pessoas enviaram. */
+  private gamesList() {
+    const sent = this.all(
+      `SELECT g.id, g.name, g.owner_id, g.entry, g.size, g.created_at, u.display_name FROM games g
+       LEFT JOIN users u ON u.id = g.owner_id WHERE g.ready = 1 ORDER BY g.created_at`,
+    ).map((g) => ({
+      id: g.id, name: g.name, ownerId: g.owner_id, owner: g.display_name ?? 'Alguém', builtin: false,
+      about: '', url: `/api/game/${g.id}/${g.entry}`, size: g.size, createdAt: g.created_at,
+    }));
+    return [...BUILTIN_GAMES.map((g) => ({ ...g, ownerId: null, owner: 'Concord', builtin: true, size: 0, createdAt: 0 })), ...sent];
+  }
+
+  private gameExists(id: string): boolean {
+    return BUILTIN_GAMES.some((g) => g.id === id) || Boolean(this.one('SELECT 1 AS x FROM games WHERE id = ? AND ready = 1', id));
+  }
+
+  private pushGames(): void {
+    const payload = JSON.stringify({ ev: 'games.update', d: this.gamesList() });
+    for (const s of this.sockets()) {
+      try {
+        s.ws.send(payload);
+      } catch {
+        /* conexão caindo */
+      }
+    }
+  }
+
+  private deleteGame(id: string): void {
+    this.sql.exec('DELETE FROM game_files WHERE game_id = ?', id);
+    this.sql.exec('DELETE FROM games WHERE id = ?', id);
+  }
+
+  /**
+   * Envio de um jogo em três passos, todos com a sessão de quem envia:
+   *   POST /api/games?name=…                 cria e devolve { id }
+   *   POST /api/games/<id>/file?path=…&i=N   um pedaço (até 1,5 MB) de um arquivo
+   *   POST /api/games/<id>/done?entry=…      termina; só então o jogo aparece para todos
+   */
+  private async uploadGame(req: Request, url: URL) {
+    const uid = await this.httpUser(req);
+    const [, , , id, step] = url.pathname.split('/');
+    if (!id) {
+      const name = str(url.searchParams.get('name'), 'Nome do jogo', 1, 40);
+      // Envios que ficaram pela metade há mais de uma hora são descartados.
+      for (const g of this.all('SELECT id FROM games WHERE ready = 0 AND created_at < ?', Date.now() - 3_600_000)) this.deleteGame(String(g.id));
+      if (Number(this.one('SELECT COUNT(*) AS n FROM games')!.n) >= MAX_GAMES) throw new Fail(`Limite de ${MAX_GAMES} jogos no servidor. Apague algum antes.`);
+      if (Number(this.one('SELECT COUNT(*) AS n FROM games WHERE owner_id = ?', uid)!.n) >= MAX_GAMES_PER_USER) {
+        throw new Fail(`Cada pessoa pode ter até ${MAX_GAMES_PER_USER} jogos. Apague algum antes.`);
+      }
+      const gid = crypto.randomUUID();
+      this.sql.exec('INSERT INTO games (id, name, owner_id, created_at) VALUES (?,?,?,?)', gid, name, uid, Date.now());
+      return { id: gid };
+    }
+    const g = this.one('SELECT owner_id, ready, size, files FROM games WHERE id = ?', id);
+    if (!g || g.owner_id !== uid || g.ready) throw new Fail('Envio não encontrado');
+    if (step === 'file') {
+      const path = String(url.searchParams.get('path') ?? '');
+      const i = Number(url.searchParams.get('i') ?? 0);
+      if (path.length > 200 || !GAME_PATH_RE.test(path) || path.split('/').some((p) => p === '.' || p === '..')) throw new Fail(`Nome de arquivo não aceito: ${path}`);
+      if (!Number.isInteger(i) || i < 0 || i > MAX_GAME_FILE_BYTES / GAME_CHUNK_BYTES) throw new Fail('Pedaço inválido');
+      const data = await req.arrayBuffer();
+      if (data.byteLength > GAME_CHUNK_BYTES) throw new Fail('Pedaço grande demais');
+      if (Number(g.size) + data.byteLength > MAX_GAME_BYTES) throw new Fail('Jogo grande demais (máximo 60 MB)');
+      if (i === 0 && Number(g.files) >= MAX_GAME_FILES) throw new Fail(`Arquivos demais (máximo ${MAX_GAME_FILES})`);
+      if (this.one('SELECT 1 AS x FROM game_files WHERE game_id = ? AND path = ? AND i = ?', id, path, i)) throw new Fail('Pedaço repetido');
+      this.sql.exec('INSERT INTO game_files (game_id, path, i, data) VALUES (?,?,?,?)', id, path, i, data);
+      this.sql.exec('UPDATE games SET size = size + ?, files = files + ? WHERE id = ?', data.byteLength, i === 0 ? 1 : 0, id);
+      return { ok: true };
+    }
+    if (step === 'done') {
+      const entry = String(url.searchParams.get('entry') ?? '');
+      if (!/\.html?$/i.test(entry) || !this.one('SELECT 1 AS x FROM game_files WHERE game_id = ? AND path = ? AND i = 0', id, entry)) {
+        throw new Fail('O jogo precisa ter uma página inicial (index.html)');
+      }
+      this.sql.exec('UPDATE games SET entry = ?, ready = 1 WHERE id = ?', entry, id);
+      this.pushGames();
+      return this.gamesList().find((x) => x.id === id);
+    }
+    throw new Fail('Não encontrado');
+  }
+
+  /** Entrega um arquivo de um jogo enviado, sempre isolado (sandbox) da página e da conta de quem joga. */
+  private gameFile(rest: string): Response {
+    const cut = rest.indexOf('/');
+    const id = cut < 0 ? rest : rest.slice(0, cut);
+    let path = '';
+    try {
+      path = decodeURIComponent(cut < 0 ? '' : rest.slice(cut + 1));
+    } catch {
+      /* endereço malformado: cai no 404 */
+    }
+    const game = this.one('SELECT ready FROM games WHERE id = ?', id);
+    const n = game?.ready ? Number(this.one('SELECT COUNT(*) AS n FROM game_files WHERE game_id = ? AND path = ?', id, path)!.n) : 0;
+    const headers = {
+      'Content-Security-Policy': GAME_SANDBOX, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable',
+      'Content-Type': GAME_MIME[path.slice(path.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream',
+    };
+    if (!n) return new Response('Not found', { status: 404, headers: { 'Content-Security-Policy': GAME_SANDBOX } });
+    let i = 0;
+    const sql = this.sql;
+    return new Response(new ReadableStream<Uint8Array>({
+      pull(c) {
+        const row = sql.exec('SELECT data FROM game_files WHERE game_id = ? AND path = ? AND i = ?', id, path, i++).toArray()[0];
+        if (row) c.enqueue(new Uint8Array(row.data as ArrayBuffer));
+        if (!row || i >= n) c.close();
+      },
+    }), { headers });
+  }
+
+  /** Quem joga o mesmo jogo na mesma sala de voz. */
+  private gamePeers(att: Att) {
+    return this.sockets().filter((s) => s.att.vc === att.vc && s.att.gm === att.gm);
   }
 
   private soundObj(r: Row) {
@@ -546,7 +704,7 @@ export class Hub extends DurableObject<Env> {
         const ch = this.channel(d.channelId);
         const gid = this.ownedGroup(uid, ch.group_id);
         for (const s of this.sockets()) {
-          if (s.att.vc === ch.id) this.setAtt(s.ws, { ...s.att, vc: null, sid: null, tr: [], ss: null, ct: null });
+          if (s.att.vc === ch.id) this.setAtt(s.ws, { ...s.att, vc: null, sid: null, tr: [], ss: null, ct: null, gm: null, gj: 0 });
         }
         this.sql.exec('DELETE FROM messages WHERE channel_id = ?', ch.id);
         this.sql.exec('DELETE FROM channels WHERE id = ?', ch.id);
@@ -646,7 +804,7 @@ export class Hub extends DurableObject<Env> {
         for (const s of this.sockets()) {
           if (s.att.uid !== target || !s.att.vc) continue;
           const vc = s.att.vc;
-          this.setAtt(s.ws, { ...s.att, vc: null, sid: null, tr: [], ss: null, ct: null });
+          this.setAtt(s.ws, { ...s.att, vc: null, sid: null, tr: [], ss: null, ct: null, gm: null, gj: 0 });
           this.broadcastVoice(vc);
           this.sendTo([target], 'voice.kicked', { channelId: vc });
         }
@@ -681,7 +839,7 @@ export class Hub extends DurableObject<Env> {
         if (ch.type !== 'voice') throw new Fail('Essa sala não é de voz');
         this.memberGroup(uid, ch.group_id);
         const prev = att.vc;
-        this.setAtt(ws, { ...att, vc: String(ch.id), sid: null, tr: [], ss: null, ct: null });
+        this.setAtt(ws, { ...att, vc: String(ch.id), sid: null, tr: [], ss: null, ct: null, gm: null, gj: 0 });
         if (prev && prev !== ch.id) this.broadcastVoice(prev);
         this.broadcastVoice(String(ch.id));
         // Som de entrada (escolhido pelo admin): toca para todos da sala, inclusive para quem chegou.
@@ -698,7 +856,7 @@ export class Hub extends DurableObject<Env> {
       }
       case 'voice.leave': {
         if (!att.vc) return null;
-        this.setAtt(ws, { ...att, vc: null, sid: null, tr: [], ss: null, ct: null });
+        this.setAtt(ws, { ...att, vc: null, sid: null, tr: [], ss: null, ct: null, gm: null, gj: 0 });
         this.broadcastVoice(att.vc);
         return null;
       }
@@ -763,6 +921,59 @@ export class Hub extends DurableObject<Env> {
         for (const x of this.sockets()) {
           if (x.att.uid === to && x.att.vc === att.vc && x.att.ct === uid) x.ws.send(payload);
         }
+        return null;
+      }
+
+      // ---- jogos: quem está na mesma sala de voz joga a mesma partida
+      case 'game.play': {
+        if (!att.vc) throw new Fail('Entre em uma sala de voz para jogar com a sala');
+        const gameId = String(d.gameId ?? '');
+        if (!this.gameExists(gameId)) throw new Fail('Jogo não encontrado');
+        const other = this.sockets(ws).find((s) => s.att.vc === att.vc && s.att.gm && s.att.gm !== gameId && s.att.uid !== uid);
+        if (other) throw new Fail('Já tem outro jogo ativo nesta sala. Entre nele ou espere acabar.');
+        if (att.gm !== gameId) this.setAtt(ws, { ...att, gm: gameId, gj: Date.now() });
+        this.broadcastVoice(att.vc);
+        return null;
+      }
+      case 'game.quit': {
+        if (!att.gm) return null;
+        this.setAtt(ws, { ...att, gm: null, gj: 0 });
+        if (att.vc) this.broadcastVoice(att.vc);
+        return null;
+      }
+      case 'game.msg': {
+        // Repasse entre os jogadores da partida. Passou do limite: descarta em silêncio.
+        if (!att.vc || !att.gm) return null;
+        const now = Date.now();
+        const r = this.gameRate.get(uid);
+        if (!r || now - r.t >= 1000) this.gameRate.set(uid, { t: now, n: 1 });
+        else if (++r.n > GAME_MSGS_PER_SECOND) return null;
+        const data = JSON.stringify(d.d ?? null);
+        if (data.length > MAX_GAME_MSG_CHARS) return null;
+        const to = typeof d.to === 'string' ? d.to : null;
+        const payload = `{"ev":"game.msg","d":{"from":${JSON.stringify(uid)},"d":${data}}}`;
+        for (const s of this.gamePeers(att)) {
+          if (s.att.uid === uid || (to && s.att.uid !== to)) continue;
+          try {
+            s.ws.send(payload);
+          } catch {
+            /* conexão caindo */
+          }
+        }
+        return null;
+      }
+      case 'game.delete': {
+        const gameId = String(d.gameId ?? '');
+        const g = this.one('SELECT owner_id FROM games WHERE id = ?', gameId);
+        if (!g) throw new Fail('Jogo não encontrado');
+        if (g.owner_id !== uid) this.requireAdmin(uid);
+        this.deleteGame(gameId);
+        for (const s of this.sockets()) {
+          if (s.att.gm !== gameId) continue;
+          this.setAtt(s.ws, { ...s.att, gm: null, gj: 0 });
+          if (s.att.vc) this.broadcastVoice(s.att.vc);
+        }
+        this.pushGames();
         return null;
       }
 
@@ -1051,6 +1262,7 @@ export class Hub extends DurableObject<Env> {
         userId: s.att.uid, muted: s.att.m, deafened: s.att.d, sessionId: s.att.sid, screenSessionId: s.att.ss ?? null, tracks: s.att.tr,
         // Só vale enquanto quem recebeu o controle continua na sala.
         controlBy: s.att.ct && inRoom.has(s.att.ct) ? s.att.ct : null,
+        game: s.att.gm ?? null, gameSince: s.att.gj ?? 0,
       }));
   }
 
@@ -1078,7 +1290,7 @@ export class Hub extends DurableObject<Env> {
     for (const s of this.sockets()) {
       if (s.att.uid === uid && s.att.vc && ids.has(s.att.vc)) {
         const vc = s.att.vc;
-        this.setAtt(s.ws, { ...s.att, vc: null, sid: null, tr: [], ss: null, ct: null });
+        this.setAtt(s.ws, { ...s.att, vc: null, sid: null, tr: [], ss: null, ct: null, gm: null, gj: 0 });
         this.broadcastVoice(vc);
       }
     }
@@ -1112,6 +1324,7 @@ export class Hub extends DurableObject<Env> {
       voice: this.voiceFor(gids),
       sfu: Boolean(this.env.SFU_APP_ID && this.env.SFU_APP_SECRET),
       sounds: this.soundsFor(uid, gids),
+      games: this.gamesList(),
     };
   }
 }
