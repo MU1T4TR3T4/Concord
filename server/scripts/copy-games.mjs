@@ -2,7 +2,7 @@
 // cabeçalhos deles: liberados para leitura de qualquer origem e sempre isolados (sandbox), para que
 // a página de um jogo nunca enxergue a conta de quem joga. Roda depois do build da versão web.
 import { cpSync, existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
 const from = join(root, '../games');
@@ -10,7 +10,8 @@ const to = join(root, 'public/games');
 if (!existsSync(from)) {
   console.warn('Pasta games/ não encontrada; nenhum jogo publicado.');
 } else {
-  cpSync(from, to, { recursive: true });
+  // Páginas de teste (teste-*) ficam só na máquina de quem desenvolve.
+  cpSync(from, to, { recursive: true, filter: (src) => !basename(src).startsWith('teste-') });
   let bytes = 0;
   let files = 0;
   const walk = (dir) => {

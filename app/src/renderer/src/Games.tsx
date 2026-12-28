@@ -17,6 +17,7 @@ import { Back, Icon } from './ui';
  *   app -> jogo   { concord: 1, t: 'init', me, hostId, players, solo }
  *                 { concord: 1, t: 'players', hostId, players } alguém entrou ou saiu
  *                 { concord: 1, t: 'msg', from, d }             mensagem de outro jogador
+ *                 { concord: 1, t: 'insets', top, right, bottom, left }  margens seguras da tela (entalhe), em px
  *
  * Os jogadores são quem está na mesma sala de voz com o mesmo jogo aberto; o anfitrião é o mais antigo.
  */
@@ -59,6 +60,7 @@ export function GamePlayer({ s }: { s: State }) {
   const game = s.games.find((g) => g.id === play.gameId);
   const frame = useRef<HTMLIFrameElement>(null);
   const box = useRef<HTMLDivElement>(null);
+  const safe = useRef<HTMLDivElement>(null);
   /** O jogo já avisou que carregou e ainda espera o `init`. */
   const waiting = useRef(false);
   const started = useRef(false);
@@ -73,13 +75,20 @@ export function GamePlayer({ s }: { s: State }) {
 
   const post = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ concord: 1, ...m }, '*');
 
+  /** Margens seguras da tela. O quadro do jogo vai até a borda e não as enxerga sozinho; o topo é da barra. */
+  const insets = () => {
+    const c = safe.current ? getComputedStyle(safe.current) : null;
+    const n = (v?: string) => Math.round(parseFloat(v ?? '0') || 0);
+    return { top: 0, right: n(c?.paddingRight), bottom: n(c?.paddingBottom), left: n(c?.paddingLeft) };
+  };
+
   /** Manda o `init` quando o jogo pediu e o servidor já me pôs na lista de jogadores. */
   const tryInit = () => {
     const { players: ps, solo, me: self } = latest.current;
     if (!waiting.current || !ps.some((p) => p.id === self.id)) return;
     waiting.current = false;
     started.current = true;
-    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo });
+    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets() });
   };
 
   useEffect(() => {
@@ -87,6 +96,7 @@ export function GamePlayer({ s }: { s: State }) {
       const m = e.data as { concord?: number; t?: string; d?: unknown; to?: unknown } | null;
       if (!m || m.concord !== 1 || e.source !== frame.current?.contentWindow) return;
       if (m.t === 'ready') {
+        post({ t: 'insets', ...insets() });
         waiting.current = true;
         tryInit();
       } else if (m.t === 'send') {
@@ -95,10 +105,19 @@ export function GamePlayer({ s }: { s: State }) {
         quitGame();
       }
     };
+    // Girar o telefone troca o lado do entalhe: avisa de novo (o valor do sistema chega um instante depois do giro).
+    const onResize = () => {
+      post({ t: 'insets', ...insets() });
+      window.setTimeout(() => post({ t: 'insets', ...insets() }), 350);
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
     window.addEventListener('message', onMessage);
     gameHooks.msg = (from, d) => post({ t: 'msg', from, d });
     return () => {
       window.removeEventListener('message', onMessage);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
       gameHooks.msg = () => undefined;
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -138,6 +157,7 @@ export function GamePlayer({ s }: { s: State }) {
 
   return (
     <div className="game-player" ref={box}>
+      <div className="game-safe" ref={safe} />
       <header className="game-bar">
         <Icon name="game" />
         <strong className="ellipsis">{game.name}</strong>
