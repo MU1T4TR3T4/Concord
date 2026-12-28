@@ -139,7 +139,7 @@ body.toque #pe{grid-column:1/3;margin-top:6px}body.toque #pe #bVolta{width:120px
   <button id="bSair" class="sec" hidden>Sair do jogo</button></div>
   <div class="cC">
   <div id="qual" class="opc"><span>Gráficos</span><button data-q="leve">Leve</button><button data-q="alta">Alta</button></div><p id="qInfo" role="status"></p>
-  <div id="tqOpc"><div class="opc"><span>Sensibilidade</span><button id="tqSm" aria-label="Menos sensibilidade">−</button><b id="tqSv">100%</b><button id="tqSM" aria-label="Mais sensibilidade">+</button></div><div class="opc"><span>Mão</span><button data-mao="d">Destro</button><button data-mao="e">Canhoto</button></div><div class="opc"><span>Tiro à esquerda</span><button data-f2="1">Sim</button><button data-f2="0">Não</button></div></div>
+  <div id="tqOpc"><div class="opc"><span>Sensibilidade</span><button id="tqSm" aria-label="Menos sensibilidade">−</button><b id="tqSv">100%</b><button id="tqSM" aria-label="Mais sensibilidade">+</button></div><div class="opc"><span>Mão</span><button data-mao="d">Destro</button><button data-mao="e">Canhoto</button></div><div class="opc"><span>Mirar ao atirar</span><button data-ma="1">Sim</button><button data-ma="0">Não</button></div><div class="opc"><span>Tiro à esquerda</span><button data-f2="1">Sim</button><button data-f2="0">Não</button></div></div>
   <p class="soToque"><b>Lado esquerdo</b>: andar (empurre até a borda para correr) · <b>Lado direito</b>: arraste para olhar · <b>Botões</b>: atirar, mirar, recarregar, pular, agachar e trocar de arma · <b>☰</b> abre o menu. Sem som? Confira a chave de silêncio e o volume.</p>
   <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <b>C</b> agachar · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · <b>F</b> plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p>
   <p id="err"></p></div>
@@ -164,7 +164,7 @@ let MAPA='casa';try{const m=localStorage.getItem('ldf_mapa');if(MAPAS_JOGO[m])MA
 const CASA=MAPA==='casa';
 // toque: ?toque=1 liga, ?toque=0 desliga; sem parametro vale a capacidade do aparelho (ponteiro grosso com toque, ou iPad que se diz Mac). CEL: perfil de video e memoria do celular, decidido na carga
 const QT=QS.get('toque'),TOQUE0=QT==='1'||QT!=='0'&&(()=>{try{return navigator.maxTouchPoints>0&&matchMedia('(pointer:coarse)').matches||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;}catch{return false;}})(),CEL=TOQUE0;
-const TQ={on:false,hib:false,cel:CEL,f:0,s:0,corr:false,sens:1,canhoto:false,fogo2:true,atrito:1,pe:false,ult:-1e9,sujo:true,masc:-1,ajT:0,bp:0,W:0,H:0,R:52,bx:0,by:0};
+const TQ={on:false,hib:false,cel:CEL,f:0,s:0,corr:false,sens:1,canhoto:false,fogo2:true,mirar:true,mAuto:false,atrito:1,pe:false,ult:-1e9,sujo:true,masc:-1,ajT:0,bp:0,W:0,H:0,R:52,bx:0,by:0};
 
 /* ---------- cena ---------- */
 const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
@@ -1292,7 +1292,7 @@ function netTick(){if(!NET.sala)return;const n=performance.now(),host=souHost();
   if(n-NET.t1>=(G.over?1000:84)){NET.t1=n;const e=me,q=NET.fila.shift();if(q){envia(q.d,q.to);q.f?.();}else{envia([1,Math.round(performance.now()),NET.mid,r2(e.x),r2(e.y),r2(e.z),r3(ang(e.yaw)),r3(e.bot?0:pitch),bits(e,!e.corr),e.gun,Math.round(e.hp),oS,oH,oKa.length?oK.concat(oKa):oK]);oKa=oK.slice();oS.length=oH.length=oK.length=0;}}
   if(host&&n-NET.t2>=(G.over&&G.fimEnv?1000:100)){G.fimEnv=G.over;NET.t2=n;const B=[];for(const e of ents)if(e.dono===''&&!e.rem){const t=e.alive&&e.target?.alive?e.target:null;B.push(e.slot,r2(e.x),r2(e.y),r2(e.z),r3(ang(e.yaw)),t?r3(Math.atan2(t.y-e.y,Math.hypot(t.x-e.x,t.z-e.z))):0,bits(e,!!t),e.gun,Math.round(e.hp));}
     let L=0;if(NET.rSujo||n-NET.rT>1000){NET.rT=n;NET.rSujo=false;L=listaR(G.over?0:1);}const m=[2,Math.round(performance.now()),NET.mid,Math.round(G.clock*10),G.score[0],G.score[1],G.over?1:0,B,bS,bH,bKa.length?bK.concat(bKa):bK,L];if(!envia(m)){m[8]=[];envia(m);}bKa=bK.slice();bS.length=bH.length=bK.length=0;}}
-function recarregar(mapa){try{const u=new URL(location.href);u.searchParams.set('mapa',mapa);u.searchParams.set('q',qPedido);u.searchParams.set('arma',GUNS[armaEscolhida].id);u.searchParams.set('pist',GUNS[pistEscolhida].id);if(TQ.on){u.searchParams.set('sens',TQ.sens);u.searchParams.set('mao',TQ.canhoto?'e':'d');u.searchParams.set('f2',TQ.fogo2?'1':'0');}location.replace(u.href);}catch{location.reload();}}
+function recarregar(mapa){try{const u=new URL(location.href);u.searchParams.set('mapa',mapa);u.searchParams.set('q',qPedido);u.searchParams.set('arma',GUNS[armaEscolhida].id);u.searchParams.set('pist',GUNS[pistEscolhida].id);if(TQ.on){u.searchParams.set('sens',TQ.sens);u.searchParams.set('mao',TQ.canhoto?'e':'d');u.searchParams.set('f2',TQ.fogo2?'1':'0');u.searchParams.set('ma',TQ.mirar?'1':'0');}location.replace(u.href);}catch{location.reload();}}
 function salaUI(){if(!NET.ponte)return;$('bSair').hidden=false;if(!NET.sala)return;const host=souHost(),hn=nomeDe(NET.host)||'o anfitrião',run=!!G&&!G.over&&!!NET.mid;
   $('nick').hidden=true;$('sub').textContent='5 contra 5 · sala do Concord · robôs completam os times';$('mapas').hidden=!host;$('bT').hidden=$('bB').hidden=!host;$('bB').disabled=true;$('bB').textContent='Bomba: só no modo sozinho';$('bT').textContent=run?'Recomeçar: mata-mata em equipe':'Iniciar mata-mata em equipe';
   const h=`<b>Na sala (${NET.players.length})</b>: `+NET.players.map(p=>`<span${p.id===NET.id?' class="eu"':''}>${esc(p.name)}${p.id===NET.host?' (anfitrião)':''}</span>`).join(', ')+'<br>'+(host?run?'Você é o anfitrião. A partida segue com o menu aberto.':'Você é o anfitrião: escolha o mapa e inicie a partida.':run?`Partida em andamento · ${MAPAS_JOGO[MAPA]}`:NET.viuHost?`Aguardando ${esc(hn)} iniciar · mapa: ${MAPAS_JOGO[NET.mapaH]}`:`Aguardando ${esc(hn)}…`);
@@ -1329,8 +1329,8 @@ function tqDir(x,y){const R=TQ.R;let ux=x-TQ.bx,uy=y-TQ.by,dd=Math.hypot(ux,uy);
 // arrasto -> giro: preciso devagar, ate 1,6x com o dedo rapido; mais lento mirando; a ajuda de mira so freia (atrito), nunca gira sozinha
 function tqGira(dx,dy,v){if(!me?.alive||paused||TQ.pe)return;const fr=1-(1-TQ.atrito)*(1-clamp((v-600)/500,0,1)),k=(1+.6*clamp((v-250)/1150,0,1))*fovM/FOV*(1-.15*adsT)*TQ.sens*fr;olhar(-dx*.006*k,-dy*.0045*k);}
 function tqAperta(b){b.el.classList.add('on');const v=me?.alive&&G&&!G.over;
-  if(b.tipo==='tiro'){if(v){trig=true;semi=false;pedido=.15;}}
-  else if(b.id==='Mira'){if(v)ads=!ads;}
+  if(b.tipo==='tiro'){if(v){if(TQ.mirar&&!ads){ads=true;TQ.mAuto=true;}trig=true;semi=false;pedido=.15;}} // opcao: apertar ATIRAR ja abre a mira; soltar fecha
+  else if(b.id==='Mira'){if(v){ads=!ads;TQ.mAuto=false;}}
   else if(b.id==='Recarga'){if(v)reload(me);}
   else if(b.id==='Pulo'){if(v)puloT=.12;}
   else if(b.id==='Agacha'){if(v)key.KeyC=!(key.KeyC||me.crouch);}
@@ -1342,10 +1342,10 @@ function tqFim1(d,cancela){const b=d.b,p=d.papel,x=d.x,y=d.y;d.papel=0;d.id=-1;d
   if(p===1){TQ.f=TQ.s=0;if(TQ.corr){TQ.corr=false;key.ShiftLeft=false;}tqBase.style.display='none';}
   else if(p===2){const e=tqPapel(4);if(e){e.papel=2;e.v=0;}} // o dedo em espera assume o giro a partir de onde esta
   else if(p===3&&b){b.dono=-1;b.el.classList.remove('on');
-    if(b.tipo==='tiro'){if(TBN.Fogo.dono<0&&TBN.Fogo2.dono<0)trig=false;}
+    if(b.tipo==='tiro'){if(TBN.Fogo.dono<0&&TBN.Fogo2.dono<0){trig=false;if(TQ.mAuto){ads=false;TQ.mAuto=false;}}}
     else if(b.id==='Folego')key.ShiftLeft=false;else if(b.id==='Bomba')key.KeyF=false;
     else if(b.tipo==='fim'&&!cancela&&tqEm(b,x,y,12)){if(b.id==='Pausa')menu();else{menu();arsenal();}}}}
-function tqSolta(){for(const d of TD)if(d.papel)tqFim1(d,true);for(const b of TB)if(b.dono>=0){b.dono=-1;b.el.classList.remove('on');}trig=false;TQ.f=TQ.s=0;TQ.atrito=1;if(TQ.corr){TQ.corr=false;key.ShiftLeft=false;}key.KeyF=false;tqBase.style.display='none';}
+function tqSolta(){for(const d of TD)if(d.papel)tqFim1(d,true);for(const b of TB)if(b.dono>=0){b.dono=-1;b.el.classList.remove('on');}trig=false;if(TQ.mAuto){ads=false;TQ.mAuto=false;}TQ.f=TQ.s=0;TQ.atrito=1;if(TQ.corr){TQ.corr=false;key.ShiftLeft=false;}key.KeyF=false;tqBase.style.display='none';}
 function tqIni(ev){if(!TQ.on)return;ev.preventDefault();TQ.ult=tqAgora();if(TQ.sujo)tqRects();
   for(const d of TD)if(d.papel){let ok=false;for(let i=0;i<ev.touches.length;i++)if(ev.touches[i].identifier===d.id)ok=true;if(!ok)tqFim1(d,true);} // o iPhone as vezes engole o fim de um toque
   for(let i=0;i<ev.changedTouches.length;i++){const t=ev.changedTouches[i],x=t.clientX,y=t.clientY;let d=tqDe(t.identifier);if(d)continue;for(const q of TD)if(!q.papel){d=q;break;}if(!d)continue;
@@ -1394,10 +1394,10 @@ addEventListener('pagehide',()=>{if(TQ.on)tqSolta();});addEventListener('pagesho
 {const rz=()=>{resize();TQ.sujo=true;};addEventListener('orientationchange',()=>{if(TQ.on)tqSolta();rz();requestAnimationFrame(rz);setTimeout(rz,300);});try{new ResizeObserver(()=>{if(TQ.on)rz();}).observe(document.documentElement);}catch{}}
 $('nick').addEventListener('blur',()=>{if(TQ.on)try{scrollTo(0,0);}catch{}});$('deiteM').onclick=()=>{if(G)menu();};
 // opcoes do toque: sensibilidade, mao e segundo botao de tiro. Dentro do Concord nada fica gravado entre sessoes; a troca de mapa leva pela URL
-{const le=(k,q)=>{let v=QS.get(q);try{v??=localStorage.getItem(k);}catch{}return v;},s=parseFloat(le('ldf_sens','sens'));if(s>=.5&&s<=2)TQ.sens=Math.round(s*10)/10;TQ.canhoto=le('ldf_mao','mao')==='e';TQ.fogo2=le('ldf_f2','f2')!=='0';}
-function tqOpcUI(){$('tqSv').textContent=Math.round(TQ.sens*100)+'%';for(const b of document.querySelectorAll('[data-mao]'))b.setAttribute('aria-pressed',(b.dataset.mao==='e')===TQ.canhoto);for(const b of document.querySelectorAll('[data-f2]'))b.setAttribute('aria-pressed',(b.dataset.f2==='1')===TQ.fogo2);}
-function tqOpc(k,v){if(k==='sens'){TQ.sens=clamp(Math.round(v*10)/10,.5,2);gravar('ldf_sens',TQ.sens);}else if(k==='mao'){TQ.canhoto=v==='e';gravar('ldf_mao',v);document.body.classList.toggle('canhoto',TQ.on&&TQ.canhoto);}else{TQ.fogo2=!!v;gravar('ldf_f2',v?'1':'0');}TQ.sujo=true;tqOpcUI();}
-$('tqSm').onclick=()=>tqOpc('sens',TQ.sens-.1);$('tqSM').onclick=()=>tqOpc('sens',TQ.sens+.1);for(const b of document.querySelectorAll('[data-mao]'))b.onclick=()=>tqOpc('mao',b.dataset.mao);for(const b of document.querySelectorAll('[data-f2]'))b.onclick=()=>tqOpc('f2',b.dataset.f2==='1');
+{const le=(k,q)=>{let v=QS.get(q);try{v??=localStorage.getItem(k);}catch{}return v;},s=parseFloat(le('ldf_sens','sens'));if(s>=.5&&s<=2)TQ.sens=Math.round(s*10)/10;TQ.canhoto=le('ldf_mao','mao')==='e';TQ.fogo2=le('ldf_f2','f2')!=='0';TQ.mirar=le('ldf_ma','ma')!=='0';}
+function tqOpcUI(){$('tqSv').textContent=Math.round(TQ.sens*100)+'%';for(const b of document.querySelectorAll('[data-mao]'))b.setAttribute('aria-pressed',(b.dataset.mao==='e')===TQ.canhoto);for(const b of document.querySelectorAll('[data-f2]'))b.setAttribute('aria-pressed',(b.dataset.f2==='1')===TQ.fogo2);for(const b of document.querySelectorAll('[data-ma]'))b.setAttribute('aria-pressed',(b.dataset.ma==='1')===TQ.mirar);}
+function tqOpc(k,v){if(k==='sens'){TQ.sens=clamp(Math.round(v*10)/10,.5,2);gravar('ldf_sens',TQ.sens);}else if(k==='mao'){TQ.canhoto=v==='e';gravar('ldf_mao',v);document.body.classList.toggle('canhoto',TQ.on&&TQ.canhoto);}else if(k==='ma'){TQ.mirar=!!v;gravar('ldf_ma',v?'1':'0');}else{TQ.fogo2=!!v;gravar('ldf_f2',v?'1':'0');}TQ.sujo=true;tqOpcUI();}
+$('tqSm').onclick=()=>tqOpc('sens',TQ.sens-.1);$('tqSM').onclick=()=>tqOpc('sens',TQ.sens+.1);for(const b of document.querySelectorAll('[data-mao]'))b.onclick=()=>tqOpc('mao',b.dataset.mao);for(const b of document.querySelectorAll('[data-f2]'))b.onclick=()=>tqOpc('f2',b.dataset.f2==='1');for(const b of document.querySelectorAll('[data-ma]'))b.onclick=()=>tqOpc('ma',b.dataset.ma==='1');
 Object.assign(TQ,{liga:tqLiga,solta:tqSolta,opc:tqOpc,botoes:TB,dedos:TD,estado:()=>({on:TQ.on,f:TQ.f,s:TQ.s,corr:TQ.corr,trig,ads,semi,atrito:TQ.atrito,pe:TQ.pe,mov:tqPapel(1)?.id??-1,olh:tqPapel(2)?.id??-1,dedos:TD.filter(d=>d.papel).map(d=>[d.id,d.papel,d.b?.id||'']),botoes:Object.fromEntries(TB.map(b=>[b.id,{vis:b.vis,dono:b.dono,x:Math.round(b.x),y:Math.round(b.y),r:Math.round(b.r)}]))})});
 // perda do contexto de video (o iPhone tira de quem ficou no fundo): o Three reenvia texturas e geometrias; o ceu e o ambiente, desenhados uma vez, sao refeitos aqui
 cv.addEventListener('webglcontextlost',()=>{$('ctx').style.display='flex';});
