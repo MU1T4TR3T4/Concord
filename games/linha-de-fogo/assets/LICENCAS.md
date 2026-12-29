@@ -19,3 +19,12 @@ Baixados em 2026-12-28. Texturas 2K JPG, modelos glTF 1K, céu HDR 2K.
 | [overcast_soil_puresky](https://polyhaven.com/a/overcast_soil_puresky) | Jarod Guest, Sergej Majboroda | 4.6 MB | CC0 1.0 |
 
 Os arquivos em `modelos/` são versões simplificadas por nós a partir de `originais/`.
+
+## Mapa Parobé
+
+Os contornos dos prédios (constante `PAROBE.D` em `index.html`) são um banco de dados derivado, disponível sob a licença ODbL 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+
+- © colaboradores do OpenStreetMap: https://www.openstreetmap.org/copyright
+- Microsoft Building Footprints: https://github.com/microsoft/GlobalMLBuildingFootprints
+
+Modelos, texturas e fachadas do mapa foram feitos por nós, por código. Nenhuma foto foi usada como textura.
