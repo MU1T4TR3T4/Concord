@@ -19,3 +19,7 @@ Baixados em 2026-12-28. Texturas 2K JPG, modelos glTF 1K, céu HDR 2K.
 | [overcast_soil_puresky](https://polyhaven.com/a/overcast_soil_puresky) | Jarod Guest, Sergej Majboroda | 4.6 MB | CC0 1.0 |
 
 Os arquivos em `modelos/` são versões simplificadas por nós a partir de `originais/`.
+
+## Bonecos
+
+Os soldados (`bonecos/soldados.bin`) são nossos, gerados por código. `bonecos/imp/reduzir.js` é o redutor de malha do [meshoptimizer](https://github.com/zeux/meshoptimizer) 0.20 (Arseny Kapoulkine), licença MIT.

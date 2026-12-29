@@ -6,12 +6,21 @@ export const SERVER_URL: string =
   import.meta.env.VITE_SERVER_URL || (import.meta.env.DEV ? 'http://localhost:8787' : location.origin);
 const TOKEN_KEY = 'concord.token';
 
+export interface Boneco {
+  url: string;
+  /** 'glb' = modelo próprio; 'img' = imagens no soldado do jogo. */
+  tipo: 'glb' | 'img';
+  v: number;
+}
+
 export interface User {
   id: string;
   username: string;
   displayName: string;
   /** Versão da foto de perfil; null ou ausente = sem foto. */
   avatar?: number | null;
+  /** Personagem 3D próprio no Linha de Fogo (endereço relativo ao servidor), se enviou um. */
+  boneco?: Boneco | null;
   /** Selos dados pelo admin (ids do catálogo em Badges.tsx). */
   badges?: string[];
   /** É o admin geral do servidor? */
@@ -685,6 +694,12 @@ async function upload(path: string, body: Blob, type: string): Promise<any> {
   if (!res.ok) throw new Error(data.error ?? 'Falha no envio');
   return data;
 }
+
+/** Envia o personagem próprio já preparado pela tela do jogo: versão de PC e de celular. */
+export const uploadBoneco = (tipo: 'glb' | 'img', alta: ArrayBuffer, leve: ArrayBuffer): Promise<User> =>
+  upload(`/api/boneco?${new URLSearchParams({ tipo, n: String(alta.byteLength) })}`, new Blob([alta, leve]), 'application/octet-stream');
+/** Tira o meu personagem (ou, sendo admin, o de outra pessoa): volta a valer o soldado do jogo. */
+export const removeBoneco = (userId?: string) => request('profile.boneco.remove', userId ? { userId } : {});
 
 export const uploadAvatar = (image: Blob) => upload('/api/avatar', image, image.type);
 

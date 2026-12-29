@@ -35,7 +35,14 @@ interface UserRow {
   avatar: number | null;
   /** Selos dados pelo admin: lista de ids em JSON. */
   badges: string | null;
+  /** Personagem 3D próprio nos jogos: {k, tipo, v} em JSON, ou null. */
+  boneco: string | null;
 }
+
+// ---- personagem próprio: dois pacotes prontos (PC e celular), feitos pela tela do jogo
+const MAX_BONECO_BYTES = { alta: 1_500_000, leve: 400_000 };
+/** Assinatura dos pacotes: modelo (glTF binário) ou imagens para vestir o soldado. */
+const BONECO_MAGIC: Record<string, string> = { glb: 'glTF', img: 'LDFI' };
 
 const MAX_AVATAR_BYTES = 200 * 1024;
 const MAX_SOUND_BYTES = 512 * 1024;
@@ -134,6 +141,11 @@ export class Hub extends DurableObject<Env> {
       CREATE INDEX IF NOT EXISTS idx_members_user ON group_members (user_id);
       CREATE TABLE IF NOT EXISTS avatars (
         user_id TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL);
+      -- Personagem próprio: k é sorteado a cada envio (o endereço é público para quem o tiver).
+      CREATE TABLE IF NOT EXISTS bonecos (
+        k TEXT NOT NULL, q TEXT NOT NULL, user_id TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
+        PRIMARY KEY (k, q));
+      CREATE INDEX IF NOT EXISTS idx_bonecos_user ON bonecos (user_id);
       -- scope 'group': som do grupo, qualquer membro usa. scope 'user': som pessoal do dono.
       CREATE TABLE IF NOT EXISTS sounds (
         id TEXT PRIMARY KEY, scope TEXT NOT NULL, group_id TEXT, owner_id TEXT NOT NULL,
@@ -159,6 +171,11 @@ export class Hub extends DurableObject<Env> {
     // Selos que o admin dá às pessoas: lista de ids em JSON.
     try {
       this.sql.exec('ALTER TABLE users ADD COLUMN badges TEXT');
+    } catch {
+      /* a coluna já existe */
+    }
+    try {
+      this.sql.exec('ALTER TABLE users ADD COLUMN boneco TEXT');
     } catch {
       /* a coluna já existe */
     }
@@ -202,12 +219,22 @@ export class Hub extends DurableObject<Env> {
       return this.blob('SELECT mime, data FROM sounds WHERE id = ?', url.pathname.slice('/api/sound/'.length));
     }
 
+    if (req.method === 'GET' && url.pathname.startsWith('/api/boneco/')) {
+      const row = this.one('SELECT mime, data FROM bonecos WHERE k = ? AND q = ?',
+        url.pathname.slice('/api/boneco/'.length), url.searchParams.get('q') === 'leve' ? 'leve' : 'alta');
+      if (!row) return new Response('Not found', { status: 404 });
+      return new Response(row.data as ArrayBuffer, {
+        headers: { 'Content-Type': String(row.mime), 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable' },
+      });
+    }
+
     if (req.method === 'GET' && url.pathname.startsWith('/api/game/')) return this.gameFile(url.pathname.slice('/api/game/'.length));
 
     if (req.method !== 'POST') return json({ error: 'Método não permitido' }, 405);
     try {
       if (url.pathname === '/api/games' || url.pathname.startsWith('/api/games/')) return json(await this.uploadGame(req, url));
       if (url.pathname === '/api/avatar') return json(await this.uploadAvatar(req));
+      if (url.pathname === '/api/boneco') return json(await this.uploadBoneco(req, url));
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
       const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
       if (url.pathname === '/api/register') return json(await this.register(body));
@@ -247,6 +274,34 @@ export class Hub extends DurableObject<Env> {
     const me = this.user(uid)!;
     this.sendTo([...this.audienceOf(uid), uid], 'user.update', me);
     return me;
+  }
+
+  /**
+   * Personagem próprio: POST /api/boneco?tipo=glb|img&n=<bytes da versão de PC>, com as duas versões
+   * (PC e celular) coladas uma na outra. O novo apaga o anterior. O conteúdo é conferido por cada jogo que o recebe.
+   */
+  private async uploadBoneco(req: Request, url: URL) {
+    const uid = await this.httpUser(req);
+    const tipo = url.searchParams.get('tipo') ?? '';
+    const magic = Object.hasOwn(BONECO_MAGIC, tipo) ? BONECO_MAGIC[tipo] : null;
+    if (!magic) throw new Fail('Tipo de personagem não aceito');
+    const max = MAX_BONECO_BYTES.alta + MAX_BONECO_BYTES.leve;
+    if (Number(req.headers.get('Content-Length') ?? 0) > max) throw new Fail('Personagem grande demais');
+    const data = await req.arrayBuffer();
+    const n = Number(url.searchParams.get('n'));
+    if (!Number.isInteger(n) || n < 16 || data.byteLength - n < 16) throw new Fail('Personagem incompleto');
+    if (n > MAX_BONECO_BYTES.alta || data.byteLength - n > MAX_BONECO_BYTES.leve) throw new Fail('Personagem grande demais');
+    const parts = { alta: data.slice(0, n), leve: data.slice(n) };
+    for (const p of Object.values(parts)) {
+      if (String.fromCharCode(...new Uint8Array(p, 0, 4)) !== magic) throw new Fail('Este arquivo não é um personagem pronto');
+    }
+    const k = crypto.randomUUID();
+    const mime = tipo === 'glb' ? 'model/gltf-binary' : 'application/octet-stream';
+    this.sql.exec('DELETE FROM bonecos WHERE user_id = ?', uid);
+    for (const [q, p] of Object.entries(parts)) this.sql.exec('INSERT INTO bonecos (k, q, user_id, mime, data) VALUES (?,?,?,?,?)', k, q, uid, mime, p);
+    this.sql.exec('UPDATE users SET boneco = ? WHERE id = ?', JSON.stringify({ k, tipo, v: Date.now() }), uid);
+    this.pushUser(uid, uid);
+    return this.user(uid);
   }
 
   private async uploadSound(req: Request, url: URL) {
@@ -551,6 +606,17 @@ export class Hub extends DurableObject<Env> {
         const me = this.user(uid)!;
         this.sendTo([...this.audienceOf(uid), uid], 'user.update', me);
         return me;
+      }
+
+      // Personagem próprio: cada um tira o seu; o admin tira o de qualquer pessoa.
+      case 'profile.boneco.remove': {
+        const target = this.user(String(d.userId ?? uid));
+        if (!target) throw new Fail('Usuário não encontrado');
+        if (target.id !== uid) this.requireAdmin(uid);
+        this.sql.exec('DELETE FROM bonecos WHERE user_id = ?', target.id);
+        this.sql.exec('UPDATE users SET boneco = NULL WHERE id = ?', target.id);
+        this.pushUser(target.id, uid);
+        return null;
       }
 
       // ---- sons
@@ -1076,7 +1142,7 @@ export class Hub extends DurableObject<Env> {
   }
 
   private user(id: string) {
-    const r = this.one('SELECT id, username, display_name, avatar, badges FROM users WHERE id = ?', id) as UserRow | null;
+    const r = this.one('SELECT id, username, display_name, avatar, badges, boneco FROM users WHERE id = ?', id) as UserRow | null;
     return r ? this.userObj(r) : null;
   }
 
@@ -1088,10 +1154,12 @@ export class Hub extends DurableObject<Env> {
       /* valor antigo ou inválido: fica sem selos */
     }
     const es = this.one("SELECT id, name, emoji FROM sounds WHERE scope = 'entry' AND owner_id = ?", r.id);
+    const bo = r.boneco ? (JSON.parse(r.boneco) as { k: string; tipo: string; v: number }) : null;
     return {
       id: r.id, username: r.username, displayName: r.display_name, avatar: r.avatar ?? null, badges,
       admin: r.username === this.adminUser(),
       entrySound: es ? { id: es.id, name: es.name, emoji: es.emoji } : null,
+      boneco: bo ? { url: `/api/boneco/${bo.k}`, tipo: bo.tipo, v: bo.v } : null,
     };
   }
 
@@ -1242,7 +1310,7 @@ export class Hub extends DurableObject<Env> {
       inviteCode: g.invite_code,
       channels: this.all('SELECT id, name, type FROM channels WHERE group_id = ? ORDER BY position', gid),
       members: this.all(
-        `SELECT u.id, u.username, u.display_name, u.avatar, u.badges FROM group_members m JOIN users u ON u.id = m.user_id
+        `SELECT u.id, u.username, u.display_name, u.avatar, u.badges, u.boneco FROM group_members m JOIN users u ON u.id = m.user_id
          WHERE m.group_id = ? ORDER BY u.display_name COLLATE NOCASE`,
         gid,
       ).map((u) => this.userObj(u as unknown as UserRow)),

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  MAX_GAME_BYTES, MAX_GAME_FILE_BYTES, MAX_GAME_FILES, deleteGame, gameHooks, gameUrl, playGame, quitGame, sendNow, setView,
-  uploadGame, type Game, type State,
+  MAX_GAME_BYTES, MAX_GAME_FILE_BYTES, MAX_GAME_FILES, SERVER_URL, deleteGame, gameHooks, gameUrl, playGame, quitGame, removeBoneco, sendNow,
+  setView, uploadBoneco, uploadGame, type Boneco, type Game, type State, type User,
 } from './store';
 import { Back, Icon } from './ui';
 
@@ -14,6 +14,7 @@ import { Back, Icon } from './ui';
  *   jogo -> app   { concord: 1, t: 'ready' }                    a página carregou
  *                 { concord: 1, t: 'send', d, to? }             entrega `d` aos outros jogadores
  *                 { concord: 1, t: 'close' }                    pede para fechar
+ *   (cada jogador do Linha de Fogo pode trazer `boneco: { url, tipo, v }`, o personagem próprio)
  *   app -> jogo   { concord: 1, t: 'init', me, hostId, players, solo }
  *                 { concord: 1, t: 'players', hostId, players } alguém entrou ou saiu
  *                 { concord: 1, t: 'msg', from, d }             mensagem de outro jogador
@@ -25,15 +26,27 @@ import { Back, Icon } from './ui';
 interface Player {
   id: string;
   name: string;
+  /** Personagem 3D próprio (só vai para o Linha de Fogo). */
+  boneco?: Boneco;
 }
 
-function nameOf(s: State, id: string): string {
-  if (s.me?.id === id) return s.me.displayName;
+/** Só este jogo recebe os personagens: os enviados pelas pessoas não veem o endereço deles. */
+const SHOOTER = 'linha-de-fogo';
+
+function userOf(s: State, id: string): User | undefined {
+  if (s.me?.id === id) return s.me;
   for (const g of s.groups) {
     const m = g.members.find((u) => u.id === id);
-    if (m) return m.displayName;
+    if (m) return m;
   }
-  return s.friends.find((f) => f.user.id === id)?.user.displayName ?? 'Jogador';
+  return s.friends.find((f) => f.user.id === id)?.user;
+}
+
+function player(s: State, id: string, gameId: string): Player {
+  const u = userOf(s, id);
+  const p: Player = { id, name: u?.displayName ?? 'Jogador' };
+  if (gameId === SHOOTER && u?.boneco) p.boneco = { ...u.boneco, url: SERVER_URL + u.boneco.url };
+  return p;
 }
 
 /** Quem está jogando `gameId` na sala `channelId`, do mais antigo para o mais novo. */
@@ -43,7 +56,7 @@ export function gamePlayers(s: State, channelId: string, gameId: string): Player
     .filter((p) => p.game === gameId)
     .sort((a, b) => (a.gameSince ?? 0) - (b.gameSince ?? 0) || (a.userId < b.userId ? -1 : 1))
     .filter((p) => !seen.has(p.userId) && seen.add(p.userId))
-    .map((p) => ({ id: p.userId, name: nameOf(s, p.userId) }));
+    .map((p) => player(s, p.userId, gameId));
 }
 
 /** Jogo ativo em uma sala de voz (o de quem começou primeiro), se houver. */
@@ -67,8 +80,8 @@ export function GamePlayer({ s }: { s: State }) {
 
   const me = s.me!;
   const channelId = s.myVoice?.channelId ?? '';
-  const list = play.solo ? [{ id: me.id, name: me.displayName }] : gamePlayers(s, channelId, play.gameId);
-  const key = list.map((p) => `${p.id}:${p.name}`).join('|');
+  const list = play.solo ? [player(s, me.id, play.gameId)] : gamePlayers(s, channelId, play.gameId);
+  const key = list.map((p) => `${p.id}:${p.name}:${p.boneco?.v ?? ''}`).join('|');
   const players = useMemo(() => list, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useRef({ players, solo: play.solo, me });
   latest.current = { players, solo: play.solo, me };
@@ -219,6 +232,7 @@ export function GamesView({ s }: { s: State }) {
   const [error, setError] = useState('');
   const [upload, setUpload] = useState(false);
   const [confirm, setConfirm] = useState<Game | null>(null);
+  const [character, setCharacter] = useState(false);
   const room = s.myVoice ? s.groups.flatMap((g) => g.channels).find((c) => c.id === s.myVoice!.channelId) : undefined;
   const active = room ? roomGame(s, room.id) : null;
 
@@ -258,6 +272,7 @@ export function GamesView({ s }: { s: State }) {
                     <Icon name="play" size={14} /> {here ? 'Entrar na partida' : 'Jogar com a sala'}
                   </button>
                   <button className="btn ghost small" onClick={() => start(g, true)}>Testar sozinho</button>
+                  {g.id === SHOOTER && <button className="btn ghost small" onClick={() => setCharacter(true)}>Meu personagem</button>}
                   {!g.builtin && (g.ownerId === s.me?.id || s.me?.admin) && (
                     <button className="btn ghost small danger-text" onClick={() => setConfirm(g)} title="Apagar este jogo"><Icon name="trash" size={15} /></button>
                   )}
@@ -286,6 +301,7 @@ parent.postMessage({ concord: 1, t: 'send', d: { x: 1, y: 2 } }, '*');`}</pre>
         </details>
       </div>
       {upload && <GameUpload onClose={() => setUpload(false)} />}
+      {character && <Character s={s} onClose={() => setCharacter(false)} />}
       {confirm && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setConfirm(null)}>
           <div className="modal">
@@ -299,6 +315,74 @@ parent.postMessage({ concord: 1, t: 'send', d: { x: 1, y: 2 } }, '*');`}</pre>
         </div>
       )}
     </>
+  );
+}
+
+// ------------------------------------------------------------------ personagem próprio
+
+/**
+ * Tela do jogo que abre o modelo 3D da pessoa, mostra como fica e devolve o personagem pronto.
+ * Roda isolada como o jogo: o arquivo é lido lá dentro, longe da conta; só o envio é daqui.
+ */
+function Character({ s, onClose }: { s: State; onClose: () => void }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const busy = useRef(false);
+  const [error, setError] = useState('');
+  const mine = s.me?.boneco;
+  const others = useMemo(() => {
+    const all = new Map(s.groups.flatMap((g) => g.members).map((u) => [u.id, u]));
+    return s.me?.admin ? [...all.values()].filter((u) => u.boneco && u.id !== s.me!.id) : [];
+  }, [s.groups, s.me]);
+
+  useEffect(() => {
+    const onMessage = async (e: MessageEvent) => {
+      const m = e.data as { concord?: number; t?: string; tipo?: unknown; alta?: unknown; leve?: unknown } | null;
+      const win = frame.current?.contentWindow;
+      if (!m || m.concord !== 1 || !win || e.source !== win || m.t !== 'boneco' || busy.current) return;
+      const answer = (r: Record<string, unknown>) => win.postMessage({ concord: 1, ...r }, '*');
+      const buf = (x: unknown) => (x instanceof ArrayBuffer ? x : ArrayBuffer.isView(x) ? new Uint8Array(x.buffer, x.byteOffset, x.byteLength).slice().buffer : null);
+      const alta = buf(m.alta);
+      const leve = buf(m.leve);
+      if ((m.tipo !== 'glb' && m.tipo !== 'img') || !alta || !leve) return answer({ t: 'boneco.erro', motivo: 'Personagem incompleto' });
+      busy.current = true;
+      try {
+        await uploadBoneco(m.tipo, alta, leve);
+        answer({ t: 'boneco.ok' });
+      } catch (x) {
+        answer({ t: 'boneco.erro', motivo: (x as Error).message });
+      } finally {
+        busy.current = false;
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  const remove = (id?: string) => {
+    setError('');
+    removeBoneco(id).catch((e: Error) => setError(e.message));
+  };
+
+  return (
+    <div className="character">
+      <header className="game-bar">
+        <Icon name="game" />
+        <strong className="ellipsis">Meu personagem</strong>
+        <span className="game-who ellipsis">{mine ? 'Você está usando um personagem seu' : 'Você está usando o soldado do jogo'}</span>
+        <span className="grow" />
+        {mine && <button className="btn ghost small" onClick={() => remove()}>Tirar o meu</button>}
+        <button className="btn primary small" onClick={onClose}>Fechar</button>
+      </header>
+      {error && <div className="error">{error}</div>}
+      {others.length > 0 && (
+        <div className="character-others">
+          <span className="muted">Personagens das pessoas:</span>
+          {others.map((u) => <button key={u.id} className="btn ghost small danger-text" onClick={() => remove(u.id)}>Tirar o de {u.displayName}</button>)}
+        </div>
+      )}
+      <iframe ref={frame} title="Meu personagem" src={`${SERVER_URL}/games/${SHOOTER}/assets/bonecos/provador.html`}
+        sandbox="allow-scripts" referrerPolicy="no-referrer" />
+    </div>
   );
 }
 

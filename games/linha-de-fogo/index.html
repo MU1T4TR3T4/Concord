@@ -510,7 +510,7 @@ const MODELO={"m16a4":{"mz":0.7,"sy":0.076,"lh":[0.29,-0.004],"rh":[-0.018,-0.08
 let LOADER;const loader=()=>LOADER??=import('three/addons/loaders/GLTFLoader.js').then(m=>new m.GLTFLoader());
 const lodMat=new T.MeshStandardMaterial({vertexColors:true,roughness:.55,metalness:.35}),LOD={};
 const lod=id=>LOD[id]??=loader().then(l=>l.loadAsync(`assets/armas/${id}_lod.glb`)).then(g=>{let m;g.scene.traverse(o=>{if(o.isMesh)m=o.geometry;});return m;}).catch(e=>{console.error(e);LOD[id]=null;});
-function armar(e){const id=GUNS[e.arma].id,b=e.mesh.rig;if(b.arma===id)return;b.arma=id;b.fl.position.z=-MODELO[id].mz-.05;lod(id).then(g=>{if(!g||b.arma!==id)return;b.gun.geometry=g;b.gun.visible=true;});}
+function armar(e){const id=GUNS[e.arma].id,b=e.mesh.rig;if(e.mesh.bon){e.mesh.bon.trocarArma(id);return;}if(b.arma===id)return;b.arma=id;b.fl.position.z=-MODELO[id].mz-.05;lod(id).then(g=>{if(!g||b.arma!==id)return;b.gun.geometry=g;b.gun.visible=true;});}
 
 // esqueleto: [pai, x, y, z]
 const RIG=[[-1,0,.92,0],[0,0,.16,0],[1,0,.46,0],[1,-.2,.33,0],[3,0,-.27,0],[1,.2,.33,0],[5,0,-.27,0],[1,.08,.24,-.17],[0,-.1,-.04,0],[8,0,-.42,0],[9,0,-.4,0],[0,.1,-.04,0],[11,0,-.42,0],[12,0,-.4,0]];
@@ -538,21 +538,27 @@ function soldierParts(team,v){const n=team*3+v,sk=SKIN[n],hr=HAIR[n],L=[],a=(b,g
     if(v===0){a(2,rbox(.17,.13,.035,.018),0,.262,-.105,'#3b3f41',{r:[-1,0,0]});a(2,rbox(.1,.04,.012,.005),0,.272,-.124,'#a0632e',{r:[-1,0,0]});}else for(const x of[-1,1]){a(2,lathe([[0,-.012],[.027,-.01],[.027,.012],[0,.012]]),x*.036,.185,-.132,'#8c7142',{r:[Math.PI/2,0,0]});a(2,ball(.021,9,6),x*.036,.185,-.139,'#26343a',{s:[1,1,.45]});}}
   return L;}
 const SOLDIER={};let bodyN=0;
+/* Bonecos novos (assets/bonecos). Carregam em segundo plano; ate ficarem prontos, ou se falharem, vale o soldado antigo. */
+let BON=null,bonTira=0,bonLimpa=null;
+const bonecoDe=e=>{const id=e===me&&!NET.sala?NET.id:e.dono;if(id)for(const p of NET.players)if(p.id===id)return p.boneco;return undefined;},largaCorpo=m=>{if(m.bon)BON.descartar(m);else{scene.remove(m);m.skeleton.dispose();}};
+function aquecerBonecos(){if(!BON||bonLimpa)return;bonLimpa=BON.aquecer();bonTira=2;renderer.shadowMap.needsUpdate=true;}
+async function carregarBonecos(){try{const{criarBonecos}=await import('./assets/bonecos/bonecos.js');BON=await criarBonecos({cena:scene,cam,leve:CEL,volume:comVolume,temVolume:()=>!!volDados,armaMat:lodMat,arma:lod,MODELO,claroes:CLAROES});
+  bodyN=0;for(const e of ents){const v=e.mesh.visible;largaCorpo(e.mesh);e.mesh=body(e.team);e.mesh.visible=v;armar(e);}aquecerBonecos();}catch(e){console.error(e);BON=null;}}
 // uma vez por quadro, com a camera ja no lugar: troca o material de quem e inimigo vivo e cuida das marcas (uma linha de visada por marca a cada 6 quadros)
-function inimTick(dt){if(!me)return;const tm=me.team,cp=cam.position,esc=clamp(innerHeight*.03,9,15)*2*Math.tan(cam.fov*Math.PI/360)/Math.max(1,innerHeight);let n=0;INI.value.copy(REALCE[1-tm]);marcaI++;
-  for(let i=0;i<ents.length;i++){const e=ents[i];if(e===me)continue;const ini=e.team!==tm,mt=ini&&e.alive?soldierIni:soldierMat;if(e.mesh.material!==mt)e.mesh.material=mt;if(!ini||n>=MARCA.length)continue;
+function inimTick(dt){if(!me)return;const tm=me.team,cp=cam.position,esc=clamp(innerHeight*.03,9,15)*2*Math.tan(cam.fov*Math.PI/360)/Math.max(1,innerHeight);let n=0;INI.value.copy(REALCE[1-tm]);BON?.realce(REALCE[1-tm]);marcaI++;
+  for(let i=0;i<ents.length;i++){const e=ents[i];if(e===me)continue;const ini=e.team!==tm,mt=ini&&e.alive?soldierIni:soldierMat;if(e.mesh.bon)e.mesh.bon.modo(ini&&e.alive?'inimigo':'normal');else if(e.mesh.material!==mt)e.mesh.material=mt;if(!ini||n>=MARCA.length)continue;
     const q=MARCA[n++],s=q.s,d=e.alive&&e.mesh.visible?Math.hypot(e.x-cp.x,e.y-cp.y,e.z-cp.z):0;if(!s.parent){s.visible=false;scene.add(s);}
     if(d<=18)q.v=false;else if((marcaI+n)%6===0)q.v=!tapado(cp.x,cp.y,cp.z,e.x,e.y+eye(e)-.2,e.z);
     q.a+=((q.v?clamp((d-18)/10,0,1)*.9:0)-q.a)*(1-Math.exp(-dt*(q.v?10:18)));
     if(q.a>.02){s.visible=true;s.material.opacity=q.a;s.material.color.copy(REALCE[e.team]);s.position.set(e.x,e.y+e.h+.3,e.z);s.scale.set(esc,esc,1);}else s.visible=false;}
   for(;n<MARCA.length;n++){MARCA[n].s.visible=false;MARCA[n].a=0;MARCA[n].v=false;}
   if(marcaQ>0){marcaQ--;const s=MARCA[0].s;if(!s.visible){s.visible=true;s.material.opacity=0;}}} // marcaQ: nos dois primeiros quadros a marca e desenhada invisivel, para o programa dela compilar na entrada e nao no meio do tiroteio
-function body(team){SEG=2;const v=bodyN++%3,geo=SOLDIER[team*3+v]??=fuse(soldierParts(team,v),true),m=new T.SkinnedMesh(geo,soldierMat),b=RIG.map(([p,x,y,z])=>{const q=new T.Bone();q.position.set(x,y,z);return q;});RIG.forEach(([p],i)=>(p<0?m:b[p]).add(b[i]));m.updateMatrixWorld(true);m.bind(new T.Skeleton(b));m.boundingSphere=new T.Sphere(V3(0,.9,0),2);m.castShadow=m.receiveShadow=true;m.rotation.order='YXZ';
+function body(team){if(BON)return BON.corpo(team,bodyN++);SEG=2;const v=bodyN++%3,geo=SOLDIER[team*3+v]??=fuse(soldierParts(team,v),true),m=new T.SkinnedMesh(geo,soldierMat),b=RIG.map(([p,x,y,z])=>{const q=new T.Bone();q.position.set(x,y,z);return q;});RIG.forEach(([p],i)=>(p<0?m:b[p]).add(b[i]));m.updateMatrixWorld(true);m.bind(new T.Skeleton(b));m.boundingSphere=new T.Sphere(V3(0,.9,0),2);m.castShadow=m.receiveShadow=true;m.rotation.order='YXZ';
   const fl=new T.Sprite(new T.SpriteMaterial({map:CLARAO,color:'#ffe2b0',blending:T.AdditiveBlending,depthWrite:false}));fl.position.set(0,.01,-.6);fl.visible=false;const gun=new T.Mesh(new T.BufferGeometry(),lodMat);gun.visible=false;gun.castShadow=true;gun.frustumCulled=false;b[7].add(fl,gun);m.rig={b,fl,gun,ph:R()*6,mv:0,amp:0,aim:0,seed:R()*20,fall:1,side:0,mt:0,ft:0,dx:0,dz:1};scene.add(m);return m;}
 const _d=V3(),_n=V3(),_e=V3(),_u=V3(),_w=V3(),_q=new T.Quaternion(),_t=V3(),_s=V3(),_m=V3(),PK=V3(0,.05,-1),PL=V3(-.5,-1,.1),PR=V3(.9,-.7,.3);
 function ik(A,B,S,to,pole,a,b){const d=_d.copy(to).sub(S),l=clamp(d.length(),.06,a+b-.003);d.normalize();const c=(a*a+l*l-b*b)/(2*a*l),h=Math.sqrt(Math.max(0,1-c*c))*a;_n.copy(pole).addScaledVector(d,-pole.dot(d)).normalize();_e.copy(d).multiplyScalar(c*a).addScaledVector(_n,h);A.quaternion.setFromUnitVectors(YN,_u.copy(_e).normalize());_w.copy(d).multiplyScalar(l).sub(_e).normalize();B.quaternion.setFromUnitVectors(YN,_w).premultiply(_q.copy(A.quaternion).invert());}
 const ease=(a,b,x)=>{x=clamp((x-a)/(b-a),0,1);return x*x*(3-2*x);};
-function pose(e,dt){const m=e.mesh,r=m.rig,b=r.b,k=1-Math.exp(-dt*10),sp=e.alive?Math.hypot(e.vx,e.vz):0,sy=Math.sin(e.yaw),cy=Math.cos(e.yaw);
+function pose(e,dt){if(e.mesh.bon){BON.quadro(e,dt,time,e===me,pitch,bonecoDe(e));return;}const m=e.mesh,r=m.rig,b=r.b,k=1-Math.exp(-dt*10),sp=e.alive?Math.hypot(e.vx,e.vz):0,sy=Math.sin(e.yaw),cy=Math.cos(e.yaw);
   if(sp>.3){const fx=e.vx/sp,fz=e.vz/sp;r.dx+=((fx*cy-fz*sy)-r.dx)*k;r.dz+=(-(fx*sy+fz*cy)-r.dz)*k;}r.mv+=(Math.min(1,sp/4.6)-r.mv)*k;
   // passada: cadencia de gente (2,4 passos/s andando, 3,8 correndo) e amplitude em que o pe de apoio recua na velocidade do corpo, para nao patinar
   const cad=1.6+.32*sp;if(sp>.3)r.ph+=Math.PI*cad*dt;r.amp+=((sp>.3?Math.min(.46,sp/(Math.PI*cad)):0)-r.amp)*k;
@@ -855,7 +861,7 @@ function gunTick(e,dt){e.shot-=dt;if(e.reload>0&&(e.reload-=dt)<=0){e.reload=0;c
   if(e.hp<100&&time-e.hurtAt>4)e.hp=Math.min(100,e.hp+40*dt);}
 
 /* ---------- partida ---------- */
-function start(mode,mid){for(const e of ents){scene.remove(e.mesh);e.mesh.skeleton.dispose();}ents.length=0;bodyN=0;feeds.length=0;
+function start(mode,mid){for(const e of ents)largaCorpo(e.mesh);ents.length=0;bodyN=0;feeds.length=0;
   const nick=($('nick').value.trim()||'Jogador').slice(0,16);try{localStorage.setItem('ldf_nick',nick);}catch{}
   const sorteio=[...BOTS].sort(()=>R()-.5);azar=0;
   if(NET.sala){mode='tdm';if(mid)NET.mid=mid;else{NET.mid=1+(R()*1e9|0);distribuir(true);NET.rT=0;} // sala: 10 vagas fixas (0-4 Maré, 5-9 Ferrugem); cada humano ocupa uma, o resto e robo do anfitriao
@@ -1112,12 +1118,12 @@ const POS=(()=>{const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType,sampl
     const f=Math.tan(cam.fov*Math.PI/360);U.k.value.set(f*cam.aspect,f);U.px.value.set(1/tam.x,1/tam.y);U.s.value=performance.now()%997;renderer.setRenderTarget(rt);renderer.render(scene,cam);const at=renderer.shadowMap.needsUpdate;
     q.material=A;renderer.setRenderTarget(ao);renderer.render(e,c);U.e.value=renderer.toneMappingExposure;q.material=H;renderer.setRenderTarget(b1);renderer.render(e,c);
     q.material=G;UG.t.value=b1.texture;UG.d.value.set(6/tam.x,0);renderer.setRenderTarget(b2);renderer.render(e,c);UG.t.value=b2.texture;UG.d.value.set(0,6/tam.y);renderer.setRenderTarget(b1);renderer.render(e,c);q.material=B;renderer.setRenderTarget(null);renderer.render(e,c);renderer.shadowMap.needsUpdate=at;}};})();
-function render3D(){if(qual==='alta')POS.desenha();else renderer.render(scene,cam);}
+function render3D(){if(bonLimpa&&bonTira--<=0){bonLimpa();bonLimpa=null;}if(qual==='alta')POS.desenha();else renderer.render(scene,cam);}
 const HUDS={cross:$('cross'),hit:$('hit'),abate:$('abate'),hurt:$('hurt'),dano:$('dano')},hudV={},poe=(id,h)=>{if(hudV[id]!==h){hudV[id]=h;$(id).innerHTML=h;}},mostra=(id,v)=>{if(hudV['_'+id]!==v){hudV['_'+id]=v;$(id).style.display=v?'block':'none';}}; /* poe/mostra: o DOM so e tocado quando o valor muda */let camFixa=null; // camera de teste: LDF.foto([x,y,z],[alvo])
 function draw(dt){
   if(camFixa){adaptar(Math.max(dt,.05));const[p,a]=camFixa;cam.position.set(...p);cam.lookAt(...a);cam.fov=70;cam.updateProjectionMatrix();gunView.visible=false;for(const e of ents){e.mesh.visible=e.alive||e.diedAt>0;if(e.mesh.visible)pose(e,pz()?0:dt);}trTick(dt);fxTick(dt);inimTick(Math.max(dt,.05));peTick();renderer.shadowMap.needsUpdate=true;render3D();return;}
   if(!G){const a=performance.now()/9000;CASA?cam.position.set(Math.sin(a)*24,17,30):cam.position.set(Math.sin(a)*20,22,52);cam.lookAt(0,CASA?0:2,0);gunView.visible=false;render3D();return;}
-  {const m=me.mesh,s=me.alive?SOMBRA:soldierMat;if(m.material!==s){m.material=s;m.rig.gun.material=me.alive?SOMBRA:lodMat;}} // vivo, o corpo do jogador so faz sombra
+  if(me.mesh.bon)me.mesh.bon.modo(me.alive?'sombra':'normal');else{const m=me.mesh,s=me.alive?SOMBRA:soldierMat;if(m.material!==s){m.material=s;m.rig.gun.material=me.alive?SOMBRA:lodMat;}} // vivo, o corpo do jogador so faz sombra
   for(const e of ents){e.mesh.visible=e.alive||e.diedAt>0;if(e.mesh.visible)pose(e,pz()?0:dt);}
   const g=GUNS[me.gun],tm=time-me.diedAt,spec=me.alive||tm<1.2?null:ents.find(e=>e.alive&&e.team===me.team); // morto: 1,2 s no lugar da morte antes de assistir a um companheiro
   const z=me.alive?adsT:0,zs=z*z*(3-2*z); // z: mira na logica (linear); zs: a mesma, com arranque e assentamento, para a imagem
@@ -1198,7 +1204,7 @@ function comVolume(m){if(!CASA||!m?.isMeshStandardMaterial||m.userData.vol)retur
     s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vPv;uniform highp sampler3D uR,uG,uB;uniform float uVon;').replace('#include <lights_fragment_end>',`if(uVon>.5){vec3 nv=inverseTransformDirection(normal,viewMatrix),qv=((vPv+nv*.34-vec3(${VO.map(v=>v.toFixed(2))}))/${VP}+.5)/vec3(${VN.map(v=>v+'.')});vec4 n4=vec4(1.,nv);
       vec3 ev=max(vec3(0.),vec3(dot(texture(uR,qv),n4),dot(texture(uG,qv),n4),dot(texture(uB,qv),n4)));ev=ev*pow(max(dot(ev,vec3(.27)),.02),-.46)*.96+vec3(.14,.146,.155);irradiance=vec3(0.);iblIrradiance=ev;radiance*=clamp(dot(ev,vec3(.27)),.03,1.);}
       #include <lights_fragment_end>`);};m.customProgramCacheKey=()=>'vol'+chave;m.needsUpdate=true;return m;}
-const volumeEmTudo=()=>{scene.traverse(o=>{for(const m of[].concat(o.material||[]))comVolume(m);});for(const m of[...TROCA.values(),soldierMat,soldierIni,lodMat,...Object.values(VM)])comVolume(m);};
+const volumeEmTudo=()=>{BON?.volume();aquecerBonecos();scene.traverse(o=>{for(const m of[].concat(o.material||[]))comVolume(m);});for(const m of[...TROCA.values(),soldierMat,soldierIni,lodMat,...Object.values(VM)])comVolume(m);};
 async function carregarVolume(){const r=await fetch('assets/jogo/casa_luz.bin');if(!r.ok)throw Error('casa_luz.bin: '+r.status);const d=new Uint16Array(await r.arrayBuffer()),n=VN[0]*VN[1]*VN[2]*4;if(d.length!==n*3)throw Error('casa_luz.bin incompleto');volDados=d;
   ['uR','uG','uB'].forEach((k,c)=>{const t=new T.Data3DTexture(d.subarray(c*n,c*n+n),...VN);t.format=T.RGBAFormat;t.type=T.HalfFloatType;t.minFilter=t.magFilter=T.LinearFilter;t.needsUpdate=true;VOL[k].value=t;});}
 // o olho se acostuma: clareia devagar em lugar escuro
@@ -1308,7 +1314,7 @@ function aplicarSlots(ini){const host=souHost();let meu=null;
     e.dono=id;if(e.fora){e.k=e.d=0;e.alive=false;e.diedAt=-99;e.respawn=1;e.sn=0;e.target=null;continue;}if(ini)continue;if(ant!==id){e.k=e.d=0;if(ant&&!id)e.arma=IDX(BOTS[R()*BOTS.length|0]);}
     if(!e.rem&&e.bot&&(eraRem||!eraBot||eraFora))assumir(e);else if(e.rem&&(!eraRem||ant!==id)){e.sn=0;e.od=NaN;e.src='';e.target=null;if(ant!==id){e.alive=false;e.diedAt=-99;}}}
   if(meu&&meu!==me){me=meu;if(!ini){spawnAt(me,{x:me.x,y:me.y,z:me.z});me.alive=false;me.diedAt=-99;me.respawn=.8;}}return!!meu;}
-function sairPartida(){NET.fila.length=0;for(const e of ents){scene.remove(e.mesh);e.mesh.skeleton.dispose();}ents.length=0;G=null;NET.mid=0;feeds.length=0;$('hud').style.display='none';$('msg').textContent='';paused=true;trig=ads=false;for(const k in key)key[k]=false;try{document.exitPointerLock();}catch{}$('menu').style.display='flex';principal();$('bResume').style.display='none';salaUI();}
+function sairPartida(){NET.fila.length=0;for(const e of ents)largaCorpo(e.mesh);ents.length=0;G=null;NET.mid=0;feeds.length=0;$('hud').style.display='none';$('msg').textContent='';paused=true;trig=ads=false;for(const k in key)key[k]=false;try{document.exitPointerLock();}catch{}$('menu').style.display='flex';principal();$('bResume').style.display='none';salaUI();}
 function vLista(L){arr(L);const sl=arr(L[3]),kd=arr(L[4]);if(!Object.hasOwn(MAPAS_JOGO,L[0])||L[1]!=='tdm'||sl.length!==10||kd.length!==20)throw new Error('lista invalida');
   for(const s of sl)if(typeof s!=='string'||s.length>200)throw new Error('vaga invalida');for(const v of kd)int(v,0,99999);nNum(L[5],-100,99999);int(L[6],0,9999);int(L[7],0,9999);if(L[8]!==undefined)int(L[8],0,5);}
 function listaRx(mid,L,from){vLista(L);const mapa=L[0],modo=L[1],run=L[2],sl=L[3],kd=L[4],rel=L[5]/10,p0=L[6],p1=L[7],rob=L[8]??5;if(run===1)int(mid,1,2e9);
@@ -1380,7 +1386,7 @@ for(const b of $('times').children)b.onclick=()=>pedeTime(+b.dataset.t);
 for(const b of $('robos').querySelectorAll('[data-r]'))b.onclick=()=>mudaRobos(+b.dataset.r);
 robosUI();
 function ponteMsg(ev){if(ev.source!==window.parent)return;const m=ev.data;if(!m||m.concord!==1)return;try{
-  const lista=l=>{const r=arr(l).filter(p=>p&&typeof p.id==='string'&&p.id&&p.id.length<=200).slice(0,32).map(p=>({id:p.id,name:limpaN(p.name)}));if(NET.id&&!r.some(p=>p.id===NET.id))r.push({id:NET.id,name:NET.nome});return r;},hostDe=h=>NET.players.some(p=>p.id===h)?h:NET.players[0].id; // anfitriao desconhecido: vale o mais antigo da lista
+  const lista=l=>{const r=arr(l).filter(p=>p&&typeof p.id==='string'&&p.id&&p.id.length<=200).slice(0,32).map(p=>({id:p.id,name:limpaN(p.name),boneco:p.boneco}));if(NET.id&&!r.some(p=>p.id===NET.id))r.push({id:NET.id,name:NET.nome});return r;},hostDe=h=>NET.players.some(p=>p.id===h)?h:NET.players[0].id; // anfitriao desconhecido: vale o mais antigo da lista
   if(m.t==='insets')margens(m);else if(m.t==='init'&&m.insets&&typeof m.insets==='object')margens(m.insets); // margens seguras: do aplicativo para o jogo, nao vao para a rede
   if(m.t==='init'){if(!m.me||typeof m.me.id!=='string'||!m.me.id)return;NET.ponte=true;NET.id=m.me.id;NET.nome=limpaN(m.me.name);NET.players=lista(m.players);NET.host=hostDe(m.hostId);NET.solo=!!m.solo;
     if(NET.solo){if(!NET.sala&&!$('nick').value)$('nick').value=NET.nome.slice(0,16);}else{if(!NET.sala){NET.sala=true;if(G)sairPartida();}NET.viuHost=false;NET.olaT=performance.now();envia([0]);if(souHost()){if(!valendo())distribuir(false);NET.rSujo=true;NET.rT=NET.olaT+600;}}salaUI();} // o anfitriao espera 1 s antes de anunciar sala sem partida: se recarregou no meio de uma, alguem responde ao ola e ele a retoma
@@ -1488,8 +1494,9 @@ cv.addEventListener('webglcontextrestored',()=>{$('ctx').style.display='none';tr
 $('ctxR').onclick=()=>location.reload();
 if(CEL)document.body.classList.add('cel'); // no celular os graficos ficam em Leve: a Alta gasta memoria demais para o Safari do iPhone
 if(TOQUE0)tqLiga(true,false);else tqOpcUI();
+carregarBonecos();
 
-window.LDF={toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},get inimigos(){return ents.filter(e=>e.mesh.material===soldierIni).length},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
+window.LDF={toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},get inimigos(){return ents.filter(e=>e.mesh.bon?BON.inimigo(e.mesh):e.mesh.material===soldierIni).length},get bonecos(){return BON},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
 </script>
 </body>
 </html>
