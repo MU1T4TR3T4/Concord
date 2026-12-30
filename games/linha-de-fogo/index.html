@@ -145,7 +145,7 @@ body.toque #pe{grid-column:1/3;margin-top:6px}body.toque #pe #bVolta{width:120px
   <div id="qual" class="opc"><span>Gráficos</span><button data-q="leve">Leve</button><button data-q="alta">Alta</button></div><p id="qInfo" role="status"></p>
   <div id="tqOpc"><div class="opc"><span>Sensibilidade</span><button id="tqSm" aria-label="Menos sensibilidade">−</button><b id="tqSv">100%</b><button id="tqSM" aria-label="Mais sensibilidade">+</button></div><div class="opc"><span>Mão</span><button data-mao="d">Destro</button><button data-mao="e">Canhoto</button></div><div class="opc"><span>Mirar ao atirar</span><button data-ma="1">Sim</button><button data-ma="0">Não</button></div><div class="opc"><span>Recarga automática</span><button data-ra="1">Sim</button><button data-ra="0">Não</button></div></div>
   <p class="soToque"><b>Lado esquerdo</b>: andar (empurre até a borda para correr) · <b>Lado direito</b>: arraste para olhar · <b>Botões</b>: atirar, mirar, recarregar, pular, agachar e trocar de arma · <b>☰</b> abre o menu. Sem som? Confira a chave de silêncio e o volume.</p>
-  <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <span id="tAg"><b>Ctrl</b> agachar</span> · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · <b>F</b> plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p>
+  <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <span id="tAg"><b>Ctrl</b> agachar</span> · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · <b>6</b> usar a recompensa (3 abates seguidos: radar · 7: jato · 10: helicóptero) · <b>F</b> plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p>
   <p id="err"></p></div>
 </div>
 <div class="card" id="arsenal" hidden>
@@ -601,7 +601,7 @@ gr.receiveShadow=st.receiveShadow=true;gr.frustumCulled=st.frustumCulled=false;s
 const CLS={fuzil:'Fuzis',sub:'Submetralhadoras',lmg:'Metralhadoras',esc:'Escopetas',prec:'Precisão',pist:'Pistolas'};
 const BASE={fuzil:{hip:.03,ads:.002,fov:42,mira:4.2,slow:1,adsV:.5,som:[.36,.2,2200]},sub:{hip:.022,ads:.0035,fov:47,mira:5.5,slow:1.05,adsV:1,som:[.28,.13,3000]},lmg:{hip:.048,ads:.003,fov:44,mira:3,slow:.92,adsV:.5,som:[.42,.25,1700]},
  esc:{hip:.046,ads:.034,fov:50,mira:5,slow:1.05,adsV:.6,balas:8,cart:true,som:[.46,.4,1200]},prec:{hip:.09,ads:.0004,fov:18,mira:3,slow:1,adsV:.5,luneta:true,som:[.44,.5,1400]},pist:{hip:.024,ads:.003,fov:50,mira:7.5,slow:1.05,adsV:.9,som:[.28,.16,2600]}};
-const PEN={p:.12,m:.3,g:.6};
+const PEN={p:0,m:.3,g:.6},DURO=[1.4,1.8,.8,2.5,1,1.1]; // metros de parede que a bala vence: calibre pequeno nao atravessa. DURO: quanto cada material gasta (concreto, metal, madeira, terra, -, reboco)
 const W=(id,n,cls,[dmg,min],[q0,q1],rpm,modo,mag,res,rel,coice,pen,dica,x={})=>({id,n,cls,tipo:CLS[cls],dmg,min,queda:[q0,q1,min/dmg],rpm,modo,auto:modo==='auto',mag,res,rel:rel[0],relV:rel[1],coice,pen:PEN[pen],dica,...BASE[cls],...x});
 const GUNS=[
  W('m16a4','M16A4','fuzil',[40,30],[37.5,50],925,'rajada',30,60,[2.1,2.3],[.0055,.004],'m','Rajada de três tiros. Se os três acertam de perto ou de média distância, o alvo cai.'),
@@ -996,7 +996,7 @@ function marcar(p,b){const k=fK,s=fS,i=marcaN++%256,t=MATB.get(b)%5,A=MARCAS.geo
 function bater(x,y,z,d,b,atraso){if(!b||b.y1>=20||b.y0<-20)return;faceDe(_fa.set(x,y,z),b);impacto(x,y,z,_fn.x,_fn.y,_fn.z,d.x,d.y,d.z,MATB.get(b),atraso);marcar(_fa,b);if(ac)somImpacto(x,y,z,MATB.get(b),atraso);}
 // atravessa caixas finas conforme a arma; furos: [distancia de saida, forca que sobra]
 function furar(o,d,pen){const h=[],furos=[];for(const b of boxes){const a=rayBox(o,d,b,150);if(a<150){let s=1e9;for(const k of['x','y','z'])if(Math.abs(d[k])>1e-9)s=Math.min(s,(b[k+(d[k]>0?'1':'0')]-o[k])/d[k]);h.push([a,s,b]);}}h.sort((p,q)=>p[0]-q[0]);
-  let fim=0,resta=pen;for(const[a,s,b]of h){const de=Math.max(a,fim),e=s-de;if(e<=0)continue;if(e>resta)return{t:de,furos,b};resta-=e;fim=s;furos.push([s,.35+.5*resta/pen,a,b]);}return{t:150,furos};}
+  let fim=0,resta=pen;for(const[a,s,b]of h){const de=Math.max(a,fim),e=(s-de)*(DURO[MATB.get(b)]??1.4);if(e<=0)continue;if(e>resta)return{t:de,furos,b};resta-=e;fim=s;furos.push([s,.35+.5*resta/pen,a,b]);}return{t:150,furos};}
 function fire(e,d0,spread,rep){ // rep: tiro de entidade remota, com as direcoes ja sorteadas pelo dono (so imagem e som)
   const g=GUNS[e.gun],o={x:e.x,y:e.y+eye(e),z:e.z},tf=g.luneta||!g.balas&&++e.trc%3===0?2.3:.55;if(ac)somTiro(e,g);e.fireT=time;if(e===me){kick=1;tiroN++;}
   else{const c=cam.position,d2=(e.x-c.x)**2+(e.z-c.z)**2,sy=Math.sin(e.yaw),cy=Math.cos(e.yaw);if(d2<1225){fbE=e;fbT=time;} // robo perto: clarao que ilumina, fumaca do cano e capsula
@@ -1017,12 +1017,13 @@ function fire(e,d0,spread,rep){ // rep: tiro de entidade remota, com as direcoes
     const dm=g.dmg*(1-(1-mn)*clamp((t-q0)/(q1-q0),0,1))*zona*forca;
     if(rep);else if(NET.sala&&v.rem){if(time>=v.safe&&!G.over){(e===me?oH:bH).push(v.slot,Math.round(dm*10)/10,head?1:0,e.slot);v.hurtAt=time;v.hdx=v.x-e.x;v.hdz=v.z-e.z;if(e===me){hm.a=1;hm.tipo=0;if(ac)somDano(v,e,head);}}} // vitima de outro cliente: o dano viaja e o dono dela aplica
     else hurt(v,dm,e,head);}}}
-function hurt(v,dmg,by,head){if(!v.alive||time<v.safe||G.over)return;v.hp-=dmg;v.hurtAt=time;if(by){v.hdx=v.x-by.x;v.hdz=v.z-by.z;}v.sup=Math.min(1,v.sup+.35);if(v.bot&&by&&!v.target){if(sees(v,by)){v.target=by;v.react=.12+.5*v.reac;v.tOn=0;}else{v.olharX=by.x;v.olharZ=by.z;v.olharT=1.5;}} // levou tiro: vira para o atirador
+let PREMIO=null;const NOMEA=i=>GUNS[i]?.n??['Jato','Helicóptero'][i-GUNS.length]??'';
+function hurt(v,dmg,by,head,arma=by?by.gun:0){if(!v.alive||time<v.safe||G.over)return;v.hp-=dmg;v.hurtAt=time;if(by){v.hdx=v.x-by.x;v.hdz=v.z-by.z;}v.sup=Math.min(1,v.sup+.35);if(v.bot&&by&&!v.target){if(sees(v,by)){v.target=by;v.react=.12+.5*v.reac;v.tOn=0;}else{v.olharX=by.x;v.olharZ=by.z;v.olharT=1.5;}} // levou tiro: vira para o atirador
   if(v===me){feridoA=.9;if(by&&by!==me){const s=DN[dnN++%4],m=clamp(dmg/60,.3,1.2);s.x=by.x;s.z=by.z;s.t=1.4;soco.v=clamp(soco.v-Math.sin(Math.atan2(v.x-by.x,v.z-by.z)-yaw)*1.4*m,-3,3);if(!me.bot)rec.p=Math.min(.3,rec.p+.006*m);}}
   if(by===me){hm.a=1;hm.tipo=v.hp<=0?head?2:1:0;if(v.hp<=0){hm.txt=TQ.on?.95:1.3;hm.novo=hm.tipo;}}
   if(ac)somDano(v,by,head);
-  if(v.hp<=0){v.alive=false;v.diedAt=time;v.por=by;if(v===me)v.porH=by&&by!==v?`Eliminado por <span class="t${by.team}">${esc(by.name)}</span> · ${GUNS[by.gun].n}<br>`:'';v.d++;v.respawn=3;v.use=0;if(by===me)azar=0;else if(v===me&&!me.bot)azar++;v.mx0=v.x;v.mz0=v.z;{const q=MORTES[morteN++%6];q.x=v.x;q.z=v.z;q.t=time;q.team=v.team;}if(by&&by!==v){by.k++;if(G.mode==='tdm'&&(!NET.sala||souHost()))G.score[by.team]++;}if(NET.sala)(v===me?oK:bK).push(v.slot,by&&by!==v?by.slot:-1,head?1:0,by?by.gun:0);
-    feed(`<span class="t${by?by.team:v.team}">${esc(by?by.name:'Bomba')}</span> ${head?'na cabeça de':'eliminou'} <span class="t${v.team}">${esc(v.name)}</span>${by?` <small>${GUNS[by.gun].n}</small>`:''}`);
+  if(v.hp<=0){v.alive=false;v.diedAt=time;v.por=by;if(v===me)v.porH=by&&by!==v?`Eliminado por <span class="t${by.team}">${esc(by.name)}</span> · ${NOMEA(arma)}<br>`:'';v.d++;v.respawn=3;v.use=0;if(by===me){azar=0;if(v!==me)PREMIO?.abate();}else if(v===me&&!me.bot)azar++;v.mx0=v.x;v.mz0=v.z;{const q=MORTES[morteN++%6];q.x=v.x;q.z=v.z;q.t=time;q.team=v.team;}if(by&&by!==v){by.k++;if(G.mode==='tdm'&&(!NET.sala||souHost()))G.score[by.team]++;}if(NET.sala)(v===me?oK:bK).push(v.slot,by&&by!==v?by.slot:-1,head?1:0,arma);
+    feed(`<span class="t${by?by.team:v.team}">${esc(by?by.name:'Bomba')}</span> ${head?'na cabeça de':'eliminou'} <span class="t${v.team}">${esc(v.name)}</span>${by?` <small>${NOMEA(arma)}</small>`:''}`);
     if(G.carrier===v){G.carrier=null;G.bomb={x:v.x,y:v.y,z:v.z,planted:false};}}}
 const feeds=[];function feed(h){feeds.unshift({h,t:5});feeds.length=Math.min(5,feeds.length);}
 function reload(e){const g=GUNS[e.gun],a=e.guns[e.gun];if(!e.reload&&a.ammo<g.mag&&a.res>0){e.reload=e.relT=g.cart||a.ammo?g.rel:g.relV;e.recB=false;e.raj=0;if(ac&&e.bot)somRecargaBot(e,g);}}
@@ -1041,7 +1042,7 @@ function start(mode,mid){for(const e of ents)largaCorpo(e.mesh);ents.length=0;bo
   for(const s of SITES)s.sprite.visible=s.ring.visible=mode==='bomb';bombMesh.visible=false;
   if(NET.sala)for(const e of ents){if(e.rem||e.fora||e===me&&mid&&!NET.fresco){spawnAt(e,{x:(ZONE[e.team].x[0]+ZONE[e.team].x[1])/2,y:ZONE[e.team].y,z:0});e.alive=false;e.diedAt=-99;e.respawn=.8;}else place(e,ZONE[e.team]);} // quem entra no meio nasce quando ja sabe onde estao os outros
   else if(mode==='tdm')ents.forEach(e=>place(e,ZONE[e.team]));else newRound();
-  $('menu').style.display='none';$('hud').style.display='block';$('bResume').style.display='block';paused=false;ac??=new (window.AudioContext||window.webkitAudioContext)();aquecer();lock();salaUI();}
+  $('menu').style.display='none';$('hud').style.display='block';$('bResume').style.display='block';paused=false;ac??=new (window.AudioContext||window.webkitAudioContext)();aquecer();lock();salaUI();PREMIO?.zera();}
 function newRound(){INFO[0].t=INFO[1].t=-99;G.round++;G.att=G.round<=3?0:1;G.clock=105;G.end=0;G.bomb=null;G.site=SITES[R()*2|0];
   ents.forEach(e=>{e.alive=false;});ents.forEach(e=>place(e,ZONE[e.team===G.att?1:0]));
   const a=ents.filter(e=>e.team===G.att);G.carrier=G.att===me.team?me:a[R()*a.length|0];
@@ -1265,7 +1266,7 @@ function player(dt){const e=me,g=GUNS[e.gun],a=e.guns[e.gun],c=RC[g.cls],ka=1-Ma
 
 /* ---------- laco principal ---------- */
 function step(dt){time+=dt;orc=1;if(!G)return;if(sea){tide=-1.05-.55*Math.cos(time*Math.PI*2/120);sea.position.y=tide;}
-  if(!G.over&&!(G.mode==='bomb'&&!me.alive&&false))for(const e of ents)if(e.alive){e.ag+=clamp((e.crouch?1:0)-e.ag,-dt/.22,dt/.18);if(e.rem)netMove(e,dt);else{gunTick(e,dt);e.bot?bot(e,dt):player(dt);}if(ac)somPasso(e,dt);}if(NET.sala)netStep();rules(dt);
+  if(!G.over&&!(G.mode==='bomb'&&!me.alive&&false))for(const e of ents)if(e.alive){e.ag+=clamp((e.crouch?1:0)-e.ag,-dt/.22,dt/.18);if(e.rem)netMove(e,dt);else{gunTick(e,dt);e.bot?bot(e,dt):player(dt);}if(ac)somPasso(e,dt);}if(NET.sala)netStep();if(!G.over)PREMIO?.tick(dt);rules(dt);
   if((sayT-=dt)<=0)$('msg').textContent='';for(let i=feeds.length;i--;)if((feeds[i].t-=dt)<=0)feeds.splice(i,1);}
 // Alta: a cena vai para um quadro com profundidade; dele saem a sombra de contato, o brilho do que estoura (ceu forte, clarao, faisca) e o acabamento (nitidez, cor, grao)
 const POS=(()=>{const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType,samples:4}),ao=new T.WebGLRenderTarget(2,2),b1=new T.WebGLRenderTarget(2,2,{type:T.HalfFloatType,depthBuffer:false}),b2=b1.clone();rt.depthTexture=new T.DepthTexture(4,4,T.UnsignedIntType);
@@ -1309,7 +1310,7 @@ function draw(dt){
   else{me.mesh.visible=false;const k=ease(0,.6,tm),q=me.por,w=q&&q!==me?Math.atan2(me.x-q.x,me.z-q.z):yaw,h=eye(me); // camera da morte: cai de lado no lugar, virando para quem atirou; o proprio corpo some (a camera esta dentro dele)
     cam.position.set(me.x,me.y+h+(.35-h)*k,me.z);cam.rotation.set(pitch*(1-k)+.1*k,yaw+Math.atan2(Math.sin(w-yaw),Math.cos(w-yaw))*ease(0,.4,tm),.35*k);}
   fovM=FOV+3*corr*(1-zs)+(g.fov-FOV)*zs;cam.fov=fovM+fovP*(1-.5*z);cam.updateProjectionMatrix();const scoped=me.alive&&g.luneta&&z>.85;mostra('scope',scoped);
-  adaptar(dt);gunView.visible=me.alive&&!scoped;viewTick(pz()?0:dt,zs);inimTick(dt);peTick();
+  adaptar(dt);gunView.visible=me.alive&&!scoped;viewTick(pz()?0:dt,zs);inimTick(dt);PREMIO?.quadro();peTick();
   {const a=time-fbT,e=fbE,ib=e&&a<.06&&a>=0?5*(1-a/.06)/olho:0;flash.intensity=Math.max(ib,flashI);if(ib>flashI)flash.position.set(e.x-Math.sin(e.yaw)*.7,e.y+eye(e)-.27,e.z-Math.cos(e.yaw)*.7);else flash.position.copy(flashP);}
   trTick(pz()?0:dt);fxTick(pz()?0:dt);csTick(pz()?0:dt);POEIRA.t.value=time;POEIRA.h.value=renderer.domElement.height*.5;
   const b=G.bomb;bombMesh.visible=!!b;if(b)bombMesh.position.set(b.x,b.y+.15,b.z);
@@ -1454,6 +1455,7 @@ try{$('nick').value=localStorage.getItem('ldf_nick')||'';}catch{}
 $('bT').onclick=()=>arsenal('tdm');$('bB').onclick=()=>arsenal('bomb');$('bResume').onclick=voltar;$('bSair').onclick=()=>{try{window.parent.postMessage({concord:1,t:'close'},'*');}catch{}};
 /* ---------- sala: multijogador pela ponte do Concord ---------- */
 // Cada cliente simula o proprio jogador; o anfitriao simula os robos. Mensagens (arrays curtos de inteiros):
+//  [5,...] e [6,...]: recompensas por abates seguidos (assets/jogo/recompensas.js). Nos acertos, cabeca 2 = missil do jato, 3 = helicoptero.
 //  [0] ola: pede a lista ao anfitriao. [3,partida,L] lista fora de partida (ou retomada, de um jogador para o anfitriao que recarregou).
 //  [1,t,partida,x,y,z,giro,inclinacao,bits,arma,vida,T,A,M] jogador, ate 12/s. [2,t,partida,relogio,p0,p1,fim,R,T,A,M,L] robos, placar e relogio, ate 10/s; L (lista) entra 1 vez por segundo.
 //  T tiros (direcoes ja sorteadas), A acertos [vitima,dano,cabeca,atirador], M mortes [vitima,autor,cabeca,arma], L=[mapa,modo,rodando,vagas[10],abates e mortes[20],relogio,p0,p1,robos]. [4,time] pedido de time ao anfitriao (0 Maré, 1 Ferrugem, -1 automatico).
@@ -1494,7 +1496,7 @@ function aplicarSlots(ini){const host=souHost();let meu=null;
     e.dono=id;if(e.fora){e.k=e.d=0;e.alive=false;e.diedAt=-99;e.respawn=1;e.sn=0;e.target=null;continue;}if(ini)continue;if(ant!==id){e.k=e.d=0;if(ant&&!id)e.arma=IDX(BOTS[R()*BOTS.length|0]);}
     if(!e.rem&&e.bot&&(eraRem||!eraBot||eraFora))assumir(e);else if(e.rem&&(!eraRem||ant!==id)){e.sn=0;e.od=NaN;e.src='';e.target=null;if(ant!==id){e.alive=false;e.diedAt=-99;}}}
   if(meu&&meu!==me){me=meu;if(!ini){spawnAt(me,{x:me.x,y:me.y,z:me.z});me.alive=false;me.diedAt=-99;me.respawn=.8;}}return!!meu;}
-function sairPartida(){NET.fila.length=0;for(const e of ents)largaCorpo(e.mesh);ents.length=0;G=null;NET.mid=0;feeds.length=0;$('hud').style.display='none';$('msg').textContent='';paused=true;trig=ads=false;for(const k in key)key[k]=false;try{document.exitPointerLock();}catch{}$('menu').style.display='flex';principal();$('bResume').style.display='none';salaUI();}
+function sairPartida(){PREMIO?.zera();NET.fila.length=0;for(const e of ents)largaCorpo(e.mesh);ents.length=0;G=null;NET.mid=0;feeds.length=0;$('hud').style.display='none';$('msg').textContent='';paused=true;trig=ads=false;for(const k in key)key[k]=false;try{document.exitPointerLock();}catch{}$('menu').style.display='flex';principal();$('bResume').style.display='none';salaUI();}
 function vLista(L){arr(L);const sl=arr(L[3]),kd=arr(L[4]);if(!Object.hasOwn(MAPAS_JOGO,L[0])||L[1]!=='tdm'||sl.length!==10||kd.length!==20)throw new Error('lista invalida');
   for(const s of sl)if(typeof s!=='string'||s.length>200)throw new Error('vaga invalida');for(const v of kd)int(v,0,99999);nNum(L[5],-100,99999);int(L[6],0,9999);int(L[7],0,9999);if(L[8]!==undefined)int(L[8],0,5);}
 function listaRx(mid,L,from){vLista(L);const mapa=L[0],modo=L[1],run=L[2],sl=L[3],kd=L[4],rel=L[5]/10,p0=L[6],p1=L[7],rob=L[8]??5;if(run===1)int(mid,1,2e9);
@@ -1525,15 +1527,16 @@ function netMove(e,dt){const b=e.sb,n=e.sn;if(e.reload>0)e.reload=Math.max(.02,e
 function netStep(){for(const q of FILA)if(q.e&&time>=q.t){const e=q.e;q.e=null;if(e.alive&&e.rem&&ents[e.slot]===e){REP.a=q.a;REP.i=q.i;REP.n=q.n;fire(e,_fz,0,REP);}q.a=null;}}
 function tiros(e,a,i,n,k,tot){const q=FILA[filaN++%64];q.e=e;q.a=a;q.i=i;q.n=n;q.t=time+.03+k*Math.min(60/GUNS[e.gun].rpm,.085/tot);}
 function abate(v,by,head,gun){if(!v.rem||!v.alive&&time-v.diedAt<1)return;v.alive=false;v.hp=0;v.diedAt=time;v.respawn=3;v.d++;v.por=by;v.mx0=v.x;v.mz0=v.z;{const q=MORTES[morteN++%6];q.x=v.x;q.z=v.z;q.t=time;q.team=v.team;}
-  if(by){v.hdx=v.x-by.x;v.hdz=v.z-by.z;by.k++;if(souHost()&&!G.over)G.score[by.team]++;if(by===me){hm.a=1;hm.tipo=head?2:1;hm.txt=TQ.on?.95:1.3;hm.novo=hm.tipo;azar=0;}}
-  feed(`<span class="t${by?by.team:v.team}">${esc(by?by.name:'Queda')}</span> ${head?'na cabeça de':'eliminou'} <span class="t${v.team}">${esc(v.name)}</span>${by?` <small>${GUNS[gun].n}</small>`:''}`);if(ac)somDano(v,by,head);}
-function acerto(a,i,by){const v=ents[a[i]];if(v.rem||v.team===by.team)return;hurt(v,a[i+1],by,a[i+2]===1);}
+  if(by){v.hdx=v.x-by.x;v.hdz=v.z-by.z;by.k++;if(souHost()&&!G.over)G.score[by.team]++;if(by===me){hm.a=1;hm.tipo=head?2:1;hm.txt=TQ.on?.95:1.3;hm.novo=hm.tipo;azar=0;PREMIO?.abate();}}
+  feed(`<span class="t${by?by.team:v.team}">${esc(by?by.name:'Queda')}</span> ${head?'na cabeça de':'eliminou'} <span class="t${v.team}">${esc(v.name)}</span>${by?` <small>${NOMEA(gun)}</small>`:''}`);if(ac)somDano(v,by,head);}
+function acerto(a,i,by){const v=ents[a[i]];if(v.rem||v.team===by.team)return;hurt(v,a[i+1],by,a[i+2]===1,a[i+2]>1?GUNS.length+a[i+2]-2:by.gun);}
 // a mensagem inteira e conferida (tipos e faixas) antes de mexer em qualquer coisa: uma mensagem ruim nao deixa efeito pela metade
-const vK=K=>{if(K.length%4||K.length>40)throw new Error('mortes');for(let i=0;i<K.length;i+=4){int(K[i],0,9);int(K[i+1],-1,9);int(K[i+3],0,GUNS.length-1);}},vH=H=>{if(H.length%4||H.length>400)throw new Error('acertos');for(let i=0;i<H.length;i+=4){int(H[i],0,9);nNum(H[i+1],0,400);int(H[i+3],0,9);}};
+const vK=K=>{if(K.length%4||K.length>40)throw new Error('mortes');for(let i=0;i<K.length;i+=4){int(K[i],0,9);int(K[i+1],-1,9);int(K[i+3],0,GUNS.length+1);}},vH=H=>{if(H.length%4||H.length>400)throw new Error('acertos');for(let i=0;i<H.length;i+=4){int(H[i],0,9);nNum(H[i+1],0,400);int(H[i+2],0,3);int(H[i+3],0,9);}};
 function netMsg(from,d){if(!NET.sala||typeof from!=='string'||from===NET.id)return;arr(d);NET.rec++;const tp=d[0];
   if(tp===0)return ola(from);
   if(tp===4){const k=int(d[1],-1,1);if(souHost()&&NET.players.some(p=>p.id===from)){mudaTime(from,k);salaUI();}return;}
   if(tp===3){if(from===NET.host||souHost()&&!G)listaRx(d[1],d[2],from);return;}
+  if(tp===5||tp===6){if(!G||!NET.mid||G.over||d[1]!==NET.mid)return;const s=NET.slots.indexOf(from);if(s>=0&&ents[s].rem)PREMIO?.rede(ents[s],d);return;}
   if(tp===2){if(from!==NET.host)return;const t=nNum(d[1],0,1e12),mid=d[2],rel=nNum(d[3],-100,99999)/10,p0=int(d[4],0,9999),p1=int(d[5],0,9999),B=arr(d[7]),S=arr(d[8]),H=arr(d[9]),K=arr(d[10]);vK(K);vH(H);
     if(d[11])vLista(d[11]);if(B.length%9||B.length>90||S.length>400)throw new Error('robos');for(let i=0;i<B.length;i+=9){int(B[i],0,9);vEstado(B,i+1);}for(let i=0;i<S.length;){int(S[i],0,9);const n=int(S[i+1],1,16);if(i+2+2*n>S.length)throw new Error('tiros');for(let j=0;j<2*n;j++)nNum(S[i+2+j],-40000,40000);i+=2+2*n;}
     if(G&&NET.mid&&mid===NET.mid){if(Math.abs(G.clock-rel)>.5)G.clock=rel;G.score[0]=p0;G.score[1]=p1;if(d[6]===1&&!G.over)finish();} // o fim vem antes da lista: quem ve o placar final nao e jogado de volta ao menu
@@ -1675,8 +1678,16 @@ $('ctxR').onclick=()=>location.reload();
 if(CEL)document.body.classList.add('cel'); // no celular os graficos ficam em Leve: a Alta gasta memoria demais para o Safari do iPhone
 if(TOQUE0)tqLiga(true,false);else tqOpcUI();
 carregarBonecos();
+import('./assets/jogo/recompensas.js').then(m=>{PREMIO=m.criarRecompensas({$,scene,cam,cv,boxes,rayBox,nasce,tracer,COR,luzEm,ZONE,HOT,gunView,render3D:()=>render3D(),ents,esc,cel:CEL,dizer:say,TIMES:TEAM,
+  get me(){return me},get time(){return time},get yaw(){return yaw},get mid(){return NET.mid},get jogando(){return !!G&&!G.over&&!!me},get pausa(){return paused},get toque(){return TQ.on},get ac(){return ac},get saida(){if(ac)audioInit();return geral},
+  solta(){trig=ads=false;if(TQ.on)tqSolta();},treme(v){if(v>0)soco.v=clamp(soco.v+(R()<.5?-1:1)*v*2.4,-3,3);},
+  envia(d){if(NET.sala)avulsa(d);},
+  explosaoSom(x,y,z){tocar3D(efeito('explosao'),1.5,x,y,z,SO.expl);},
+  tiroSom(x,y,z){const g=GUNS[IDX('m60')];if(ac)tocar3D(TIROS[g.id]??=montarTiro(g),.9,x,y,z,SO.tiro);},
+  // tipo: 0 missil, 1 rajada do helicoptero
+  dano(v,dm,tipo){if(NET.sala&&v.rem){oH.push(v.slot,dm,2+tipo,me.slot);v.hurtAt=time;v.hdx=v.x-me.x;v.hdz=v.z-me.z;hm.a=1;hm.tipo=0;if(ac)somDano(v,me,false);}else hurt(v,dm,me,false,GUNS.length+tipo);}});}).catch(e=>console.error(e));
 
-window.LDF={toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get bonecos(){return BON},get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
+window.LDF={get premio(){return PREMIO},hurt,furar,toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get bonecos(){return BON},get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
 </script>
 </body>
 </html>
