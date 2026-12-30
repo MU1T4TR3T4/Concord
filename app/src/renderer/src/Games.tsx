@@ -66,6 +66,27 @@ export function roomGame(s: State, channelId: string): { game: Game; players: Pl
   return game ? { game, players: gamePlayers(s, channelId, game.id) } : null;
 }
 
+// ------------------------------------------------------------------ o que o jogo guarda neste aparelho
+
+/** O quadro do jogo não tem armazenamento próprio: miras, adesivos e escolhas dele ficam aqui, por conta e por jogo. */
+const saveKey = (gameId: string, userId: string) => `jogo:${gameId}:${userId}`;
+const MAX_SAVE = 20_000;
+
+function readSave(gameId: string, userId: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(saveKey(gameId, userId)) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+
+function writeSave(gameId: string, userId: string, d: unknown) {
+  try {
+    const text = JSON.stringify(d);
+    if (d && typeof d === 'object' && text.length <= MAX_SAVE) localStorage.setItem(saveKey(gameId, userId), text);
+  } catch { /* sem espaço ou bloqueado: o jogo segue sem guardar */ }
+}
+
 // ------------------------------------------------------------------ tela do jogo
 
 export function GamePlayer({ s }: { s: State }) {
@@ -77,6 +98,7 @@ export function GamePlayer({ s }: { s: State }) {
   /** O jogo já avisou que carregou e ainda espera o `init`. */
   const waiting = useRef(false);
   const started = useRef(false);
+  const [character, setCharacter] = useState(false);
 
   const me = s.me!;
   const channelId = s.myVoice?.channelId ?? '';
@@ -101,7 +123,7 @@ export function GamePlayer({ s }: { s: State }) {
     if (!waiting.current || !ps.some((p) => p.id === self.id)) return;
     waiting.current = false;
     started.current = true;
-    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets() });
+    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id), personagem: play.gameId === SHOOTER });
   };
 
   useEffect(() => {
@@ -114,6 +136,10 @@ export function GamePlayer({ s }: { s: State }) {
         tryInit();
       } else if (m.t === 'send') {
         if (!latest.current.solo) sendNow('game.msg', typeof m.to === 'string' ? { d: m.d, to: m.to } : { d: m.d });
+      } else if (m.t === 'salvar') {
+        writeSave(play.gameId, latest.current.me.id, m.d);
+      } else if (m.t === 'personagem') {
+        if (play.gameId === SHOOTER) setCharacter(true);
       } else if (m.t === 'close') {
         quitGame();
       }
@@ -204,6 +230,7 @@ export function GamePlayer({ s }: { s: State }) {
       </header>
       <iframe ref={frame} title={game.name} src={gameUrl(game)} sandbox="allow-scripts allow-pointer-lock"
         allow="autoplay; gamepad" referrerPolicy="no-referrer" />
+      {character && <Character s={s} onClose={() => setCharacter(false)} />}
     </div>
   );
 }
