@@ -1,6 +1,12 @@
 // Monta um mapa de cidade a partir do arquivo de dados (formato 1, ja conferido por conferir.js com ficha.json). Nenhum mapa traz programa: so a lista de pecas.
 // Medidas em metros, x e z no chao, y para cima; giro em graus. Colisao so em caixas alinhadas, por isso o giro das pecas anda de 90 em 90.
-export function montarMapa(M,{T,scene,box,mesh,mat,mats,rnd,MATB,CEL}){
+// Tetos para abrir em celular simples (Parobe usa perto da metade): triangulos, bloqueios e pecas com desenho proprio (placas, letreiros, lonas).
+export const TETO={tri:200000,bloqueios:600,avulsas:200};
+export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MATB,CEL}){
+ const uso={tri:0,bloqueios:0,avulsas:0},frase={tri:'O mapa ficou pesado demais para celular. Tire prédios, andares ou árvores.',bloqueios:'O mapa tem bloqueios demais. Tire muros e peças pequenas ou use prédios de contorno mais simples.',avulsas:'O mapa tem placas, tendas e letreiros demais. Tire alguns ou use menos prédios perto da área de jogo.'};
+ const gasta=(k,n)=>{if((uso[k]+=n)>TETO[k])throw Object.assign(new Error('mapa pesado: '+k),{frase:frase[k]});};
+ const scene={add(m){const g=m.geometry;if(g)gasta('tri',(g.index?g.index.count:g.attributes.position.count)/3*(m.isInstancedMesh?m.count:1));if(!m.userData.s)gasta('avulsas',1);cena.add(m);}};
+ const mesh=(...a)=>{gasta('tri',12);return malha(...a);},box=(...a)=>{gasta('bloqueios',1);if(a[6])gasta('tri',12);return caixa(...a);};
  const ASF='#3e3f41',CAL='#a39e94',GRA='#5f7a3c',PISO='#b59f8c',CON='#97938a',TEL='#a4583c',MUR='#b5aea0',VID='#1b2830',FER='#5d6164',BRA='#d8d4c8',TAP='#4d7a5a',MAD='#8a6a48',TRO='#6b6055',HEX='#8f8d86',AZU='#6699aa',RIPA='#7a4630',PED='#a0705f',BEG='#cbb59b',VER='#9c3d36',TME='#8d8072',CX=['#87443a','#4a656c','#a08550','#8b8f92'];
  const TOM=['#d9cfb8','#cfd3cc','#dcc7a4','#c9b7a0','#b9c7c9','#d8b9a0','#c7cdb4','#e0dbcf','#b7a99b','#d2b270','#a9b8b0','#c79a86'];
  const cor=(c,o)=>mats[c]??=new T.MeshStandardMaterial({color:c,...o});
@@ -50,8 +56,8 @@ export function montarMapa(M,{T,scene,box,mesh,mat,mats,rnd,MATB,CEL}){
   for(const u of[-3,3])for(const d of[-1.12,1.12])roda(ry?x+d:x+u,.45,ry?z+u:z+d,ry,.45);const w=ry?[x-1.05,x+1.05,z-l-.07,z-l-.03]:[x+l+.03,x+l+.07,z-1.05,z+1.05];mesh(w[0],w[1],1.35,2.6,w[2],w[3],VID);box(x-a,x+a,0,.35,z-b,z+b,null);};
  const lona=new T.MeshStandardMaterial({color:'#e9e7e0',roughness:.9,side:2}),lonaA=new T.MeshStandardMaterial({color:'#2a5596',roughness:.9,side:2});
  // bloqueio de um contorno: faixas de meio metro, juntando as iguais; fora da area de jogo ninguem chega, entao nao entra
- const solido=(p,h)=>{let z0=Math.max(-mz-1,Math.min(...p.map(q=>q[1]))),z1=Math.min(mz+1,Math.max(...p.map(q=>q[1]))),ant=[];for(let z=z0;z<z1-.01;z+=.5){const c=Math.min(z+.25,z1),X=[];p.forEach((a,i)=>{const b=p[(i+1)%p.length];if(a[1]>c!==b[1]>c)X.push(a[0]+(b[0]-a[0])*(c-a[1])/(b[1]-a[1]));});X.sort((a,b)=>a-b);const novo=[];
-   for(let i=0;i+1<X.length;i+=2){const[a,b]=[X[i],X[i+1]];if(b<-mx-1||a>mx+1)continue;const j=ant.find(q=>Math.abs(q.x0-a)<.05&&Math.abs(q.x1-b)<.05);if(j){j.z1=Math.min(z+.5,z1);novo.push(j);}else novo.push(box(a,b,-1,h,z,Math.min(z+.5,z1),null));}ant=novo;}};
+ const solido=(p,h)=>{let z0=Math.max(-mz-1,Math.min(...p.map(q=>q[1]))),z1=Math.min(mz+1,Math.max(...p.map(q=>q[1]))),ant=[];const e=Math.max(.5,(z1-z0)/24);for(let z=z0;z<z1-.01;z+=e){const c=Math.min(z+e/2,z1),X=[];p.forEach((a,i)=>{const b=p[(i+1)%p.length];if(a[1]>c!==b[1]>c)X.push(a[0]+(b[0]-a[0])*(c-a[1])/(b[1]-a[1]));});X.sort((a,b)=>a-b);const novo=[];
+   for(let i=0;i+1<X.length;i+=2){const[a,b]=[X[i],X[i+1]];if(b<-mx-1||a>mx+1)continue;const j=ant.find(q=>Math.abs(q.x0-a)<.05&&Math.abs(q.x1-b)<.05);if(j){j.z1=Math.min(z+e,z1);novo.push(j);}else novo.push(box(a,b,-1,h,z,Math.min(z+e,z1),null));}ant=novo;}};
  // caixa pelo centro: larg ao longo do giro, prof atravessada; u desloca no comprimento
  const bloco=(p,u0,u1,y0,y1,w,c)=>{if(u1-u0<.01||y1-y0<.01)return;const s=(p.giro??0)%360>=180?-1:1,a=Math.min(u0*s,u1*s),b=Math.max(u0*s,u1*s);deitado(p)?box(p.x-w,p.x+w,y0,y1,p.z+a,p.z+b,c):box(p.x+a,p.x+b,y0,y1,p.z-w,p.z+w,c);};
  const meia=(p,a,b)=>deitado(p)?[b,a]:[a,b];
@@ -139,5 +145,5 @@ export function montarMapa(M,{T,scene,box,mesh,mat,mats,rnd,MATB,CEL}){
    for(let i=0;i<4;i++){const a=i*1.57+r(),b=new T.Mesh(new T.CylinderGeometry(.04*s,.08*s,1.7*s,5),mat(TRO));b.position.set(x+Math.cos(a)*.5*s,h+.8*s,z+Math.sin(a)*.5*s);b.rotation.set(Math.sin(a)*.7,0,-Math.cos(a)*.7);b.castShadow=true;b.userData.s=1;scene.add(b);}
    const n=perto?nf:no,e=(perto?CEL?1.6:1.15:2.3)*s;for(let i=0;i<n;i++){const a=r()*6.283,u=r()*2-1,q=Math.cbrt(r())*.55+.42,w=Math.sqrt(1-u*u);ob.position.set(x+Math.cos(a)*w*q*2.35*s,h+1.55*s+u*q*1.5*s,z+Math.sin(a)*w*q*2.35*s);ob.rotation.set(r()*6.283,r()*6.283,r()*6.283);ob.scale.setScalar(e*(.8+r()*.5));ob.updateMatrix();im.setMatrixAt(k,ob.matrix);const l=.72+.36*(u*.5+.5)+r()*.18;im.setColorAt(k++,co.setRGB(l,l*1.02,l*.92));}}
   im.castShadow=im.receiveShadow=true;im.frustumCulled=false;scene.add(im);}
- return{GRAMA,SITES:Object.entries(M.pontos).map(([n,[x,y,z]])=>({n,x,y,z})),ZONE:M.times.map(q=>({x:q.x,y:q.y??0,z:q.z})),HOT:M.renascer};
+ return{uso,GRAMA,SITES:Object.entries(M.pontos).map(([n,[x,y,z]])=>({n,x,y,z})),ZONE:M.times.map(q=>({x:q.x,y:q.y??0,z:q.z})),HOT:M.renascer};
 }
