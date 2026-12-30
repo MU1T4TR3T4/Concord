@@ -279,6 +279,13 @@ function createWindow(): void {
   });
   win.setMenuBarVisibility(false);
 
+  // Nos jogos o Ctrl é tecla de jogar (agachar no Linha de Fogo): com um jogo em foco, os atalhos do
+  // menu ficam desligados. Sem isto, andar agachado (Ctrl+W) fecharia o Concord no meio da partida.
+  const wc = win.webContents;
+  wc.on('before-input-event', () => {
+    wc.setIgnoreMenuShortcuts(/\/games\//.test(wc.focusedFrame?.url ?? ''));
+  });
+
   // Links externos abrem no navegador do sistema, nunca dentro do app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) void shell.openExternal(url);

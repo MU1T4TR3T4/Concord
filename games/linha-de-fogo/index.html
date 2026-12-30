@@ -145,7 +145,7 @@ body.toque #pe{grid-column:1/3;margin-top:6px}body.toque #pe #bVolta{width:120px
   <div id="qual" class="opc"><span>Gráficos</span><button data-q="leve">Leve</button><button data-q="alta">Alta</button></div><p id="qInfo" role="status"></p>
   <div id="tqOpc"><div class="opc"><span>Sensibilidade</span><button id="tqSm" aria-label="Menos sensibilidade">−</button><b id="tqSv">100%</b><button id="tqSM" aria-label="Mais sensibilidade">+</button></div><div class="opc"><span>Mão</span><button data-mao="d">Destro</button><button data-mao="e">Canhoto</button></div><div class="opc"><span>Mirar ao atirar</span><button data-ma="1">Sim</button><button data-ma="0">Não</button></div><div class="opc"><span>Recarga automática</span><button data-ra="1">Sim</button><button data-ra="0">Não</button></div></div>
   <p class="soToque"><b>Lado esquerdo</b>: andar (empurre até a borda para correr) · <b>Lado direito</b>: arraste para olhar · <b>Botões</b>: atirar, mirar, recarregar, pular, agachar e trocar de arma · <b>☰</b> abre o menu. Sem som? Confira a chave de silêncio e o volume.</p>
-  <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <b>C</b> agachar · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · <b>F</b> plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p>
+  <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <span id="tAg"><b>Ctrl</b> agachar</span> · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · <b>F</b> plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p>
   <p id="err"></p></div>
 </div>
 <div class="card" id="arsenal" hidden>
@@ -179,8 +179,11 @@ const TQ={on:false,hib:false,cel:CEL,f:0,s:0,corr:false,sens:1,canhoto:false,mir
 /* ---------- cena ---------- */
 const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
 renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
-renderer.shadowMap.enabled=true; renderer.shadowMap.type=CEL?T.PCFShadowMap:T.PCFSoftShadowMap; renderer.toneMapping=T.ACESFilmicToneMapping; renderer.toneMappingExposure=1.05; document.body.prepend(renderer.domElement);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=CEL?T.PCFShadowMap:T.PCFSoftShadowMap; renderer.toneMapping=T.CustomToneMapping; renderer.toneMappingExposure=1.05; document.body.prepend(renderer.domElement);
 const NOME_GPU=(()=>{const gl=renderer.getContext(),x=gl.getExtension('WEBGL_debug_renderer_info');return x?gl.getParameter(x.UNMASKED_RENDERER_WEBGL):'';})();
+// acabamento da cor: ACES com mais contraste (curva em S) e cor um pouco mais viva
+{const C=T.ShaderChunk,de='vec3 CustomToneMapping( vec3 color ) { return color; }';if(!C.tonemapping_pars_fragment.includes(de))console.error('cor: o trecho do Three mudou');
+ C.tonemapping_pars_fragment=C.tonemapping_pars_fragment.replace(de,'vec3 CustomToneMapping(vec3 color){vec3 c=pow(clamp(ACESFilmicToneMapping(color),0.,1.),vec3(1./2.2));c=pow(c,vec3(.93));c=mix(c,c*c*(3.-2.*c),.3);c=mix(vec3(dot(c,vec3(.299,.587,.114))),c,1.08);return pow(clamp(c,0.,1.),vec3(2.2));}');}
 const scene=new T.Scene(); scene.fog=new T.Fog('#bcbfc1',30,230);
 // neblina com tom do sol: mais quente e mais densa olhando contra o sol. E um remendo nos trechos de neblina do Three, feito antes de qualquer material compilar
 {const C=T.ShaderChunk,V='\n#ifdef USE_FOG\nvarying vec3 vFogV;\n#endif\n',de='gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );';if(!C.fog_fragment.includes(de))console.error('neblina: o trecho do Three mudou');
@@ -642,7 +645,7 @@ try{const a=IDX(localStorage.getItem('ldf_arma')),b=IDX(localStorage.getItem('ld
 {const a=IDX(QS.get('arma')),b=IDX(QS.get('pist'));if(a>=0&&!ehPist(a))armaEscolhida=a;if(ehPist(b))pistEscolhida=b;}
 const BOTS=['ak47','m4','mp5','rpd','g36c','p90','mp44','ak74u','m249','uzi','g3','m16a4','m60','skorpion'];
 const RAROS=CASA?['w1200','m1014']:['m21','m40a3','dragunov']; // nunca R700 nem Barrett: morrer com um tiro no corpo vindo de robo so irrita
-const TEAM=['Maré','Ferrugem'],COL=['#1fb5a5','#e8702a'];
+const TEAM=['Maré','Ferrugem'],COL=['#1fb5a5','#7d4a2c'];
 const NAMES=[['Siri','Coral','Atobá','Restinga'],['Bigorna','Rebite','Faísca','Guincho','Sucata']];
 const ents=[];let me,G=null,yaw=0,pitch=0,time=0;
 /* ---------- modelos originais: pecas, soldados e armas ---------- */
@@ -664,11 +667,10 @@ const gearTex=(()=>{const c=document.createElement('canvas');c.width=512;c.heigh
 const soldierMat=new T.MeshStandardMaterial({vertexColors:true,map:gearTex,roughness:.86}),fardaShader=s=>{s.fragmentShader=s.fragmentShader.replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(.93,.6,step(.5,fract(vMapUv.x)));').replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n{float fr=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);totalEmissiveRadiance+=diffuseColor.rgb*vec3(.62,.7,.8)*fr*(.25+.35*clamp(normal.y,0.,1.));}');},SOMBRA=new T.MeshBasicMaterial({colorWrite:false,depthWrite:false});
 const VM={m:new T.MeshStandardMaterial({vertexColors:true,map:gearTex,roughness:.4,metalness:.55}),p:new T.MeshStandardMaterial({vertexColors:true,map:gearTex,roughness:.72}),c:new T.MeshStandardMaterial({vertexColors:true,map:gearTex,roughness:.95})};
 
-// inimigo a vista: material proprio com contorno e realce na cor do time (cresce com a distancia) e uma marca pequena sobre quem esta longe.
-// Nada atravessa parede: o material e a marca passam pelo teste de profundidade, e a marca so acende com linha de visada da camera ate a cabeca
-const REALCE=[new T.Color('#35e2d2'),new T.Color('#ff8a3c')],INI={value:new T.Color()},soldierIni=soldierMat.clone();
+// todo soldado aparece com as cores da propria roupa. Inimigo longe ganha so uma marca pequena sobre a cabeca.
+// Nada atravessa parede: a marca passa pelo teste de profundidade e so acende com linha de visada da camera ate a cabeca
+const REALCE=[new T.Color('#35e2d2'),new T.Color('#ff8a3c')];
 soldierMat.onBeforeCompile=fardaShader;soldierMat.customProgramCacheKey=()=>'farda';
-soldierIni.onBeforeCompile=s=>{fardaShader(s);s.uniforms.uIni=INI;s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nuniform vec3 uIni;').replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n{float rd=length(vViewPosition),lg=smoothstep(10.,38.,rd),fr=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),2.2);diffuseColor.rgb=mix(diffuseColor.rgb,uIni,.33*lg);totalEmissiveRadiance+=uIni*(fr*fr*.10+lg*(fr*.9+.41));}');};soldierIni.customProgramCacheKey=()=>'inimigo';
 const marcaTex=(()=>{const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');g.beginPath();g.moveTo(11,15);g.lineTo(53,15);g.lineTo(32,51);g.closePath();g.lineJoin='round';g.lineWidth=7;g.strokeStyle='#10252d';g.stroke();g.fillStyle='#fff';g.fill();const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;return t;})();
 const MARCA=[0,1,2,3,4].map(()=>({s:new T.Sprite(new T.SpriteMaterial({map:marcaTex,transparent:true,opacity:0,depthWrite:false,sizeAttenuation:false,fog:false})),a:0,v:false}));let marcaI=0,marcaQ=2;MARCA[0].s.frustumCulled=false;
 const STEEL='#5a6064',DARK='#25292b',POLY='#3f4d4e',TEAL='#2f9488';
@@ -705,9 +707,9 @@ function soldierParts(team,v){const n=team*3+v,sk=SKIN[n],hr=HAIR[n],L=[],a=(b,g
     if(v===0){a(2,rbox(.17,.13,.035,.018),0,.262,-.105,'#3b3f41',{r:[-1,0,0]});a(2,rbox(.1,.04,.012,.005),0,.272,-.124,'#a0632e',{r:[-1,0,0]});}else for(const x of[-1,1]){a(2,lathe([[0,-.012],[.027,-.01],[.027,.012],[0,.012]]),x*.036,.185,-.132,'#8c7142',{r:[Math.PI/2,0,0]});a(2,ball(.021,9,6),x*.036,.185,-.139,'#26343a',{s:[1,1,.45]});}}
   return L;}
 const SOLDIER={};let bodyN=0;
-// uma vez por quadro, com a camera ja no lugar: troca o material de quem e inimigo vivo e cuida das marcas (uma linha de visada por marca a cada 6 quadros)
-function inimTick(dt){if(!me)return;const tm=me.team,cp=cam.position,esc=clamp(innerHeight*.03,9,15)*2*Math.tan(cam.fov*Math.PI/360)/Math.max(1,innerHeight);let n=0;INI.value.copy(REALCE[1-tm]);marcaI++;
-  for(let i=0;i<ents.length;i++){const e=ents[i];if(e===me)continue;const ini=e.team!==tm,mt=ini&&e.alive?soldierIni:soldierMat;if(e.mesh.material!==mt)e.mesh.material=mt;if(!ini||n>=MARCA.length)continue;
+// uma vez por quadro, com a camera ja no lugar: cuida das marcas dos inimigos (uma linha de visada por marca a cada 6 quadros)
+function inimTick(dt){if(!me)return;const tm=me.team,cp=cam.position,esc=clamp(innerHeight*.03,9,15)*2*Math.tan(cam.fov*Math.PI/360)/Math.max(1,innerHeight);let n=0;marcaI++;
+  for(let i=0;i<ents.length;i++){const e=ents[i];if(e===me)continue;if(e.team===tm||n>=MARCA.length)continue;
     const q=MARCA[n++],s=q.s,d=e.alive&&e.mesh.visible?Math.hypot(e.x-cp.x,e.y-cp.y,e.z-cp.z):0;if(!s.parent){s.visible=false;scene.add(s);}
     if(d<=18)q.v=false;else if((marcaI+n)%6===0)q.v=!tapado(cp.x,cp.y,cp.z,e.x,e.y+eye(e)-.2,e.z);
     q.a+=((q.v?clamp((d-18)/10,0,1)*.9:0)-q.a)*(1-Math.exp(-dt*(q.v?10:18)));
@@ -1161,11 +1163,17 @@ SEG=3;const group=list=>{const g=new T.Group();for(const k of['m','p','c']){cons
 const ESC=1;const VIEW=GUNS.map(w=>{const m=MODELO[w.id],g=new T.Group(),mag=new T.Group(),bolt=new T.Group();g.add(mag,bolt);g.visible=false;gunView.add(g);
   return{g,mag,bolt,lh:V3(0,m.lh[1],-m.lh[0]),rh:V3(0,m.rh[1],-m.rh[0]),mh:V3(0,m.mh[1],-m.mh[0]),bh:V3(m.bh[0],m.bh[2],-m.bh[1]),mz:-m.mz,sy:m.sy,cima:m.magcima,ponto:m.mira==='ponto',lhv:m.lhv||m.lhm};});
 const dot=new T.Mesh(new T.CircleGeometry(.0011,12),new T.MeshBasicMaterial({color:'#ff4a30',toneMapped:false}));
+// reflexo so das armas: um 'estudio' com faixas de luz quente e fria, que correm pelo metal quando a arma se mexe
+let ESTUDIO=null;function estudio(){const es=new T.Scene(),b=(w,h,x,y,z,c,k)=>{const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(c).multiplyScalar(k),side:2}));m.position.set(x,y,z);m.lookAt(0,0,0);es.add(m);};
+  es.add(new T.Mesh(new T.SphereGeometry(50,24,16),new T.MeshBasicMaterial({color:new T.Color('#5a626b').multiplyScalar(.55),side:1})));b(60,60,0,-20,0,'#6b5a48',.45);
+  b(14,5,-9,12,8,'#ffdcae',11);b(14,5,9,12,-8,'#ffdcae',7);b(4,16,14,4,9,'#dde6f2',5);b(4,16,-14,4,-9,'#dde6f2',5);b(18,2.5,0,16,0,'#ffffff',9);
+  const pm=new T.PMREMGenerator(renderer);ESTUDIO=pm.fromScene(es,.015).texture;pm.dispose();es.traverse(o=>{o.geometry?.dispose();o.material?.dispose();});for(const v of VIEW)if(v.pecas)v.pecas[0].material.envMap=ESTUDIO;}
+const brilhoArma=s=>{s.fragmentShader=s.fragmentShader.replace('#include <map_fragment>','#include <map_fragment>\n{vec3 g=pow(diffuseColor.rgb,vec3(.4545));g=pow(g,vec3(.72));g=mix(g,g*g*(3.-2.*g),.25);g=mix(vec3(dot(g,vec3(.299,.587,.114))),g,1.08);diffuseColor.rgb=pow(clamp(g,0.,1.),vec3(2.2));}').replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=max(.2,roughnessFactor*.78);');};
 const CARGA=[]; // armas com textura na memoria, da mais antiga para a mais nova
 function carregarArma(i){const v=VIEW[i],id=GUNS[i].id,k=CARGA.indexOf(i);if(k>=0)CARGA.splice(k,1);CARGA.push(i);return v.p??=(async()=>{
     const tl=new T.TextureLoader(),D='assets/armas/'+id,tx=async(f,cor)=>{const t=await tl.loadAsync(`${D}_${f}.jpg`);if(CEL){const n=texArma(cor),im=t.image;if(im.width>n){const c=document.createElement('canvas');c.width=n;c.height=Math.max(1,Math.round(n*im.height/im.width));c.getContext('2d').drawImage(im,0,0,c.width,c.height);t.image=c;}}t.flipY=false;t.colorSpace=cor?T.SRGBColorSpace:T.NoColorSpace;t.anisotropy=CEL?SEGURO||VID.degrau?2:4:8;return t;};
     const[glb,c,n,o]=await Promise.all([loader().then(l=>l.loadAsync(D+'.glb')),tx('cor',true),tx('normal'),tx('orm')]);
-    const m=new T.MeshStandardMaterial({map:c,normalMap:n,roughnessMap:o,metalnessMap:o,aoMap:o,metalness:1,roughness:1,envMapIntensity:1.15});if(volDados)comVolume(m);for(const t of[c,n,o])renderer.initTexture(t);
+    const m=new T.MeshStandardMaterial({map:c,normalMap:n,roughnessMap:o,metalnessMap:o,aoMap:o,metalness:1,roughness:1,envMap:ESTUDIO??(estudio(),ESTUDIO),envMapIntensity:1.5});m.onBeforeCompile=brilhoArma;m.customProgramCacheKey=()=>'arma';if(volDados)comVolume(m);for(const t of[c,n,o])renderer.initTexture(t);
     v.pecas=[];const P=[];glb.scene.traverse(q=>{if(q.isMesh)P.push(q);});for(const q of P){const e=new T.Mesh(q.geometry,m);e.frustumCulled=false;v.pecas.push(e);(q.name.startsWith('mag')?v.mag:q.name.startsWith('ferrolho')?v.bolt:v.g).add(e);}
     if(v.ponto){dot.position.set(0,v.sy,-.06);v.g.add(dot);}
     for(const j of[...CARGA])if(CARGA.length>(CEL?3:6)&&j!==i&&j!==me?.arma&&j!==me?.pist&&j!==armaEscolhida&&j!==pistEscolhida&&VIEW[j].pecas){const w=VIEW[j];CARGA.splice(CARGA.indexOf(j),1);const mt=w.pecas[0].material;for(const e of w.pecas){e.removeFromParent();e.geometry.dispose();}for(const t of[mt.map,mt.normalMap,mt.roughnessMap])t.dispose();mt.dispose();w.pecas=w.p=null;}
@@ -1225,7 +1233,7 @@ function player(dt){const e=me,g=GUNS[e.gun],a=e.guns[e.gun],c=RC[g.cls],ka=1-Ma
   pitch-=volta.p*qv*fr;yaw-=volta.y*qv*fr;volta.p*=1-qv;volta.y*=1-qv;if(time-e.fireT>60/g.rpm+.12)rec.i=Math.max(0,rec.i-dt*14);if(e.shot<=0)calor=Math.max(0,calor-dt*3.5);
   const tq=TQ.f!==0||TQ.s!==0,f=tq?TQ.f:(key.KeyW?1:0)-(key.KeyS?1:0),s=tq?TQ.s:(key.KeyD?1:0)-(key.KeyA?1:0),l=tq?1:Math.hypot(f,s)||1; // direcional do toque: eixos de -1 a 1 (anda devagar com o dedo perto do centro)
   e.using=!!key.KeyF;const lockd=e.use>0;const aim=ads&&!e.reload&&!lockd;adsT=clamp(adsT+(aim?dt:-dt*1.4)*g.mira,0,1);
-  if(!!key.KeyC!==e.crouch)agachar(e,!!key.KeyC);
+  if(!!key.Agacha!==e.crouch)agachar(e,!!key.Agacha);
   pedido=Math.max(0,pedido-dt);const pd=pedido>0,run=key.ShiftLeft&&f>0&&!aim&&!e.crouch&&!trig&&!pd&&e.stam>(e.corr?0:.8);regT=run?.5:regT-dt;e.stam=clamp(e.stam+(run?-dt:regT<=0?dt*.8:0),0,5);e.corr=run;if(e.stam===0)key.ShiftLeft=false; // so arranca a correr com algum folego; o folego volta meio segundo depois de parar
   corr=clamp(corr+(run?dt*5:-dt*7),0,1);
   // luneta: a mira respira; Shift prende o folego por ate 4 s, depois treme mais por 2,5 s. A bala segue o reticulo
@@ -1365,7 +1373,7 @@ function comVolume(m){if(!CASA||!m?.isMeshStandardMaterial||m.userData.vol)retur
     s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vPv;uniform highp sampler3D uR,uG,uB;uniform float uVon;').replace('#include <lights_fragment_end>',`if(uVon>.5){vec3 nv=inverseTransformDirection(normal,viewMatrix),qv=((vPv+nv*.34-vec3(${VO.map(v=>v.toFixed(2))}))/${VP}+.5)/vec3(${VN.map(v=>v+'.')});vec4 n4=vec4(1.,nv);
       vec3 ev=max(vec3(0.),vec3(dot(texture(uR,qv),n4),dot(texture(uG,qv),n4),dot(texture(uB,qv),n4)));ev=ev*pow(max(dot(ev,vec3(.27)),.02),-.46)*.96+vec3(.14,.146,.155);irradiance=vec3(0.);iblIrradiance=ev;radiance*=clamp(dot(ev,vec3(.27)),.03,1.);}
       #include <lights_fragment_end>`);};m.customProgramCacheKey=()=>'vol'+chave;m.needsUpdate=true;return m;}
-const volumeEmTudo=()=>{scene.traverse(o=>{for(const m of[].concat(o.material||[]))comVolume(m);});for(const m of[...TROCA.values(),soldierMat,soldierIni,lodMat,...Object.values(VM)])comVolume(m);};
+const volumeEmTudo=()=>{scene.traverse(o=>{for(const m of[].concat(o.material||[]))comVolume(m);});for(const m of[...TROCA.values(),soldierMat,lodMat,...Object.values(VM)])comVolume(m);};
 async function carregarVolume(){const r=await fetch('assets/jogo/casa_luz.bin');if(!r.ok)throw Error('casa_luz.bin: '+r.status);const d=new Uint16Array(await r.arrayBuffer()),n=VN[0]*VN[1]*VN[2]*4;if(d.length!==n*3)throw Error('casa_luz.bin incompleto');volDados=d;
   ['uR','uG','uB'].forEach((k,c)=>{const t=new T.Data3DTexture(d.subarray(c*n,c*n+n),...VN);t.format=T.RGBAFormat;t.type=T.HalfFloatType;t.minFilter=t.magFilter=T.LinearFilter;t.needsUpdate=true;VOL[k].value=t;});}
 // o olho se acostuma: clareia devagar em lugar escuro
@@ -1404,10 +1412,15 @@ const tqPC=()=>{if(TQ.on&&TQ.hib&&performance.now()-TQ.ult>800)tqLiga(false);}; 
 document.addEventListener('mousemove',e=>{if(TQ.on){if(e.movementX||e.movementY)tqPC();return;}if(document.pointerLockElement!==cv)return;const s=.0022*fovM/FOV;olhar(-e.movementX*s,-e.movementY*s);});
 cv.addEventListener('mousedown',e=>{if(ac?.state==='suspended')ac.resume().catch(()=>{});if(TQ.on)return;if(document.pointerLockElement!==cv){lock();return;}if(e.button===0){trig=true;semi=false;pedido=.15;}if(e.button===2)ads=true;});
 addEventListener('mouseup',e=>{if(TQ.on)return;if(e.button===0)trig=false;if(e.button===2)ads=false;});addEventListener('contextmenu',e=>e.preventDefault());addEventListener('blur',()=>{for(const k in key)key[k]=false;trig=ads=false;if(TQ.on)tqSolta();});
-addEventListener('keydown',e=>{if(TQ.on&&/^(Key[WASDRQCF]|Space|Shift|Digit[12])/.test(e.code))tqPC();if(paused)return;if(['Tab','Space'].includes(e.code))e.preventDefault();if(e.code==='Escape')return menu();if(e.repeat)return;key[e.code]=true;if(!me?.alive)return;if(e.code==='KeyR')reload(me);if(e.code==='Digit1')trocar(me.arma);if(e.code==='Digit2')trocar(me.pist);if(e.code==='KeyQ')trocar(me.gun===me.pist?me.arma:me.pist);});
+// aplicativo do Concord antes da 0.3.10: la o Ctrl+W fecha a janela, entao o agachar segue no C ate a pessoa atualizar
+const APPV=/concord\/(\d+)\.(\d+)\.(\d+)/i.exec(navigator.userAgent),NOC=!!APPV&&+APPV[1]*1e6+ +APPV[2]*1e3+ +APPV[3]<3010,CTRL=e=>NOC?e.code==='KeyC':e.code==='ControlLeft'||e.code==='ControlRight';
+if(NOC)$('tAg').innerHTML='<b>C</b> agachar (atualize o Concord para usar o Ctrl)';
+addEventListener('keydown',e=>{if(TQ.on&&/^(Key[WASDRQF]|Space|Shift|Control|Digit[12])/.test(e.code))tqPC();if(paused)return;if(['Tab','Space'].includes(e.code)||e.ctrlKey||CTRL(e))e.preventDefault();if(e.code==='Escape')return menu();if(e.repeat)return;key[e.code]=true;if(CTRL(e))key.Agacha=true;if(!me?.alive)return;if(e.code==='KeyR')reload(me);if(e.code==='Digit1')trocar(me.arma);if(e.code==='Digit2')trocar(me.pist);if(e.code==='KeyQ')trocar(me.gun===me.pist?me.arma:me.pist);});
 function trocar(w){if(!me?.alive||me.use>0||w===me.gun)return;me.gun=w;me.trocaT=time;me.reload=0;me.raj=0;me.shot=SAQUE[GUNS[w].cls];adsT=0;rec.i=rec.p=rec.y=calor=pedido=0;}
 addEventListener('wheel',()=>{if(!paused&&document.pointerLockElement===cv)trocar(me.gun===me.pist?me.arma:me.pist);},{passive:true});
-addEventListener('keyup',e=>key[e.code]=false);
+addEventListener('keyup',e=>{key[e.code]=false;if(CTRL(e))key.Agacha=false;});
+// Ctrl agacha: enquanto se joga, os atalhos do navegador com Ctrl (salvar, recarregar, zoom na roda) ficam desligados. Ctrl+W so o aplicativo e a tela cheia conseguem segurar
+addEventListener('wheel',e=>{if(e.ctrlKey&&!paused)e.preventDefault();},{passive:false});
 for(const b of document.querySelectorAll('[data-m]')){b.setAttribute('aria-pressed',b.dataset.m===MAPA);b.onclick=()=>{const m=b.dataset.m;if(m===MAPA)return;if(NET.sala){if(!souHost())return;return avulsa([3,0,[m,'tdm',0,NET.slots,[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],0,0,0,NET.rob]],'',()=>recarregar(m));} // anfitriao troca o mapa: encerra a partida de todos e recarrega
   let ok=true;try{localStorage.setItem('ldf_mapa',m);}catch{ok=false;}if(ok&&!QS.has('mapa'))location.reload();else recarregar(m);};}
 // tela de armas: abre ao entrar numa partida e pelo menu de pausa; a escolha vale no proximo renascimento
@@ -1583,7 +1596,7 @@ function tqAperta(b){b.el.classList.add('on');const v=me?.alive&&G&&!G.over;
   else if(b.id==='Mira'){if(v){ads=!ads;TQ.mAuto=false;}}
   else if(b.id==='Recarga'){if(v)reload(me);}
   else if(b.id==='Pulo'){if(v)puloT=.12;}
-  else if(b.id==='Agacha'){if(v)key.KeyC=!(key.KeyC||me.crouch);}
+  else if(b.id==='Agacha'){if(v)key.Agacha=!(key.Agacha||me.crouch);}
   else if(b.id==='Troca'){if(v){ads=false;trocar(me.gun===me.pist?me.arma:me.pist);}}
   else if(b.id==='Folego')key.ShiftLeft=true;
   else if(b.id==='Bomba')key.KeyF=true;
@@ -1620,12 +1633,12 @@ function tqAjuda(){let at=1;if(me?.alive&&G&&!G.over){const cp=Math.cos(pitch),f
 // uma vez por quadro (fora de step): o que aparece na tela. O DOM so e tocado quando a mascara muda
 function tqQuadro(dt){const jog=!!G&&!paused,fim=jog&&G.over,viv=jog&&!fim&&me.alive,g=viv?GUNS[me.gun]:null,a=viv?me.guns[me.gun]:null,pe=jog&&TQ.cel&&innerHeight>innerWidth,bomba=viv&&!!tip;
   if(TQ.corr&&!key.ShiftLeft&&viv&&me.stam>=2&&TBN.Folego.dono<0)key.ShiftLeft=true; // o folego voltou e o polegar segue na borda: corre de novo
-  const m=(jog?1:0)|(viv?2:0)|(fim?4:0)|(bomba?8:0)|(viv&&g.luneta&&adsT>.5?16:0)|(viv&&ads?32:0)|(viv&&(key.KeyC||me.crouch)?64:0)|(key.Tab?128:0)|(pe?256:0)|(viv&&!me.reload?a.ammo===0?1024:a.ammo<=g.mag*.25?512:0:0)|(TQ.corr&&key.ShiftLeft?2048:0)|(bomba&&tip.includes('desarmar')?4096:0)|(jog&&!fim&&!me.alive?8192:0);
+  const m=(jog?1:0)|(viv?2:0)|(fim?4:0)|(bomba?8:0)|(viv&&g.luneta&&adsT>.5?16:0)|(viv&&ads?32:0)|(viv&&(key.Agacha||me.crouch)?64:0)|(key.Tab?128:0)|(pe?256:0)|(viv&&!me.reload?a.ammo===0?1024:a.ammo<=g.mag*.25?512:0:0)|(TQ.corr&&key.ShiftLeft?2048:0)|(bomba&&tip.includes('desarmar')?4096:0)|(jog&&!fim&&!me.alive?8192:0);
   if(m!==TQ.masc){const o=TQ.masc<0?0:TQ.masc,B=document.body.classList;TQ.masc=m;B.toggle('jog',jog);B.toggle('empe',pe);
     tqEl.className=(viv?'vivo':'')+(fim?' fim':'')+(bomba?' bomba':'')+(m&16?' folego':'')+(m&8192?' morto':'');
     TBN.Mira.el.classList.toggle('fixo',!!(m&32));TBN.Agacha.el.classList.toggle('fixo',!!(m&64));TBN.Placar.el.classList.toggle('fixo',!!(m&128));TBN.Recarga.el.classList.toggle('aviso',!!(m&512));TBN.Recarga.el.classList.toggle('vazio',!!(m&1024));tqBase.classList.toggle('corre',!!(m&2048));
     if((m^o)&4096||!o)TBN.Bomba.el.lastChild.textContent=m&4096?'Desarmar':'Plantar';
-    if((o&2)&&!(m&2)){ads=false;key.KeyC=false;trig=false;} // morreu: a mira e o agachar nao voltam ligados
+    if((o&2)&&!(m&2)){ads=false;key.Agacha=false;trig=false;} // morreu: a mira e o agachar nao voltam ligados
     if((o&1)&&!(m&1)||(m&256)&&!(o&256))tqSolta(); // menu aberto ou tela em pe: solta tudo
     if(!(m&16)&&(o&16)&&TBN.Folego.dono>=0)key.ShiftLeft=false;
     TQ.pe=pe;TQ.sujo=true;}
@@ -1651,12 +1664,12 @@ $('tqSm').onclick=()=>tqOpc('sens',TQ.sens-.1);$('tqSM').onclick=()=>tqOpc('sens
 Object.assign(TQ,{liga:tqLiga,solta:tqSolta,opc:tqOpc,botoes:TB,dedos:TD,estado:()=>({on:TQ.on,f:TQ.f,s:TQ.s,corr:TQ.corr,trig,ads,semi,atrito:TQ.atrito,pe:TQ.pe,mov:tqPapel(1)?.id??-1,olh:tqPapel(2)?.id??-1,dedos:TD.filter(d=>d.papel).map(d=>[d.id,d.papel,d.b?.id||'']),botoes:Object.fromEntries(TB.map(b=>[b.id,{vis:b.vis,dono:b.dono,x:Math.round(b.x),y:Math.round(b.y),r:Math.round(b.r)}]))})});
 // perda do contexto de video (o iPhone tira de quem ficou no fundo): o Three reenvia texturas e geometrias; o ceu e o ambiente, desenhados uma vez, sao refeitos aqui
 cv.addEventListener('webglcontextlost',()=>{$('ctx').style.display='flex';VID.perdas++;VID.sobe=0;});
-cv.addEventListener('webglcontextrestored',()=>{$('ctx').style.display='none';try{if(CEL&&!SEGURO)degrauVid(VID.degrau+1);ceuLeve();LUZ.leve.bg=scene.background;if(LUZ.alta.bg)LUZ.alta.bg=LUZ.leve.bg;LUZ.leve.env=scene.environment;qualidade(qual);renderer.shadowMap.needsUpdate=true;}catch(e){console.error(e);$('ctx').style.display='flex';}});
+cv.addEventListener('webglcontextrestored',()=>{$('ctx').style.display='none';try{if(CEL&&!SEGURO)degrauVid(VID.degrau+1);ceuLeve();estudio();LUZ.leve.bg=scene.background;if(LUZ.alta.bg)LUZ.alta.bg=LUZ.leve.bg;LUZ.leve.env=scene.environment;qualidade(qual);renderer.shadowMap.needsUpdate=true;}catch(e){console.error(e);$('ctx').style.display='flex';}});
 $('ctxR').onclick=()=>location.reload();
 if(CEL)document.body.classList.add('cel'); // no celular os graficos ficam em Leve: a Alta gasta memoria demais para o Safari do iPhone
 if(TOQUE0)tqLiga(true,false);else tqOpcUI();
 
-window.LDF={toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},get inimigos(){return ents.filter(e=>e.mesh.material===soldierIni).length},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
+window.LDF={toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
 </script>
 </body>
 </html>

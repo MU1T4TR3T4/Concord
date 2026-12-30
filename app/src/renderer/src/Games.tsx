@@ -148,6 +148,27 @@ export function GamePlayer({ s }: { s: State }) {
     };
   }, []);
 
+  // Ctrl agacha no jogo, e o navegador não deixa a página segurar o Ctrl+W: em tela cheia a trava de
+  // teclado resolve; fora dela, o navegador pergunta antes de fechar a aba. O aplicativo não precisa disso
+  // (lá, a pergunta impediria a janela de fechar).
+  useEffect(() => {
+    if (window.concord) return;
+    const kb = (navigator as unknown as { keyboard?: { lock?: (keys: string[]) => Promise<void>; unlock?: () => void } }).keyboard;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    const onFullscreen = () => {
+      if (document.fullscreenElement) void kb?.lock?.(['KeyW', 'KeyT', 'KeyN']).catch(() => undefined);
+      else kb?.unlock?.();
+    };
+    window.addEventListener('beforeunload', ask);
+    document.addEventListener('fullscreenchange', onFullscreen);
+    onFullscreen();
+    return () => {
+      window.removeEventListener('beforeunload', ask);
+      document.removeEventListener('fullscreenchange', onFullscreen);
+      kb?.unlock?.();
+    };
+  }, []);
+
   if (!game) return null;
   const canFullscreen = typeof box.current?.requestFullscreen === 'function' || typeof document.documentElement.requestFullscreen === 'function';
   const fullscreen = () => {
