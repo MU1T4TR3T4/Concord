@@ -1,0 +1,12 @@
+<!DOCTYPE html><meta charset="utf-8"><title>Dois jogadores</title><style>body{margin:0;display:flex;background:#222}iframe{border:0;width:50vw;height:100vh}</style>
+<script>
+// Faz o papel do Concord: duas telas na mesma sala, com o mesmo contrato de mensagens (e o limite de 2000 caracteres).
+const caixa = new URLSearchParams(location.search).has('sandbox'); const gente = [{ id: 'u1', name: 'Ana' }, { id: 'u2', name: 'Beto' }], fr = []; let dentro = []; window.log = { n: 0, max: 0, salvo: {} };
+const post = (i, m) => fr[i].contentWindow.postMessage({ concord: 1, ...m }, '*');
+addEventListener('message', (e) => { const i = fr.findIndex((f) => f.contentWindow === e.source), m = e.data; if (i < 0 || m?.concord !== 1) return;
+  if (m.t === 'ready') { dentro.push(i); const ps = dentro.map((k) => gente[k]); post(i, { t: 'init', me: gente[i], hostId: ps[0].id, players: ps, solo: false, salvo: null }); dentro.forEach((k) => k !== i && post(k, { t: 'players', hostId: ps[0].id, players: ps })); }
+  if (m.t === 'send') { const l = JSON.stringify(m.d).length; log.n++; log.max = Math.max(log.max, l); if (l > 2000) return console.error('grande demais'); dentro.forEach((k) => { if (k !== i && (!m.to || gente[k].id === m.to)) setTimeout(() => post(k, { t: 'msg', from: gente[i].id, d: JSON.parse(JSON.stringify(m.d)) }), 60); }); }
+  if (m.t === 'salvar') log.salvo[gente[i].id] = m.d; });
+window.sair = (i) => { fr[i].remove(); dentro = dentro.filter((k) => k !== i); const ps = dentro.map((k) => gente[k]); dentro.forEach((k) => post(k, { t: 'players', hostId: ps[0].id, players: ps })); };
+onload = () => { for (const i of [0, 1]) { const f = document.createElement('iframe'); if (caixa) f.sandbox = 'allow-scripts allow-pointer-lock'; f.src = 'index.html#teste'; fr.push(f); document.body.append(f); } window.fr = fr; };
+</script>
