@@ -11,10 +11,11 @@ import { Back, Icon } from './ui';
  * Cada jogo é uma página que roda isolada em um quadro (iframe com sandbox): não enxerga a conta,
  * os cookies nem a página do Concord. A conversa com o aplicativo é só por mensagens:
  *
- *   jogo -> app   { concord: 1, t: 'ready' }                    a página carregou
+ *   jogo -> app   { concord: 1, t: 'ready', boneco? }           a página carregou; `boneco: true` pede os bonecos 3D
  *                 { concord: 1, t: 'send', d, to? }             entrega `d` aos outros jogadores
  *                 { concord: 1, t: 'close' }                    pede para fechar
- *   (cada jogador do Linha de Fogo pode trazer `boneco: { url, tipo, v }`, o personagem próprio)
+ *                 { concord: 1, t: 'salvar', d }                guarda `d` neste aparelho (volta em `init.salvo`)
+ *   (nos jogos que pedem, cada jogador pode trazer `boneco: { url, tipo, v }`, o "Meu personagem" da pessoa)
  *   app -> jogo   { concord: 1, t: 'init', me, hostId, players, solo }
  *                 { concord: 1, t: 'players', hostId, players } alguém entrou ou saiu
  *                 { concord: 1, t: 'msg', from, d }             mensagem de outro jogador
@@ -26,11 +27,11 @@ import { Back, Icon } from './ui';
 interface Player {
   id: string;
   name: string;
-  /** Personagem 3D próprio (só vai para o Linha de Fogo). */
+  /** "Meu personagem": só vai para o jogo que pede. */
   boneco?: Boneco;
 }
 
-/** Só este jogo recebe os personagens: os enviados pelas pessoas não veem o endereço deles. */
+/** O Linha de Fogo recebe sempre, também os feitos com imagens. Os outros só recebem GLB, e só se pedirem no `ready`. */
 const SHOOTER = 'linha-de-fogo';
 
 function userOf(s: State, id: string): User | undefined {
@@ -42,21 +43,21 @@ function userOf(s: State, id: string): User | undefined {
   return s.friends.find((f) => f.user.id === id)?.user;
 }
 
-function player(s: State, id: string, gameId: string): Player {
+function player(s: State, id: string, gameId: string, wants = false): Player {
   const u = userOf(s, id);
   const p: Player = { id, name: u?.displayName ?? 'Jogador' };
-  if (gameId === SHOOTER && u?.boneco) p.boneco = { ...u.boneco, url: SERVER_URL + u.boneco.url };
+  if (u?.boneco && (gameId === SHOOTER || (wants && u.boneco.tipo === 'glb'))) p.boneco = { ...u.boneco, url: SERVER_URL + u.boneco.url };
   return p;
 }
 
 /** Quem está jogando `gameId` na sala `channelId`, do mais antigo para o mais novo. */
-export function gamePlayers(s: State, channelId: string, gameId: string): Player[] {
+export function gamePlayers(s: State, channelId: string, gameId: string, wants = false): Player[] {
   const seen = new Set<string>();
   return (s.voice[channelId] ?? [])
     .filter((p) => p.game === gameId)
     .sort((a, b) => (a.gameSince ?? 0) - (b.gameSince ?? 0) || (a.userId < b.userId ? -1 : 1))
     .filter((p) => !seen.has(p.userId) && seen.add(p.userId))
-    .map((p) => player(s, p.userId, gameId));
+    .map((p) => player(s, p.userId, gameId, wants));
 }
 
 /** Jogo ativo em uma sala de voz (o de quem começou primeiro), se houver. */
@@ -98,11 +99,13 @@ export function GamePlayer({ s }: { s: State }) {
   /** O jogo já avisou que carregou e ainda espera o `init`. */
   const waiting = useRef(false);
   const started = useRef(false);
-  const [character, setCharacter] = useState(false);
+  const asked = useRef(false);
+  /** O jogo aceita o boneco 3D de cada pessoa. */
+  const [wants, setWants] = useState(false);
 
   const me = s.me!;
   const channelId = s.myVoice?.channelId ?? '';
-  const list = play.solo ? [player(s, me.id, play.gameId)] : gamePlayers(s, channelId, play.gameId);
+  const list = play.solo ? [player(s, me.id, play.gameId, wants)] : gamePlayers(s, channelId, play.gameId, wants);
   const key = list.map((p) => `${p.id}:${p.name}:${p.boneco?.v ?? ''}`).join('|');
   const players = useMemo(() => list, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useRef({ players, solo: play.solo, me });
@@ -123,23 +126,25 @@ export function GamePlayer({ s }: { s: State }) {
     if (!waiting.current || !ps.some((p) => p.id === self.id)) return;
     waiting.current = false;
     started.current = true;
-    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id), personagem: play.gameId === SHOOTER });
+    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id) });
   };
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
-      const m = e.data as { concord?: number; t?: string; d?: unknown; to?: unknown } | null;
+      const m = e.data as { concord?: number; t?: string; d?: unknown; to?: unknown; boneco?: unknown } | null;
       if (!m || m.concord !== 1 || e.source !== frame.current?.contentWindow) return;
       if (m.t === 'ready') {
         post({ t: 'insets', ...insets() });
         waiting.current = true;
-        tryInit();
+        // Pediu os bonecos agora: espera a lista ser refeita com eles, para o `init` já ir completo.
+        if (m.boneco === true && !asked.current) {
+          asked.current = true;
+          setWants(true);
+        } else tryInit();
       } else if (m.t === 'send') {
         if (!latest.current.solo) sendNow('game.msg', typeof m.to === 'string' ? { d: m.d, to: m.to } : { d: m.d });
       } else if (m.t === 'salvar') {
         writeSave(play.gameId, latest.current.me.id, m.d);
-      } else if (m.t === 'personagem') {
-        if (play.gameId === SHOOTER) setCharacter(true);
       } else if (m.t === 'close') {
         quitGame();
       }
@@ -165,7 +170,7 @@ export function GamePlayer({ s }: { s: State }) {
   useEffect(() => {
     if (waiting.current) tryInit();
     else if (started.current && players.length) post({ t: 'players', hostId: players[0].id, players });
-  }, [players]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [players, wants]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Não deixa a tela do telefone apagar no meio da partida (onde o aparelho permite).
   useEffect(() => {
@@ -230,7 +235,6 @@ export function GamePlayer({ s }: { s: State }) {
       </header>
       <iframe ref={frame} title={game.name} src={gameUrl(game)} sandbox="allow-scripts allow-pointer-lock"
         allow="autoplay; gamepad" referrerPolicy="no-referrer" />
-      {character && <Character s={s} onClose={() => setCharacter(false)} />}
     </div>
   );
 }
@@ -302,6 +306,18 @@ export function GamesView({ s }: { s: State }) {
             : <>Entre em uma sala de voz para jogar com os outros. Sem sala, dá para testar qualquer jogo sozinho.</>}
         </p>
         {error && <div className="error">{error}</div>}
+        <section className="my-character">
+          <div className="my-character-icon"><Icon name="user" size={24} /></div>
+          <div className="grow">
+            <h2>Meu personagem</h2>
+            <div className="muted">
+              {!s.me?.boneco ? 'Envie um boneco 3D (GLB) uma vez só: você entra com ele em todos os jogos que aceitam.'
+                : s.me.boneco.tipo === 'glb' ? 'Seu boneco 3D está pronto e entra sozinho em todos os jogos que aceitam.'
+                  : 'Você usa suas imagens no soldado do Linha de Fogo. Para entrar nos outros jogos, envie um boneco 3D (GLB).'}
+            </div>
+          </div>
+          <button className="btn primary small" onClick={() => setCharacter(true)}>{s.me?.boneco ? 'Trocar' : 'Enviar boneco'}</button>
+        </section>
         <div className="game-grid">
           {s.games.map((g) => {
             const here = active?.game.id === g.id;
@@ -320,7 +336,6 @@ export function GamesView({ s }: { s: State }) {
                     <Icon name="play" size={14} /> {here ? 'Entrar na partida' : 'Jogar com a sala'}
                   </button>
                   <button className="btn ghost small" onClick={() => start(g, true)}>Testar sozinho</button>
-                  {g.id === SHOOTER && <button className="btn ghost small" onClick={() => setCharacter(true)}>Meu personagem</button>}
                   {!g.builtin && (g.ownerId === s.me?.id || s.me?.admin) && (
                     <button className="btn ghost small danger-text" onClick={() => setConfirm(g)} title="Apagar este jogo"><Icon name="trash" size={15} /></button>
                   )}
@@ -346,6 +361,18 @@ addEventListener('message', (e) => {
 });
 // envia aos outros jogadores (até 45 por segundo, 2000 caracteres cada)
 parent.postMessage({ concord: 1, t: 'send', d: { x: 1, y: 2 } }, '*');`}</pre>
+          <p>
+            Para cada pessoa entrar com o boneco 3D dela, peça os bonecos ao avisar que carregou. Quem não tem boneco vem sem <code>boneco</code>:
+            use o personagem do seu jogo. Com three.js, o Concord já entrega o boneco andando:
+          </p>
+          <pre>{`parent.postMessage({ concord: 1, t: 'ready', boneco: true }, '*');
+// depois, para cada jogador p de m.players:
+if (p.boneco) {
+  const { carregarBoneco } = await import(new URL('/games/concord/boneco.js', p.boneco.url));
+  const b = await carregarBoneco(THREE, GLTFLoader, p.boneco.url);
+  cena.add(b.objeto);         // 1,80 m, pés no chão, olhando para -Z
+  b.andar(dt, velocidade);    // a cada quadro, em metros por segundo
+}`}</pre>
         </details>
       </div>
       {upload && <GameUpload onClose={() => setUpload(false)} />}
@@ -416,7 +443,7 @@ function Character({ s, onClose }: { s: State; onClose: () => void }) {
       <header className="game-bar">
         <Icon name="game" />
         <strong className="ellipsis">Meu personagem</strong>
-        <span className="game-who ellipsis">{mine ? 'Você está usando um personagem seu' : 'Você está usando o soldado do jogo'}</span>
+        <span className="game-who ellipsis">{mine ? 'Você está usando um personagem seu' : 'Você está usando o personagem de cada jogo'}</span>
         <span className="grow" />
         {mine && <button className="btn ghost small" onClick={() => remove()}>Tirar o meu</button>}
         <button className="btn primary small" onClick={onClose}>Fechar</button>

@@ -466,6 +466,11 @@ a.link { text-decoration: none; }
 
 /* ---- Jogos */
 .stage.games { gap: 14px; }
+.my-character { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.my-character h2 { font-size: 16px; }
+.my-character .grow { min-width: 200px; flex: 1; }
+.my-character .muted { font-size: 12.5px; }
+.my-character-icon { width: 46px; height: 46px; border-radius: 10px; display: grid; place-items: center; color: var(--accent-soft); background: linear-gradient(135deg, var(--bg-4), var(--bg-3)); }
 .game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
 .game-card { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .game-card h2 { font-size: 16px; }
