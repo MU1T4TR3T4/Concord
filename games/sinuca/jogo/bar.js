@@ -51,6 +51,13 @@ export function copoAmericano(cheio = 1) {
   return g;
 }
 
+/** Garrafa com a origem na boca, para servir, e o fio de cerveja que sai dela. */
+export function garrafaDeServir() {
+  const g = new THREE.Group(), b = garrafaCeva(); b.position.y = -0.27; g.add(b); g.corpo = b;
+  return g;
+}
+export function fioDeCeva() { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0028, 1, 10).translate(0, -0.5, 0), new THREE.MeshStandardMaterial({ color: '#e9a51c', roughness: 0.15, emissive: '#7a3c00', emissiveIntensity: 0.5 })); return m; }
+
 export async function criarBar(cena, mat) {
   await Promise.all([document.fonts.load(`40px ${TIT}`), document.fonts.load(`600 40px ${TXT}`)]).catch(() => 0);
   const S = SALA, g = new THREE.Group(); cena.add(g);

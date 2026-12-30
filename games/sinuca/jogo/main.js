@@ -5,7 +5,7 @@ import { A, B, DT, R, SAIDA, abrir, paradas, passo, resumo, tacada } from './fis
 import { alvos, comecar, grupoDe, grupoDoJogador, resolver, vazia } from './regras.js';
 import { escolher } from './robo.js';
 import { H, criarMesa, criarTaco } from './mesa.js';
-import { BALCAO, SALA, copoAmericano, criarBar, garrafaCeva, materiais } from './bar.js';
+import { BALCAO, SALA, copoAmericano, criarBar, garrafaCeva, materiais, fioDeCeva, garrafaDeServir } from './bar.js';
 import { VAO, animar, criarPessoa, debrucar, levantar, mao, maoDeApoio } from './gente.js';
 import { criarObjetos } from './objetos.js';
 import { criarEfeitos } from './efeitos.js';
@@ -67,6 +67,8 @@ const meuTaco = criarTaco('#5a1712'); cena.add(meuTaco);
 const PELE = PELES[1], maoPonte = maoDeApoio(PELE, '#31506e'), maoTaco = mao(PELE, 1, 'punho'); cena.add(maoPonte, maoTaco);
 for (const m of [maoPonte, maoTaco]) m.castShadow = true;
 const naMao = new THREE.Group(), copo = copoAmericano(1), maoCopo = mao(PELE, 1, 'punho'); maoCopo.rotation.set(0, -Math.PI / 2, -2, 'ZYX'); maoCopo.position.set(0.055, 0.004, 0.044); naMao.add(copo, maoCopo); cam.add(naMao); naMao.visible = false;
+// A garrafa que serve o copo, na outra mão.
+const servindo = garrafaDeServir(), fio = fioDeCeva(), maoGarrafa = mao(PELE, -1, 'punho'); maoGarrafa.rotation.set(Math.PI / 2, 0, 0); maoGarrafa.position.set(-0.034, -0.185, 0.085); servindo.add(maoGarrafa); cam.add(servindo, fio); servindo.visible = fio.visible = false;
 const linha = new THREE.Mesh(new THREE.BoxGeometry(0.0026, 0.0026, 1), new THREE.MeshBasicMaterial({ color: '#ffd24a', transparent: true, opacity: 0.85, depthTest: false }));
 const ponto = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 12, 8), new THREE.MeshBasicMaterial({ color: '#ff3a1c', transparent: true, depthTest: false })); linha.renderOrder = 10; ponto.renderOrder = 11; cena.add(linha, ponto);
 
@@ -87,7 +89,8 @@ const ponto = new THREE.Mesh(new THREE.SphereGeometry(0.0042, 12, 8), new THREE.
 let me = { id: 'eu', name: 'Você' }, jogadores = [me], anfitriao = 'eu', solo = true, iniciado = false;
 const eu = { pts: 50, cred: 0, fichas: 2, alc: 0, vit: 0 };
 let M = vazia(), bolas = abrir(M.b), sim = null, fila = null, mortas = [];
-const p = { x: -2.2, z: 1.9, ang: -0.85, inc: -0.18, v: 0, passo: 0 };
+const p = { x: -2.2, z: 1.9, ang: -0.85, inc: -0.18, v: 0, passo: 0, y: 0, vy: 0, baque: 0 };
+const BEBE = 5.6;
 const mira = { on: false, ang: 0, alto: 0.45, dist: 1.05, efLado: 0, efAlto: 0, forca: 0, carga: 0, golpe: 0, k: 0, real: 0 };
 let bebendo = 0, apagado = 0, menu = null, travado = false, tempo = 0, falaAte = 0, avisoAte = 0, taco0 = null;
 const teclas = {};
@@ -156,7 +159,7 @@ function atender(id, d) {
 function receber(de, d) {
   const o = outros.get(de);
   if (d.k === 'p' && o) {
-    [o.ax, o.az, o.aang, o.alc] = d.p; o.mira = d.m ?? null; if (d.b && !o.bebe) o.bebe = 2.4;
+    [o.ax, o.az, o.aang, o.alc] = d.p; o.ay = d.p[4] ?? 0; o.mira = d.m ?? null; if (d.b) o.bebe = 0.6;
     const t = outros.get(ROBO); if (d.r && t && M.j.includes(de)) { [t.ax, t.az, t.aang, t.alc] = d.r; t.mira = d.rm ?? null; }
   } else if (d.k === 'oi' && me.id === anfitriao) mandar({ k: 'M', m: M, c: mortas }, de);
   else if (d.k === 'M') aplicar(d.m, d.c);
@@ -232,8 +235,8 @@ function comprar(q) {
   guardar(); hud();
 }
 function beber() {
-  if (bebendo || apagado || mira.on) return; if (!eu.cred) return avisar('Você está sem cerveja. Pede uma no balcão.');
-  eu.cred--; bebendo = 2.4; som.abrir(); som.gole(); guardar(); hud();
+  if (bebendo || apagado || mira.on) return; menu = null; if (!eu.cred) return avisar('Você está sem cerveja. Pede uma no balcão.');
+  eu.cred--; bebendo = BEBE; som.abrir(); som.servir(0.75); som.gole(3, 5); som.ahh(4.75); guardar(); hud();
 }
 function hud() {
   $('pts').textContent = `${eu.pts} pontos`; $('fichas').textContent = `${eu.fichas} ${eu.fichas === 1 ? 'ficha' : 'fichas'}`; $('cevas').textContent = `${eu.cred} ${eu.cred === 1 ? 'cerveja' : 'cervejas'} (F)`;
@@ -257,10 +260,10 @@ const LUGARES = [
       : opcoes(`${nomeDe(M.j[0])} está esperando`, [[M.valendo ? 'Pôr a ficha, valendo uma cerveja' : 'Pôr a ficha, no amistoso', () => porFicha({})]]);
     return opcoes('Pôr a ficha', [!solo && ['Contra alguém da sala, valendo uma cerveja', () => porFicha({ valendo: 1 })], !solo && ['Contra alguém da sala, amistoso', () => porFicha({})], ['Contra o Tião, valendo uma cerveja', () => porFicha({ robo: 1, valendo: 1 })], ['Contra o Tião, amistoso', () => porFicha({ robo: 1 })]]);
   } },
-  { x: BALCAO.x0 - 0.3, z: 0.3, r: 1.5, nome: 'Balcão do Seu Zé', abre: () => opcoes('O que vai ser?', [[`Cerveja, ${PRECO.ceva} pontos`, () => comprar('ceva')], [`Coxinha, ${PRECO.coxinha} pontos (corta a bebedeira)`, () => comprar('coxinha')], [`Água, ${PRECO.agua} pontos`, () => comprar('agua')], [`Ficha, ${PRECO.ficha} pontos`, () => comprar('ficha')], M.fase === 'jogo' && meuLado() >= 0 && [`Mandar uma cerveja para ${nomeDe(M.j[1 - meuLado()])}, ${PRECO.ceva} pontos`, () => comprar('brinde')]]) },
+  { x: BALCAO.x0 - 0.3, z: 0.3, r: 1.5, nome: 'Balcão do Seu Zé', abre: () => opcoes('O que vai ser?', [[`Tomar uma cerveja, ${PRECO.ceva} pontos`, () => { const n = eu.cred; comprar('ceva'); if (eu.cred > n) beber(); }], eu.cred > 0 && [`Tomar a cerveja que já é sua (${eu.cred})`, () => beber()], [`Levar uma cerveja para depois, ${PRECO.ceva} pontos`, () => comprar('ceva')], [`Coxinha, ${PRECO.coxinha} pontos (corta a bebedeira)`, () => comprar('coxinha')], [`Água, ${PRECO.agua} pontos`, () => comprar('agua')], [`Ficha, ${PRECO.ficha} pontos`, () => comprar('ficha')], M.fase === 'jogo' && meuLado() >= 0 && [`Mandar uma cerveja para ${nomeDe(M.j[1 - meuLado()])}, ${PRECO.ceva} pontos`, () => comprar('brinde')]]) },
   { x: -3.1, z: 2.05, r: 1.1, nome: 'Fazer cafuné no Caramelo', faz() { som.cachorro(bar.dog.position); falar('Caramelo', sorte(['Au.', 'Zzz… au?', '(abana o rabo sem abrir o olho)'])); } },
 ];
-function lugar() { if (mira.on || apagado) return null; let m = null, md = 9; for (const l of LUGARES) { const d = Math.hypot(p.x - l.x, p.z - l.z), a = Math.cos(p.ang) * (p.z - l.z) + Math.sin(p.ang) * (p.x - l.x); if (d < l.r && (a > 0 || d < 0.6) && d < md) { m = l; md = d; } } return m; }
+function lugar() { if (mira.on || apagado || bebendo) return null; let m = null, md = 9; for (const l of LUGARES) { const d = Math.hypot(p.x - l.x, p.z - l.z), a = Math.cos(p.ang) * (p.z - l.z) + Math.sin(p.ang) * (p.x - l.x); if (d < l.r && (a > 0 || d < 0.6) && d < md) { m = l; md = d; } } return m; }
 let dicaAntes = '';
 function dica() {
   const l = lugar(); if (menu && menu.l !== l) menu = null;
@@ -277,14 +280,14 @@ document.addEventListener('pointerlockchange', () => { travado = document.pointe
 let jogando = false;
 function pausar() { jogando = false; $('pausa').hidden = false; $('jogar').textContent = 'Voltar para o bar'; mira.on = false; mira.carga = 0; for (const k in teclas) teclas[k] = false; }
 $('jogar').onclick = () => { som.ligar(); jogando = true; $('pausa').hidden = true; $('hud').hidden = false; $('jogar').blur(); travar(); };
-const rotulos = () => { $('graf').textContent = `Gráfico: ${leve ? 'leve' : 'alto'}`; $('somr').textContent = `Rádio: ${som.tocando ? 'ligado' : 'desligado'}`; }; rotulos();
-$('graf').onclick = () => { leve = !leve; tamanho(); rotulos(); }; $('somr').onclick = () => { som.radio(); rotulos(); };
+const rotulos = () => { $('graf').textContent = `Gráfico: ${leve ? 'leve' : 'alto'}`; }; rotulos();
+$('graf').onclick = () => { leve = !leve; tamanho(); rotulos(); };
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('keydown', (e) => {
   if (!jogando) return; if (['Space', 'Tab', 'KeyS', 'KeyD'].includes(e.code) || (e.ctrlKey && e.code !== 'KeyR')) e.preventDefault(); if (e.repeat) return; teclas[e.code] = true;
   if (e.code === 'KeyE') { if (menu) menu = null; else { const l = lugar(); if (l?.faz) l.faz(); else if (l) menu = { l, o: l.abre() }; } }
-  const n = /^(Digit|Numpad)([1-9])$/.exec(e.code); if (n && menu) { const o = menu.o.l[n[2] - 1]; if (o) { const l = menu.l; o[1](); menu = l.nome.startsWith('Balcão') ? { l, o: l.abre() } : null; } }
-  if (e.code === 'KeyF') beber(); if (e.code === 'KeyM') { som.radio(); rotulos(); }
+  const n = /^(Digit|Numpad)([1-9])$/.exec(e.code); if (n && menu) { const o = menu.o.l[n[2] - 1]; if (o) { const l = menu.l; o[1](); menu = l.nome.startsWith('Balcão') && !bebendo ? { l, o: l.abre() } : null; } }
+  if (e.code === 'KeyF') beber(); if (e.code === 'Space') pular();
 });
 addEventListener('keyup', (e) => { teclas[e.code] = false; }); addEventListener('blur', () => { for (const k in teclas) teclas[k] = false; });
 addEventListener('mousemove', (e) => {
@@ -302,6 +305,7 @@ addEventListener('mouseup', (e) => {
 });
 addEventListener('wheel', (e) => { if (!mira.on) return; const s = -Math.sign(e.deltaY || e.deltaX) * 0.15; if (e.shiftKey) mira.efLado = lim(mira.efLado + s, -1, 1); else mira.efAlto = lim(mira.efAlto + s, -1, 1); }, { passive: true });
 
+function pular() { if (mira.on || apagado || p.y > 0) return; p.vy = 3.1 - nivel() * 0.6; p.y = 0.001; som.passo(); }
 const forca = () => { const c = Math.min(1, mira.carga / 1.7); return lim(c + (nivel() > 0.25 ? Math.sin(tempo * 7) * 0.07 * nivel() : 0), 0.02, 1); };
 function mirar() {
   if (mira.on || apagado || bebendo) return;
@@ -368,6 +372,7 @@ function tiao(dt) {
 // ------------------------------------------------------------------ quadro a quadro
 const olho = new THREE.Vector3(), olhar = new THREE.Vector3(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), mx = new THREE.Matrix4(), cima = new THREE.Vector3(0, 1, 0), eul = new THREE.Euler(0, 0, 0, 'YXZ');
 let enviado = 0, vx = 0, vz = 0, girar = 0;
+let goleK = 0; const v3fio = new THREE.Vector3(0.004, -0.004, 0);
 function eu3d(dt) {
   const n = nivel(), t = tempo; eu.alc = Math.max(0, eu.alc - dt / 240);
   if (mira.on && !minhaVez() && !mira.golpe) mira.on = false;
@@ -377,23 +382,25 @@ function eu3d(dt) {
     if (!mira.golpe) mira.real = mira.ang + n * n * 0.11 * (Math.sin(t * 0.9) + 0.6 * Math.sin(t * 1.7 + 1)) + n * 0.006 * Math.sin(t * 5);
     if (mira.carga && !mira.golpe) mira.carga += dt;
     if (mira.golpe) { mira.golpe += dt; if (mira.golpe > 0.07 && !mira.foi) { mira.foi = true; const f = mira.forca; tacar(Math.cos(mira.real), Math.sin(mira.real), 0.25 + 7.2 * f ** 1.55, mira.efLado, mira.efAlto, true); } if (mira.golpe > 0.75) { mira.on = false; mira.golpe = mira.carga = 0; mira.foi = false; } }
-    if (!mira.foi) taco0 = { x: w.x, y: w.y }; const [px, pz] = postura(taco0, mira.real); p.x = lim(px, SALA.x0 + 0.3, SALA.x1 - 0.3); p.z = pz; p.ang = -mira.real - Math.PI / 2; p.inc = -0.35; vx = vz = 0; p.v = 0;
+    if (!mira.foi) taco0 = { x: w.x, y: w.y }; const [px, pz] = postura(taco0, mira.real); p.x = lim(px, SALA.x0 + 0.3, SALA.x1 - 0.3); p.z = pz; p.ang = -mira.real - Math.PI / 2; p.inc = -0.35; vx = vz = 0; p.v = p.y = p.vy = 0;
   } else if (!apagado) {
-    const f = (teclas.KeyW ? 1 : 0) - (teclas.KeyS ? 1 : 0), l = (teclas.KeyD ? 1 : 0) - (teclas.KeyA ? 1 : 0), m = Math.hypot(f, l) || 1, v = (teclas.ShiftLeft ? 3 : 1.75) * (1 - n * 0.35), s = Math.sin(p.ang), c = Math.cos(p.ang), anda = f || l;
+    const f = (teclas.KeyW ? 1 : 0) - (teclas.KeyS ? 1 : 0), l = (teclas.KeyD ? 1 : 0) - (teclas.KeyA ? 1 : 0), m = Math.hypot(f, l) || 1, v = ((teclas.ShiftLeft || teclas.ShiftRight) && !bebendo ? 4.7 : 1.75) * (1 - n * 0.35), s = Math.sin(p.ang), c = Math.cos(p.ang), anda = f || l;
     const tor = anda ? n * 0.9 * Math.sin(t * 1.25) : 0, q = suave(12 - n * 8.5, dt); vx += (((-s * f + c * l) / m) * v + c * tor - vx) * q; vz += (((-c * f - s * l) / m) * v - s * tor - vz) * q;
-    const ax = p.x, az = p.z; p.x += vx * dt; p.z += vz * dt; parede(p); p.v = dt ? Math.hypot(p.x - ax, p.z - az) / dt : 0; const pa = p.passo; p.passo += p.v * dt * 1.5; if (Math.floor(p.passo) !== Math.floor(pa)) som.passo();
+    const ax = p.x, az = p.z; p.x += vx * dt; p.z += vz * dt; parede(p); p.v = dt ? Math.hypot(p.x - ax, p.z - az) / dt : 0; const pa = p.passo; if (!p.y) p.passo += (p.v * dt) / (0.5 + 0.1 * p.v); if (Math.floor(p.passo) !== Math.floor(pa)) som.passo();
   }
+  if (p.y > 0) { p.vy -= 9.8 * dt; p.y += p.vy * dt; if (p.y <= 0) { p.baque = Math.min(1, -p.vy / 3); som.pouso(p.baque); p.y = p.vy = 0; } }
+  p.baque *= 1 - suave(9, dt); p.corre = (p.corre ?? 0) + (lim((p.v - 2) / 2.5, 0, 1) - (p.corre ?? 0)) * suave(6, dt);
   // Câmera em pé, ou debruçada na mesa.
   mira.k += ((mira.on ? 1 : 0) - mira.k) * suave(7, dt); const em = mira.k;
-  const bal = Math.sin(p.passo * Math.PI) * 0.018 * Math.min(1, p.v);
-  olho.set(p.x + Math.sin(t * 0.8) * 0.07 * n, 1.64 + bal + Math.sin(t * 1.1) * 0.03 * n, p.z + Math.cos(t * 0.67) * 0.07 * n); eul.set(p.inc + Math.sin(t * 0.73) * 0.05 * n, p.ang + Math.sin(t * 0.57) * 0.07 * n, Math.sin(t * 0.9) * 0.13 * n + Math.sin(p.passo * Math.PI / 2) * 0.004); qa.setFromEuler(eul);
+  const bal = Math.sin(p.passo * Math.PI) * (0.018 + 0.02 * p.corre) * Math.min(1, p.v) * (p.y ? 0 : 1);
+  olho.set(p.x + Math.sin(t * 0.8) * 0.07 * n, 1.64 + p.y - p.baque * 0.09 + bal + Math.sin(t * 1.1) * 0.03 * n, p.z + Math.cos(t * 0.67) * 0.07 * n); eul.set(p.inc + goleK * 0.2 + Math.sin(t * 0.73) * 0.05 * n, p.ang + Math.sin(t * 0.57) * 0.07 * n, Math.sin(t * 0.9) * 0.13 * n + Math.sin(p.passo * Math.PI / 2) * 0.004); qa.setFromEuler(eul);
   if (apagado) { const k = Math.min(1, (5 - apagado) * 1.6); olho.y = mist(olho.y, 0.18, k); eul.set(mist(p.inc, 0.7, k), p.ang, k * 1.3); qa.setFromEuler(eul); }
   if (em > 0.002 && taco0) {
     const a = mira.real, dx = Math.cos(a), dz = Math.sin(a), d = mira.dist * (1 - (mira.alto - 0.45) * 0.2);
     const e = new THREE.Vector3(lim(taco0.x - dx * d, SALA.x0 + 0.15, SALA.x1), H + mira.alto + Math.sin(t * 1.3) * 0.006, lim(taco0.y - dz * d, SALA.z0 + 0.15, SALA.z1 - 0.15)); olhar.set(taco0.x + dx * 0.45, H - 0.02, taco0.y + dz * 0.45);
     mx.lookAt(e, olhar, cima); qb.setFromRotationMatrix(mx).multiply(qg.setFromEuler(new THREE.Euler(0, 0, Math.sin(t * 0.8) * 0.1 * n))); const s = em * em * (3 - 2 * em); olho.lerp(e, s); qa.slerp(qb, s);
   }
-  cam.position.copy(olho); cam.quaternion.copy(qa); const fov = mist(68, 56, em) + Math.sin(t * 0.6) * 5 * n; if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+  cam.position.copy(olho); cam.quaternion.copy(qa); const fov = mist(68 + 7 * p.corre, 56, em) + Math.sin(t * 0.6) * 5 * n; if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
 
   // Taco, mãos e a linha da mira.
   const mm = mira.on && taco0; linha.visible = ponto.visible = Boolean(mm && !mira.golpe); maoPonte.visible = maoTaco.visible = Boolean(mm); $('mira').hidden = mira.on;
@@ -410,23 +417,32 @@ function eu3d(dt) {
   } else {
     // Taco em pé na mão direita, no canto da visão.
     const na = M.fase === 'jogo' && meuLado() >= 0 && !bebendo && !apagado; meuTaco.visible = na; maoTaco.visible = na;
-    if (na) { const s = Math.sin(p.ang), c = Math.cos(p.ang), hx = p.x + c * 0.27 - s * 0.42, hz = p.z - s * 0.27 - c * 0.42; meuTaco.position.set(hx, 1.5 + bal, hz); meuTaco.rotation.set(Math.PI / 2 - 0.1, p.ang, 0, 'YXZ'); maoTaco.position.set(hx + c * 0.034 + s * 0.075, 1.2 + bal, hz - s * 0.034 + c * 0.075); maoTaco.rotation.set(1.5, p.ang, 0, 'YXZ'); }
+    if (na) { const s = Math.sin(p.ang), c = Math.cos(p.ang), hx = p.x + c * 0.27 - s * 0.42, hz = p.z - s * 0.27 - c * 0.42; meuTaco.position.set(hx, 1.5 + p.y + bal, hz); meuTaco.rotation.set(Math.PI / 2 - 0.1, p.ang, 0, 'YXZ'); maoTaco.position.set(hx + c * 0.034 + s * 0.075, 1.2 + p.y + bal, hz - s * 0.034 + c * 0.075); maoTaco.rotation.set(1.5, p.ang, 0, 'YXZ'); }
   }
   $('forca').hidden = $('efeito').hidden = !mira.on || Boolean(mira.golpe);
 
   naMao.visible = bebendo > 0;
-  if (bebendo) { const k = 2.4 - bebendo, s = lim(k / 0.5, 0, 1) * lim(bebendo / 0.4, 0, 1), e = s * s * (3 - 2 * s); naMao.position.set(mist(0.26, 0.03, e), mist(-0.45, -0.135, e), mist(-0.38, -0.25, e)); naMao.rotation.set(e * (0.3 + 0.55 * lim((k - 0.4) / 1.4, 0, 1)), 0, 0); copo.liquido.scale.y = lim(1 - (k - 0.5) / 1.3, 0.02, 1); bebendo = Math.max(0, bebendo - dt);
-    if (!bebendo) { eu.alc += 1; copo.liquido.scale.y = 1; if (Math.random() < 0.7) som.arroto(0.6 + nivel()); hud(); if (eu.alc >= APAGA) { apagado = 5; mira.on = false; avisar('Você apagou no chão do bar…', 5); } else avisar(`${apelido()}: seus acertos valem ${vezesTxt()}`, 3); } }
+  servindo.visible = fio.visible = false; if (!bebendo) goleK = 0;
+  if (bebendo) {
+    // Enche o copo, leva à boca, vira e abaixa vazio.
+    const k = BEBE - bebendo, fase = (i, f) => { const q = lim((k - i) / (f - i), 0, 1); return q * q * (3 - 2 * q); };
+    const sobe = fase(0, 0.45) * (1 - fase(5.1, BEBE)), boca = fase(2.35, 2.95) * (1 - fase(4.65, 5.1)), vira = fase(2.8, 4.4) * boca, sai = fase(2, 2.4), jorra = k > 0.75 && k < 2; goleK = vira;
+    naMao.position.set(mist(mist(0.26, 0.07, sobe), 0.03, boca), mist(mist(-0.45, -0.15, sobe), -0.135, boca), mist(-0.38, -0.25, boca)); naMao.rotation.set(0.3 * boca + 0.55 * vira, 0, 0.12 * (1 - boca) * (1 - sai));
+    copo.liquido.scale.y = lim(k < 2.4 ? (k - 0.8) / 1.2 : 1 - (k - 3) / 1.5, 0.02, 1); copo.liquido.visible = k > 0.8 && k < 4.6;
+    const vem = fase(0.1, 0.6) * (1 - sai); servindo.visible = vem > 0.001; servindo.position.set(mist(-0.35, naMao.position.x - 0.008, vem), mist(-0.35, naMao.position.y + 0.125, vem), -0.38); servindo.rotation.z = mist(-0.5, -1.95, fase(0.4, 0.8) * (1 - fase(1.95, 2.2)));
+    if (jorra) { fio.visible = true; fio.position.copy(servindo.position).add(v3fio); fio.scale.y = 0.115 - 0.06 * lim((k - 0.8) / 1.2, 0, 1); }
+    bebendo = Math.max(0, bebendo - dt);
+    if (!bebendo) { eu.alc += 1; copo.liquido.scale.y = 1; copo.liquido.visible = true; if (Math.random() < 0.7) som.arroto(0.6 + nivel()); hud(); if (eu.alc >= APAGA) { apagado = 5; mira.on = false; avisar('Você apagou no chão do bar…', 5); } else avisar(`${apelido()}: seus acertos valem ${vezesTxt()}`, 3); } }
   if (apagado) { apagado -= dt; if (apagado <= 0) { apagado = 0; eu.alc = 4; falar('Seu Zé', 'Levanta, criatura! Joguei uma água na sua cara.'); hud(); } }
 }
 function outros3d(dt) {
   for (const o of outros.values()) {
     if (o.id !== ROBO || quemControla() !== me.id) { const k = suave(10, dt), ox = o.x, oz = o.z; o.x += (o.ax - o.x) * k; o.z += (o.az - o.z) * k; const v = dt ? Math.hypot(o.x - ox, o.z - oz) / dt : 0; if (o.id !== ROBO || M.j[0] !== me.id && M.j[1] !== me.id) o.v += (v - o.v) * suave(8, dt); }
     o.ang += Math.atan2(Math.sin(o.aang - o.ang), Math.cos(o.aang - o.ang)) * suave(9, dt); o.bebe = Math.max(0, o.bebe - dt);
-    o.raiz.position.set(o.x, 0, o.z); o.raiz.visible = Math.hypot(o.x - cam.position.x, o.z - cam.position.z) > 0.32; o.raiz.rotation.y = o.ang; const joga = M.fase === 'jogo' && M.j.includes(o.id);
+    o.y = (o.y ?? 0) + ((o.ay ?? 0) - (o.y ?? 0)) * suave(16, dt); o.raiz.position.set(o.x, o.y, o.z); o.raiz.visible = Math.hypot(o.x - cam.position.x, o.z - cam.position.z) > 0.32; o.raiz.rotation.y = o.ang; const joga = M.fase === 'jogo' && M.j.includes(o.id);
     animar(o.gente, { v: o.v, mira: o.mira ? 1 : 0, copo: o.bebe > 0.3 ? 1 : 0, taco: joga && !o.mira, zonzo: o.alc, t: tempo + numero(o.id) % 9 }, dt);
     if (o.mira) { if (!sim) o.w = { x: bolas[0].x, y: bolas[0].y }; if (o.w) debrucar(o.gente, o.raiz, porTaco(o.taco, o.w, o.mira[0], o.mira[1]), o.mira[0], o.mira[1]); o.deb = true; }
-    else { if (o.deb) { o.deb = false; levantar(o.gente); } o.taco.visible = joga; if (joga) { const s = Math.sin(o.ang), c = Math.cos(o.ang); o.taco.position.set(o.x + c * 0.3 - s * 0.32, 1.47, o.z - s * 0.3 - c * 0.32); o.taco.rotation.set(Math.PI / 2 - 0.03, o.ang, 0, 'YXZ'); } }
+    else { if (o.deb) { o.deb = false; levantar(o.gente); } o.taco.visible = joga; if (joga) { const s = Math.sin(o.ang), c = Math.cos(o.ang); o.taco.position.set(o.x + c * 0.3 - s * 0.32, 1.47 + o.y, o.z - s * 0.3 - c * 0.32); o.taco.rotation.set(Math.PI / 2 - 0.03, o.ang, 0, 'YXZ'); } }
   }
 }
 let ultimo = performance.now(), lento = 0;
@@ -442,7 +458,7 @@ function quadro(agora) {
   som.ouvir(p.x, p.z, p.ang);
   const n = nivel(), pisca = n > 0.45 ? Math.max(0, Math.sin(tempo * 0.75) - (1.25 - n * 0.75)) * 2.2 : 0; efeitos.desenhar(tempo, n, apagado ? lim((5 - apagado) * 0.8, 0, 1) * (apagado < 0.6 ? apagado / 0.6 : 1) : lim(pisca, 0, 0.92));
   if (!solo && agora - enviado > 80) {
-    enviado = agora; const q = (v) => Math.round(v * 1000) / 1000, d = { k: 'p', p: [q(p.x), q(p.z), q(p.ang), q(eu.alc)] }; if (mira.on) d.m = [Math.round(mira.real * 1e4) / 1e4, q(mira.golpe ? 0 : 0.03 + (mira.carga ? forca() : 0) * 0.26)]; if (bebendo) d.b = 1;
+    enviado = agora; const q = (v) => Math.round(v * 1000) / 1000, d = { k: 'p', p: [q(p.x), q(p.z), q(p.ang), q(eu.alc), q(p.y)] }; if (mira.on) d.m = [Math.round(mira.real * 1e4) / 1e4, q(mira.golpe ? 0 : 0.03 + (mira.carga ? forca() : 0) * 0.26)]; if (bebendo) d.b = 1;
     const t = outros.get(ROBO); if (t && M.j.includes(me.id)) { d.r = [q(t.x), q(t.z), q(t.aang), q(t.alc)]; if (t.mira) d.rm = t.mira.map(q); } mandar(d);
   }
   // Computador apertado: cai sozinho para o gráfico leve.
