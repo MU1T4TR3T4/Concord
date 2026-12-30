@@ -101,8 +101,8 @@ const marca=T3((l,y,s)=>caixa(l,y,s,.070,1.352,.0385,.034,.013,.003,.002)),marca
 // ---------- montagem. camada: 0 pano, 1 cordura, 2 pele, 3 couro/borracha, 4 rigido, 5 trico, 6 olho. camo: 0 nada, 1 Mare, 2 Ferrugem
 const PELE=['#94705a','#5f4637','#bd9074','#7d5b48','#b98a6c','#4b372d'],PELO=['#1d1713','#120e0c','#4d3421','#211913','#6d4f30','#100d0b'];
 const ROSTOS=[[1.05,1.08,1.02],[1,1,1],[.95,.92,1.04],[1.03,1.12,.98],[.97,1,1],[1.07,1.15,1.03]];
-export function pecas(team,v){RV=ROSTOS[team*3+v];const L=[],P=(nome,f,h,cor,camada,uv,peso,tris,o={})=>L.push({nome,f,h,cor,camada,uv,peso,tris,...o}),F=team===1,pele=PELE[team*3+v],pelo=PELO[team*3+v],COL=F?'#e8702a':'#1fb5a5';
-  const c=F?{farda:'#b08a63',calca:'#86705a',eq:'#46352a',eq2:'#5a4636',duro:'#96583a',luva:'#483629',bota:'#463528',sola:'#1d1a18',metal:'#6d655d'}:{farda:'#73979d',calca:'#5f828a',eq:'#38505a',eq2:'#456069',duro:'#4d6d76',luva:'#303c42',bota:'#343738',sola:'#191b1c',metal:'#596066'};
+export function pecas(team,v){RV=ROSTOS[team*3+v];const L=[],P=(nome,f,h,cor,camada,uv,peso,tris,o={})=>L.push({nome,f,h,cor,camada,uv,peso,tris,...o}),F=team===1,pele=PELE[team*3+v],pelo=PELO[team*3+v],COL=F?'#7d4a2c':'#1fb5a5';
+  const c=F?{farda:'#b08a63',calca:'#86705a',eq:'#46352a',eq2:'#5a4636',duro:'#5f4a38',luva:'#483629',bota:'#463528',sola:'#1d1a18',metal:'#6d655d'}:{farda:'#73979d',calca:'#5f828a',eq:'#38505a',eq2:'#456069',duro:'#4d6d76',luva:'#303c42',bota:'#343738',sola:'#191b1c',metal:'#596066'};
   P('pano',pano,.0085,(x,y,z)=>y>.985?c.farda:c.calca,0,'corpo','corpo',[3000,1120],{camo:team+1,d:.55});
   const cob=v===1; // variacao 1: rosto coberto e oculos nos olhos
   P('cabeca',rosto,.0040,pele,2,'cab','cab',cob?[900,240]:[2100,420],{rosto:1});
@@ -136,14 +136,14 @@ export function pecas(team,v){RV=ROSTOS[team*3+v];const L=[],P=(nome,f,h,cor,cam
     b('cart1',-.082,1.112,.036,.044,.020,96,{b:.014,camada:3});b('cart2',.0,1.108,.036,.044,.020,96,{b:.014,camada:3});b('cart3',.082,1.112,.036,.044,.020,96,{b:.014,camada:3});b('util',.158,1.165,.030,.048,.022,90,{b:.004,camada:3});
     b('q1',-.205,.955,.040,.046,.026,84,{osso:0,b:.004});b('q2',.325,.955,.040,.050,.026,84,{osso:0,b:.004,camada:3});
     if(v===1)P('gola',gola,.0050,c.farda,0,'corpo','cab',[260,70],{camo:2});
-    if(v===0){P('sacola',sacola,.0075,'#6d5b41',1,'cx',1,[460,130]);P('rolo',rolo(1.415,.150,.165,.052),.007,'#8a4a2c',5,'cx',1,[260,80]);P('marcaC',(x,y,z)=>caixa(x,y,z,0,1.305,.2405,.050,.015,.003,.002),.004,COL,1,'cx',1,[28,12],{marca:1});}
+    if(v===0){P('sacola',sacola,.0075,'#6d5b41',1,'cx',1,[460,130]);P('rolo',rolo(1.415,.150,.165,.052),.007,'#5e4a35',5,'cx',1,[260,80]);P('marcaC',(x,y,z)=>caixa(x,y,z,0,1.305,.2405,.050,.015,.003,.002),.004,COL,1,'cx',1,[28,12],{marca:1});}
     if(v===1){P('cantis',(x,y,z)=>cantil(abs(x)-.060,y,z),.0055,c.duro,4,'cx',1,[480,130],{metal:.5,ferr:1});P('base',(x,y,z)=>caixa(x,y,z,0,1.20,.142,.115,.120,.016,.010),.0070,c.eq,3,'cx',1,[70,24]);P('marcaC',C3((l,y,s)=>caixa(l,y,s,0,1.362,.0245,.052,.016,.003,.002)),.004,COL,1,'cx',1,[28,12],{marca:1});}
     if(v===2){P('mochila',(x,y,z)=>mochila(x*1.06,y+.015,z+.012),.0075,'#64533c',1,'cx',1,[460,150]);P('marcaC',(x,y,z)=>caixa(x,y,z,0,1.20,.2625,.050,.015,.003,.002),.004,COL,1,'cx',1,[28,12],{marca:1});}
     if(v!==2){P('capacete',capF,.0040,c.duro,4,'cab',2,[1150,360],{metal:.45,ferr:1});P('faixaC',(x,y,z)=>max(abs(casca(x,y,z,.0275))-.0048,abs(y-1.733)-.0080),.0045,COL,1,'cab',2,[200,60],{marca:1});P('jugular',jugular,.0032,'#33261c',3,'cx','cab',[240,0]);}
-    else{P('touca',touca,.0044,'#6a4128',3,'cab',2,[800,260]);P('barba',barba,.0032,pelo,7,'cab','cab',[460,90]);P('faixaC',(x,y,z)=>max(abs(casca(x,y,z,.0170))-.0042,abs(y-1.7440)-.0075),.0040,COL,1,'cab',2,[170,60],{marca:1});}
-    if(v===0){P('aro',redondo(1.757,-.097,-.50,.0235,0),.0032,'#8c6b3a',4,'cx',2,[420,90],{metal:.7});P('vidro',redondo(1.757,-.097,-.50,.0235,1),.0035,'#1d2a28',6,'cx',2,[110,36]);P('elast',elastico(1.762,.008,.0285,-.06),.0045,'#2b211a',3,'cab',2,[90,0]);P('cabelo',cabelo,.0045,pelo,7,'cab',2,[180,40]);P('lenco',cachecol,.0065,'#9c4c26',5,'corpo','cab',[460,130]);}
-    if(v===1){P('lenco',lenco,.0055,'#9a5431',5,'cab','cab',[640,170]);P('aro',redondo(1.671,-.0985,0,.0245,0),.0032,'#7d6138',4,'cx',2,[420,90],{metal:.7});P('vidro',redondo(1.671,-.0985,0,.0245,1),.0035,'#2c2014',6,'cx',2,[110,36]);P('elast',elastico(1.674,.010,.0120,-.05),.004,'#2b211a',3,'cab',2,[80,0]);}
-    if(v===2)P('lenco',cachecol,.0065,'#80402a',5,'corpo','cab',[440,120]);
+    else{P('touca',touca,.0044,'#4f3d2e',3,'cab',2,[800,260]);P('barba',barba,.0032,pelo,7,'cab','cab',[460,90]);P('faixaC',(x,y,z)=>max(abs(casca(x,y,z,.0170))-.0042,abs(y-1.7440)-.0075),.0040,COL,1,'cab',2,[170,60],{marca:1});}
+    if(v===0){P('aro',redondo(1.757,-.097,-.50,.0235,0),.0032,'#8c6b3a',4,'cx',2,[420,90],{metal:.7});P('vidro',redondo(1.757,-.097,-.50,.0235,1),.0035,'#1d2a28',6,'cx',2,[110,36]);P('elast',elastico(1.762,.008,.0285,-.06),.0045,'#2b211a',3,'cab',2,[90,0]);P('cabelo',cabelo,.0045,pelo,7,'cab',2,[180,40]);P('lenco',cachecol,.0065,'#6b5138',5,'corpo','cab',[460,130]);}
+    if(v===1){P('lenco',lenco,.0055,'#665039',5,'cab','cab',[640,170]);P('aro',redondo(1.671,-.0985,0,.0245,0),.0032,'#7d6138',4,'cx',2,[420,90],{metal:.7});P('vidro',redondo(1.671,-.0985,0,.0245,1),.0035,'#2c2014',6,'cx',2,[110,36]);P('elast',elastico(1.674,.010,.0120,-.05),.004,'#2b211a',3,'cab',2,[80,0]);}
+    if(v===2)P('lenco',cachecol,.0065,'#5a4433',5,'corpo','cab',[440,120]);
   }
   return L;}
 // ---------- pesos dos ossos por posicao no corpo em pose A

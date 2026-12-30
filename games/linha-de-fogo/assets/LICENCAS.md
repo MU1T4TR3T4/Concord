@@ -23,3 +23,12 @@ Os arquivos em `modelos/` são versões simplificadas por nós a partir de `orig
 ## Bonecos
 
 Os soldados (`bonecos/soldados.bin`) são nossos, gerados por código. `bonecos/imp/reduzir.js` é o redutor de malha do [meshoptimizer](https://github.com/zeux/meshoptimizer) 0.20 (Arseny Kapoulkine), licença MIT.
+
+## Mapa Parobé
+
+Os contornos dos prédios (constante `PAROBE.D` em `index.html`) são um banco de dados derivado, disponível sob a licença ODbL 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+
+- © colaboradores do OpenStreetMap: https://www.openstreetmap.org/copyright
+- Microsoft Building Footprints: https://github.com/microsoft/GlobalMLBuildingFootprints
+
+Modelos, texturas e fachadas do mapa foram feitos por nós, por código. Nenhuma foto foi usada como textura.
