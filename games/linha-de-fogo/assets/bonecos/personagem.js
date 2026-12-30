@@ -1,4 +1,4 @@
-// Personagem proprio do Linha de Fogo: le um .glb/.vrm (so dados), ajusta ao esqueleto de 14 ossos do jogo e entrega malha + materiais prontos para trocar no soldado.
+// Personagem proprio do Bala City: le um .glb/.vrm (so dados), ajusta ao esqueleto de 14 ossos do jogo e entrega malha + materiais prontos para trocar no soldado.
 // Partes: 1 leitor  2 orientacao  3 ossos  4 encaixe  5 materiais e marca de time  6 pacote  7 imagens no soldado  8 carregar  9 gerente (o unico ponto que o jogo usa)
 import * as T from 'three';
 export const ENTRADA={bytes:60e6,tris:400000,verts:600000,nos:1500,juntas:512,mats:32,imgs:48,lado:8192,pixels:67e6,json:8e6};
@@ -148,7 +148,7 @@ function normais(m){const P=m.pos,X=m.idx;let vol=0;for(let i=0;i<X.length;i+=3)
 export function malha(r,idx=r.idx,base=null){const g=new T.BufferGeometry();if(base)for(const k in base.attributes)g.setAttribute(k,base.attributes[k]);else{g.setAttribute('aReg',new T.BufferAttribute(regiao(r.pos),2,true));const A=(k,v,n)=>g.setAttribute(k,new T.BufferAttribute(v,n));A('position',r.pos,3);A('normal',r.nor,3);A('uv',r.uv,2);A('skinIndex',r.ji,4);A('skinWeight',r.jw,4);}g.setIndex(new T.BufferAttribute(idx,1));g.boundingSphere=new T.Sphere(new T.Vector3(0,.9,0),2);return g;}
 // quanto de cada vertice e braco (x) e antebraco ou mao (y), SO pela posicao em repouso: os pesos do arquivo nao entram, entao ninguem apaga a marca do time por eles
 export function regiao(pos){const n=pos.length/3,o=new Uint8Array(n*2);for(let i=0;i<n;i++){const x=Math.abs(pos[i*3]),y=pos[i*3+1],z=pos[i*3+2],om=DST[3][1],co=DST[4][1],r=Math.hypot(x-.2,z),b=sm(.118,.150,x)*(1-sm(.10,.14,r))*(1-sm(om-.02,om+.05,y))*sm(.60,.64,y),e=1-sm(co-.03,co+.03,y);o[i*2]=255*b*(1-e);o[i*2+1]=255*b*e;}return o;}
-export const TIMES=[{nome:'Maré',cor:'#1fb5a5'},{nome:'Ferrugem',cor:'#7d4a2c'}];
+export const TIMES=[{nome:'Nojentos',cor:'#2f7de0'},{nome:'Sujeiras',cor:'#c8302a'}];
 const BORDA=`{float fr=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);totalEmissiveRadiance+=diffuseColor.rgb*vec3(.62,.7,.8)*fr*(.25+.35*clamp(normal.y,0.,1.));}`;
 const INIMIGO=`{float rd=length(vViewPosition),lg=smoothstep(10.,38.,rd),fr=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),2.2);diffuseColor.rgb=mix(diffuseColor.rgb,uIni,.33*lg);totalEmissiveRadiance+=uIni*(fr*fr*.10+lg*(fr*.9+.41));}`;
 // Faixas de pano na cor do time, pintadas no espaco de repouso: valem para qualquer malha, ficam presas ao corpo e o arquivo da pessoa nao consegue tirar. Rosto e cabeca nunca recebem tinta.

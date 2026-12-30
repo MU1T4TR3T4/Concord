@@ -1,4 +1,4 @@
-/* Soldados do Linha de Fogo: malha organica com esqueleto, 3 niveis de detalhe, animacao por formula. Feito para three r160 (WebGL2).
+/* Soldados do Bala City: malha organica com esqueleto, 3 niveis de detalhe, animacao por formula. Feito para three r160 (WebGL2).
 
    const F = await criarFabrica(THREE, {
      url:'assets/soldados.bin',          // gerado por sol/gerar.mjs (formas em sol/pecas.mjs)
@@ -101,9 +101,13 @@ export async function criarFabrica(T,o={}){
   const mg=new Uint8Array(buf,0,2);if(mg[0]===31&&mg[1]===139)buf=await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   const dv=new DataView(buf),nj=dv.getUint32(0,true),cab=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,nj))),B0=4+nj,RIG=cab.rig;
   const GEO={},esfera=new T.Sphere(new T.Vector3(0,.9,0),2),caixa=new T.Box3(new T.Vector3(-1,0,-1),new T.Vector3(1,2,1));
+  // cor do time: o arquivo traz as fardas em agua e em couro; aqui viram azul (0 a 2) e vermelho (3 a 5). Pele, pelo e olho ficam. aCor guarda a raiz da cor
+  const corT=new T.Color(),hsl={};function tingir(s,c,m){const ver=s>2;for(let i=0;i<c.length;i+=4){if(m[i]===2||m[i]===6||m[i]===7)continue;corT.setRGB((c[i]/255)**2,(c[i+1]/255)**2,(c[i+2]/255)**2,T.LinearSRGBColorSpace).getHSL(hsl,T.SRGBColorSpace);
+      if(m[i+3]&1)corT.setStyle(ver?'#c8302a':'#2f7de0');else if(hsl.s<.05||(ver?hsl.h>.16&&hsl.h<.92:hsl.h<.38||hsl.h>.68))continue;else if(ver)corT.setHSL(.008,Math.min(1,hsl.s*(m[i]===3?.8:.92)),hsl.l*.74,T.SRGBColorSpace);else corT.setHSL(.597,Math.min(1,hsl.s*1.3+.02),hsl.l*.84,T.SRGBColorSpace);
+      c[i]=Math.round(Math.sqrt(corT.r)*255);c[i+1]=Math.round(Math.sqrt(corT.g)*255);c[i+2]=Math.round(Math.sqrt(corT.b)*255);}return c;}
   function geo(s,l){return GEO[s*3+l]??=(()=>{const c=cab.soldados[s][l],n=c.nv,P=new Float32Array(n*3),No=new Int8Array(n*4),U=new Float32Array(n*2),blo=k=>{const r=new Uint8Array(n*4);for(let i=0;i<n;i++){const a=B0+c.v+i*32+k;r[i*4]=dv.getUint8(a);r[i*4+1]=dv.getUint8(a+1);r[i*4+2]=dv.getUint8(a+2);r[i*4+3]=dv.getUint8(a+3);}return r;};
     for(let i=0;i<n;i++){const a=B0+c.v+i*32;for(let k=0;k<3;k++){P[i*3+k]=dv.getUint16(a+k*2,true)*cab.q.esc+cab.q.min[k];No[i*4+k]=dv.getInt8(a+8+k);}U[i*2]=dv.getInt16(a+12,true)*cab.uv;U[i*2+1]=dv.getInt16(a+14,true)*cab.uv;}
-    const g=new T.BufferGeometry(),A=(m,v,q,z)=>g.setAttribute(m,new T.BufferAttribute(v,q,z));A('position',P,3);A('normal',No,4,true);A('uv',U,2);A('aCor',blo(16),4,true);A('aMat',blo(20),4,false);A('skinIndex',blo(24),4,false);A('skinWeight',blo(28),4,true);g.setIndex(new T.BufferAttribute(new Uint16Array(buf.slice(B0+c.i,B0+c.i+c.ni*2)),1));g.boundingSphere=esfera;g.boundingBox=caixa;return g;})();}
+    const g=new T.BufferGeometry(),A=(m,v,q,z)=>g.setAttribute(m,new T.BufferAttribute(v,q,z));A('position',P,3);A('normal',No,4,true);A('uv',U,2);const mt=blo(20);A('aCor',tingir(s,blo(16),mt),4,true);A('aMat',mt,4,false);A('skinIndex',blo(24),4,false);A('skinWeight',blo(28),4,true);g.setIndex(new T.BufferAttribute(new Uint16Array(buf.slice(B0+c.i,B0+c.i+c.ni*2)),1));g.boundingSphere=esfera;g.boundingBox=caixa;return g;})();}
   // o segundo soldado igual do mesmo time troca o tom da pele, do cabelo e da roupa: mesma malha, so outra cor por vertice
   const TOM={};function geoTom(s,l,tom){if(!tom)return geo(s,l);return TOM[s*3+l]??=(()=>{const b=geo(s,l),g=new T.BufferGeometry(),a=b.attributes.aCor.array,m=b.attributes.aMat.array,c=new Uint8Array(a);for(const k in b.attributes)g.setAttribute(k,b.attributes[k]);const pl=[.80,1.24,.74,1.16,.78,1.34][s];
     for(let i=0;i<c.length;i+=4){if(m[i+3]&1)continue;const f=m[i]===2?[pl,pl*(pl<1?.97:1.01),pl*(pl<1?.95:1.02)]:m[i]===7?[1.75,1.55,1.35]:m[i+1]?[.90,.93,.95]:m[i]===6?[1,1,1]:[1.10,1.05,.98];for(let k=0;k<3;k++)c[i+k]=Math.min(255,a[i+k]*f[k]);}

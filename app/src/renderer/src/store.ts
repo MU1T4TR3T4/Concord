@@ -19,7 +19,7 @@ export interface User {
   displayName: string;
   /** Versão da foto de perfil; null ou ausente = sem foto. */
   avatar?: number | null;
-  /** Personagem 3D próprio no Linha de Fogo (endereço relativo ao servidor), se enviou um. */
+  /** Personagem 3D próprio nos jogos (endereço relativo ao servidor), se enviou um. */
   boneco?: Boneco | null;
   /** Selos dados pelo admin (ids do catálogo em Badges.tsx). */
   badges?: string[];

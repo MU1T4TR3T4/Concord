@@ -31,7 +31,7 @@ interface Player {
   boneco?: Boneco;
 }
 
-/** O Linha de Fogo recebe sempre, também os feitos com imagens. Os outros só recebem GLB, e só se pedirem no `ready`. */
+/** O Bala City recebe sempre, também os feitos com imagens. Os outros só recebem GLB, e só se pedirem no `ready`. */
 const SHOOTER = 'linha-de-fogo';
 
 function userOf(s: State, id: string): User | undefined {
@@ -313,7 +313,7 @@ export function GamesView({ s }: { s: State }) {
             <div className="muted">
               {!s.me?.boneco ? 'Envie um boneco 3D (GLB) uma vez só: você entra com ele em todos os jogos que aceitam.'
                 : s.me.boneco.tipo === 'glb' ? 'Seu boneco 3D está pronto e entra sozinho em todos os jogos que aceitam.'
-                  : 'Você usa suas imagens no soldado do Linha de Fogo. Para entrar nos outros jogos, envie um boneco 3D (GLB).'}
+                  : 'Você usa suas imagens no soldado do Bala City. Para entrar nos outros jogos, envie um boneco 3D (GLB).'}
             </div>
           </div>
           <button className="btn primary small" onClick={() => setCharacter(true)}>{s.me?.boneco ? 'Trocar' : 'Enviar boneco'}</button>
