@@ -146,7 +146,7 @@ body.toque #menu .folha,body.toque #lista,body.toque #ficha{touch-action:pan-y;-
   <div class="folha" id="tAjustes" hidden><h2>Ajustes</h2><div id="qual" class="opc"><span>Gráficos</span><button data-q="leve">Leve</button><button data-q="alta">Alta</button></div><p id="qInfo" role="status"></p>
   <div id="tqOpc"><div class="opc"><span>Sensibilidade</span><button id="tqSm" aria-label="Menos sensibilidade">−</button><b id="tqSv">100%</b><button id="tqSM" aria-label="Mais sensibilidade">+</button></div><div class="opc"><span>Mão</span><button data-mao="d">Destro</button><button data-mao="e">Canhoto</button></div><div class="opc"><span>Mirar ao atirar</span><button data-ma="1">Sim</button><button data-ma="0">Não</button></div><div class="opc"><span>Recarga automática</span><button data-ra="1">Sim</button><button data-ra="0">Não</button></div></div>
   <p class="soToque"><b>Lado esquerdo</b>: andar (empurre até a borda para correr) · <b>Lado direito</b>: arraste para olhar · <b>Botões</b>: atirar, mirar, recarregar, pular, agachar e trocar de arma · <b>☰</b> abre o menu. Sem som? Confira a chave de silêncio e o volume.</p>
-  <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <span id="tAg"><b>Ctrl</b> agachar</span> · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · <b>6</b> usar a recompensa (3 abates seguidos: radar · 7: jato · 10: helicóptero) · <b>F</b> plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p></div>
+  <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <span id="tAg"><b>Ctrl</b> agachar</span> · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · <b>6</b> usar a recompensa (3 abates seguidos: radar · 7: jato · 10: helicóptero) · <b>F</b> pegar a arma de quem caiu (5 s), plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p></div>
   <div id="vitrine"></div>
 </div>
 <div id="arsenal" hidden>
@@ -1023,7 +1023,7 @@ function hurt(v,dmg,by,head,arma=by?by.gun:0){if(!v.alive||time<v.safe||G.over)r
   if(v===me){feridoA=.9;if(by&&by!==me){const s=DN[dnN++%4],m=clamp(dmg/60,.3,1.2);s.x=by.x;s.z=by.z;s.t=1.4;soco.v=clamp(soco.v-Math.sin(Math.atan2(v.x-by.x,v.z-by.z)-yaw)*1.4*m,-3,3);if(!me.bot)rec.p=Math.min(.3,rec.p+.006*m);}}
   if(by===me){hm.a=1;hm.tipo=v.hp<=0?head?2:1:0;if(v.hp<=0){hm.txt=TQ.on?.95:1.3;hm.novo=hm.tipo;}}
   if(ac)somDano(v,by,head);
-  if(v.hp<=0){v.alive=false;v.diedAt=time;v.por=by;if(v===me)v.porH=by&&by!==v?`Eliminado por <span class="t${by.team}">${esc(by.name)}</span> · ${NOMEA(arma)}<br>`:'';v.d++;v.respawn=3;v.use=0;if(by===me){azar=0;if(v!==me)PREMIO?.abate();}else if(v===me&&!me.bot)azar++;v.mx0=v.x;v.mz0=v.z;{const q=MORTES[morteN++%6];q.x=v.x;q.z=v.z;q.t=time;q.team=v.team;}if(by&&by!==v){by.k++;if(G.mode==='tdm'&&(!NET.sala||souHost()))G.score[by.team]++;}if(NET.sala)(v===me?oK:bK).push(v.slot,by&&by!==v?by.slot:-1,head?1:0,arma);
+  if(v.hp<=0){v.alive=false;v.diedAt=time;CHAO?.cai(v);v.por=by;if(v===me)v.porH=by&&by!==v?`Eliminado por <span class="t${by.team}">${esc(by.name)}</span> · ${NOMEA(arma)}<br>`:'';v.d++;v.respawn=3;v.use=0;if(by===me){azar=0;if(v!==me)PREMIO?.abate();}else if(v===me&&!me.bot)azar++;v.mx0=v.x;v.mz0=v.z;{const q=MORTES[morteN++%6];q.x=v.x;q.z=v.z;q.t=time;q.team=v.team;}if(by&&by!==v){by.k++;if(G.mode==='tdm'&&(!NET.sala||souHost()))G.score[by.team]++;}if(NET.sala)(v===me?oK:bK).push(v.slot,by&&by!==v?by.slot:-1,head?1:0,arma);
     feed(`<span class="t${by?by.team:v.team}">${esc(by?by.name:'Bomba')}</span> ${head?'na cabeça de':'eliminou'} <span class="t${v.team}">${esc(v.name)}</span>${by?` <small>${NOMEA(arma)}</small>`:''}`);
     if(G.carrier===v){G.carrier=null;G.bomb={x:v.x,y:v.y,z:v.z,planted:false};}}}
 const feeds=[];function feed(h){feeds.unshift({h,t:5});feeds.length=Math.min(5,feeds.length);}
@@ -1032,7 +1032,7 @@ function gunTick(e,dt){e.shot-=dt;if(e.reload>0&&(e.reload-=dt)<=0){e.reload=0;c
   if(e.hp<100&&time-e.hurtAt>4)e.hp=Math.min(100,e.hp+40*dt);}
 
 /* ---------- partida ---------- */
-function start(mode,mid){for(const e of ents)largaCorpo(e.mesh);ents.length=0;bodyN=0;feeds.length=0;
+function start(mode,mid){CHAO?.zera();for(const e of ents)largaCorpo(e.mesh);ents.length=0;bodyN=0;feeds.length=0;
   const nick=($('nick').value.trim()||'Jogador').slice(0,16);try{localStorage.setItem('ldf_nick',nick);}catch{}
   const sorteio=[...BOTS].sort(()=>R()-.5);azar=0;
   if(NET.sala){mode='tdm';if(mid)NET.mid=mid;else{NET.mid=1+(R()*1e9|0);distribuir(true);NET.rT=0;} // sala: 10 vagas fixas (0-4 Maré, 5-9 Ferrugem); cada humano ocupa uma, o resto e robo do anfitriao
@@ -1044,7 +1044,7 @@ function start(mode,mid){for(const e of ents)largaCorpo(e.mesh);ents.length=0;bo
   if(NET.sala)for(const e of ents){if(e.rem||e.fora||e===me&&mid&&!NET.fresco){spawnAt(e,{x:(ZONE[e.team].x[0]+ZONE[e.team].x[1])/2,y:ZONE[e.team].y,z:0});e.alive=false;e.diedAt=-99;e.respawn=.8;}else place(e,ZONE[e.team]);} // quem entra no meio nasce quando ja sabe onde estao os outros
   else if(mode==='tdm')ents.forEach(e=>place(e,ZONE[e.team]));else newRound();
   $('menu').style.display='none';$('hud').style.display='block';$('bResume').style.display='block';paused=false;ac??=new (window.AudioContext||window.webkitAudioContext)();aquecer();lock();salaUI();PREMIO?.zera();}
-function newRound(){INFO[0].t=INFO[1].t=-99;G.round++;G.att=G.round<=3?0:1;G.clock=105;G.end=0;G.bomb=null;G.site=SITES[R()*2|0];
+function newRound(){CHAO?.zera();INFO[0].t=INFO[1].t=-99;G.round++;G.att=G.round<=3?0:1;G.clock=105;G.end=0;G.bomb=null;G.site=SITES[R()*2|0];
   ents.forEach(e=>{e.alive=false;});ents.forEach(e=>place(e,ZONE[e.team===G.att?1:0]));
   const a=ents.filter(e=>e.team===G.att);G.carrier=G.att===me.team?me:a[R()*a.length|0];
   let i=0;ents.forEach(e=>{if(e.team!==G.att)e.post=SITES[i++%2];});
@@ -1163,7 +1163,7 @@ function bot(e,dt){e.think-=dt;e.olharT-=dt;e.sup*=Math.exp(-dt*1.6);const g=GUN
   e.stuck=(wx||wz)&&Math.hypot(e.x-px,e.z-pz)<.3*dt?e.stuck+dt:0;if(e.stuck>.7){e.stuck=0;e.strafe=-e.strafe;e.path=[];e.re=0;}useBomb(e,dt);}
 
 /* ---------- jogador ---------- */
-const key={};let trig=false,ads=false,adsT=0,paused=true,semi=false,tip='';
+const key={};let trig=false,ads=false,adsT=0,paused=true,semi=false,tip='',CHAO=null,pegar=false,chaoT=-1;
 const CLAROES=[[15,26,36,24,7],[7,34,28,20,9],[22,18,30,28,5],[5,40,22,17,11]].map(([np,l0,l1,rm,lg])=>{const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');g.globalCompositeOperation='lighter';for(let i=0;i<np;i++){const a=i*6.3/np+R()*.3,l=l0+R()*l1;g.save();g.translate(64,64);g.rotate(a);const q=g.createLinearGradient(0,0,l,0);q.addColorStop(0,'rgba(255,214,140,.5)');q.addColorStop(1,'rgba(255,90,10,0)');g.fillStyle=q;g.beginPath();g.moveTo(0,-lg);g.quadraticCurveTo(l*.6,-lg*.55,l,0);g.quadraticCurveTo(l*.6,lg*.55,0,lg);g.fill();g.restore();}const r=g.createRadialGradient(64,64,1,64,64,rm);r.addColorStop(0,'rgba(255,255,240,1)');r.addColorStop(.4,'rgba(255,205,120,.7)');r.addColorStop(1,'rgba(255,120,20,0)');g.fillStyle=r;g.fillRect(0,0,128,128);const x=new T.CanvasTexture(c);x.colorSpace=T.SRGBColorSpace;return x;}),CLARAO=CLAROES[0];
 const gunView=new T.Group(),flash=new T.PointLight('#ffb45e',0,6),flashP=V3(),flare=new T.Sprite(new T.SpriteMaterial({map:CLARAO,color:'#ffe2b0',blending:T.AdditiveBlending,depthWrite:false}));let kick=0;
 SEG=3;const group=list=>{const g=new T.Group();for(const k of['m','p','c']){const l=list.filter(p=>(p.k||'p')===k);if(l.length)g.add(new T.Mesh(fuse(l),VM[k]));}return g;};
@@ -1263,11 +1263,11 @@ function player(dt){const e=me,g=GUNS[e.gun],a=e.guns[e.gun],c=RC[g.cls],ka=1-Ma
       fire(e,_fd,disp(e,g));e.safe=0;calor=Math.min(1,calor+DSP[g.cls].cal);let up=cs*(i?Math.max(c.vmin,1-i*c.dec):c.v0)*(.9+R()*.2)*m;if(volta.p+rec.p>c.teto)up*=.3;
       rec.p+=up;rec.y+=((g.sg*c.A*Math.sin(i*c.w)+c.J*(1-2*R()))*cl-cd)*m;rec.i=Math.min(rec.i+1,40);}else{if(!semi)somMao('clique',.5);semi=true;e.raj=0;reload(e);}}
   if(TQ.on&&TQ.recAuto&&!e.reload&&!lockd&&a.res>0&&a.ammo<g.mag&&e.shot<=0&&(a.ammo===0||a.ammo<=Math.min(g.mag*.2,6)&&(g.cart||g.rel<4)&&!trig&&!pd&&!ads&&time-Math.max(e.fireT,e.trocaT??-99)>1.2)){const b=a.ammo>0;reload(e);e.recB=b&&e.reload>0;} // toque: pente vazio recarrega sozinho; pente baixo (ate 20%, no maximo 6 balas, e so em arma de recarga curta: nada de 10 s de metralhadora sem pedir), depois de 1,2 s sem atirar e fora da mira. recB: essa recarga de pente baixo e cancelada por ATIRAR
-  tip=useBomb(e,dt);}
+  tip=useBomb(e,dt);pegar=false;const pg=CHAO?.passo(dt,!!key.KeyF,!tip&&!G.over);if(!tip&&pg){tip=pg;pegar=true;}chaoT=time;}
 
 /* ---------- laco principal ---------- */
 function step(dt){time+=dt;orc=1;if(!G)return;if(sea){tide=-1.05-.55*Math.cos(time*Math.PI*2/120);sea.position.y=tide;}
-  if(!G.over&&!(G.mode==='bomb'&&!me.alive&&false))for(const e of ents)if(e.alive){e.ag+=clamp((e.crouch?1:0)-e.ag,-dt/.22,dt/.18);if(e.rem)netMove(e,dt);else{gunTick(e,dt);e.bot?bot(e,dt):player(dt);}if(ac)somPasso(e,dt);}if(NET.sala)netStep();if(!G.over)PREMIO?.tick(dt);rules(dt);
+  if(!G.over&&!(G.mode==='bomb'&&!me.alive&&false))for(const e of ents)if(e.alive){e.ag+=clamp((e.crouch?1:0)-e.ag,-dt/.22,dt/.18);if(e.rem)netMove(e,dt);else{gunTick(e,dt);e.bot?bot(e,dt):player(dt);}if(ac)somPasso(e,dt);}if(NET.sala)netStep();if(!G.over)PREMIO?.tick(dt);if(chaoT!==time)CHAO?.passo(dt,false,false);rules(dt);
   if((sayT-=dt)<=0)$('msg').textContent='';for(let i=feeds.length;i--;)if((feeds[i].t-=dt)<=0)feeds.splice(i,1);}
 // Alta: a cena vai para um quadro com profundidade; dele saem a sombra de contato, o brilho do que estoura (ceu forte, clarao, faisca) e o acabamento (nitidez, cor, grao)
 const POS=(()=>{const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType,samples:4}),ao=new T.WebGLRenderTarget(2,2),b1=new T.WebGLRenderTarget(2,2,{type:T.HalfFloatType,depthBuffer:false}),b2=b1.clone();rt.depthTexture=new T.DepthTexture(4,4,T.UnsignedIntType);
@@ -1326,7 +1326,7 @@ function draw(dt){
   else{me.mesh.visible=false;const k=ease(0,.6,tm),q=me.por,w=q&&q!==me?Math.atan2(me.x-q.x,me.z-q.z):yaw,h=eye(me); // camera da morte: cai de lado no lugar, virando para quem atirou; o proprio corpo some (a camera esta dentro dele)
     cam.position.set(me.x,me.y+h+(.35-h)*k,me.z);cam.rotation.set(pitch*(1-k)+.1*k,yaw+Math.atan2(Math.sin(w-yaw),Math.cos(w-yaw))*ease(0,.4,tm),.35*k);}
   fovM=FOV+3*corr*(1-zs)+(g.fov-FOV)*zs;cam.fov=fovM+fovP*(1-.5*z);cam.updateProjectionMatrix();const scoped=me.alive&&(g.ovl??g.luneta)&&z>.85;mostra('scope',scoped);if(scoped&&$('scope').dataset.l!==(g.lente||'x4p')+(g.corM||'')){const q=$('scope');q.dataset.l=g.lente||'x4p';q.style.setProperty('--m',g.corM?'#3dff7a':'#ff3b2a');}
-  adaptar(dt);gunView.visible=me.alive&&!scoped;viewTick(pz()?0:dt,zs);inimTick(dt);PREMIO?.quadro();peTick();
+  adaptar(dt);gunView.visible=me.alive&&!scoped;viewTick(pz()?0:dt,zs);inimTick(dt);PREMIO?.quadro();CHAO?.quadro();peTick();
   {const a=time-fbT,e=fbE,ib=e&&a<.06&&a>=0?5*(1-a/.06)/olho:0;flash.intensity=Math.max(ib,flashI);if(ib>flashI)flash.position.set(e.x-Math.sin(e.yaw)*.7,e.y+eye(e)-.27,e.z-Math.cos(e.yaw)*.7);else flash.position.copy(flashP);}
   trTick(pz()?0:dt);fxTick(pz()?0:dt);csTick(pz()?0:dt);POEIRA.t.value=time;POEIRA.h.value=renderer.domElement.height*.5;
   const b=G.bomb;bombMesh.visible=!!b;if(b)bombMesh.position.set(b.x,b.y+.15,b.z);
@@ -1341,7 +1341,7 @@ function draw(dt){
   poe('info',(b?.planted?'Bomba ativa':`${c/60|0}:${String(c%60).padStart(2,'0')}`)+(G.mode==='bomb'?` · Rodada ${G.round} · ${G.att===0?'Atacando':'Defendendo'}`:' · até '+ALVO)+(sea?` · Água ${Math.sin(time*Math.PI*2/120)>0?'subindo':'descendo'}`:''));
   poe('feed',feeds.map(f=>`<p>${f.h}</p>`).join(''));poe('life',`<span class="${me.hp<25?'zero':me.hp<50?'pouca':''}">${Math.max(0,Math.ceil(me.hp))}</span><small>${esc(me.name)} · Nível 55</small>`);
   const a=me.guns[me.gun];poe('ammo',me.reload?`Recarregando<u><b style="width:${Math.round((1-me.reload/me.relT)*25)*4}%"></b></u><small>${g.n}</small>`:`<span class="${a.ammo?a.ammo<=g.mag*.25?'pouca':'':'zero'}">${a.ammo} / ${a.res}</span><small>${g.n}</small>`);
-  poe('tip',!me.alive?(me.porH||'')+(G.mode==='tdm'?`Voltando em ${Math.max(0,Math.ceil(me.respawn))}`:spec?`Assistindo ${esc(spec.name)}`:''):(G.carrier===me&&!tip?'Você está com a bomba':TQ.on&&tip?'':tip||(scoped&&GUNS[me.gun].luneta&&dicaFolego?TQ.on?'Segure FÔLEGO para firmar a mira':'Shift: prender a respiração':NET.sala&&!travado&&!paused&&!TQ.on?'Clique na tela para jogar':G.vz?'Esperando adversário: o relógio começa quando alguém entrar no outro time':''))+(me.use>0&&!TQ.on?`<div id="bar" style="display:block"><i style="width:${Math.round(me.use/me.need*100)}%"></i></div>`:''));
+  poe('tip',!me.alive?(me.porH||'')+(G.mode==='tdm'?`Voltando em ${Math.max(0,Math.ceil(me.respawn))}`:spec?`Assistindo ${esc(spec.name)}`:''):(G.carrier===me&&!tip?'Você está com a bomba':TQ.on&&tip?pegar?tip.slice(3):'':tip||(scoped&&GUNS[me.gun].luneta&&dicaFolego?TQ.on?'Segure FÔLEGO para firmar a mira':'Shift: prender a respiração':NET.sala&&!travado&&!paused&&!TQ.on?'Clique na tela para jogar':G.vz?'Esperando adversário: o relógio começa quando alguém entrar no outro time':''))+(me.use>0&&!TQ.on?`<div id="bar" style="display:block"><i style="width:${Math.round(me.use/me.need*100)}%"></i></div>`:''));
   mostra('board',key.Tab||G.over);if(key.Tab||G.over)poe('board','<table><tr><th>Jogador<th>Abates<th>Mortes</tr>'+ents.filter(e=>!e.fora).sort((p,q)=>p.team-q.team||q.k-p.k).map(e=>`<tr class="t${e.team}${e===me?' eu':''}"><td>${esc(e.name)}<td>${e.k}<td>${e.d}</tr>`).join('')+'</table>');
   render3D();}
 let ratio=Math.min(devicePixelRatio,tetoR(),Math.sqrt((/nvidia|geforce|radeon rx|apple m/i.test(NOME_GPU)?2100000:CEL&&!SEGURO&&!VID.degrau?1300000:700000)/Math.max(1,innerWidth*innerHeight)));renderer.setPixelRatio(ratio);resize();let fAcc=0,fN=0,fps=60,frame=0;renderer.shadowMap.autoUpdate=false;
@@ -1520,7 +1520,7 @@ function aplicarSlots(ini){const host=souHost();let meu=null;
     e.dono=id;if(e.fora){e.k=e.d=0;e.alive=false;e.diedAt=-99;e.respawn=1;e.sn=0;e.target=null;continue;}if(ini)continue;if(ant!==id){e.k=e.d=0;if(ant&&!id)e.arma=IDX(BOTS[R()*BOTS.length|0]);}
     if(!e.rem&&e.bot&&(eraRem||!eraBot||eraFora))assumir(e);else if(e.rem&&(!eraRem||ant!==id)){e.sn=0;e.od=NaN;e.src='';e.target=null;if(ant!==id){e.alive=false;e.diedAt=-99;}}}
   if(meu&&meu!==me){me=meu;if(!ini){spawnAt(me,{x:me.x,y:me.y,z:me.z});me.alive=false;me.diedAt=-99;me.respawn=.8;}}return!!meu;}
-function sairPartida(){PREMIO?.zera();NET.fila.length=0;for(const e of ents)largaCorpo(e.mesh);ents.length=0;G=null;NET.mid=0;feeds.length=0;$('hud').style.display='none';$('msg').textContent='';paused=true;trig=ads=false;for(const k in key)key[k]=false;try{document.exitPointerLock();}catch{}$('menu').style.display='flex';principal();$('bResume').style.display='none';salaUI();}
+function sairPartida(){PREMIO?.zera();CHAO?.zera();NET.fila.length=0;for(const e of ents)largaCorpo(e.mesh);ents.length=0;G=null;NET.mid=0;feeds.length=0;$('hud').style.display='none';$('msg').textContent='';paused=true;trig=ads=false;for(const k in key)key[k]=false;try{document.exitPointerLock();}catch{}$('menu').style.display='flex';principal();$('bResume').style.display='none';salaUI();}
 function vLista(L){arr(L);const sl=arr(L[3]),kd=arr(L[4]);if(!Object.hasOwn(MAPAS_JOGO,L[0])||L[1]!=='tdm'||sl.length!==10||kd.length!==20)throw new Error('lista invalida');
   for(const s of sl)if(typeof s!=='string'||s.length>200)throw new Error('vaga invalida');for(const v of kd)int(v,0,99999);nNum(L[5],-100,99999);int(L[6],0,9999);int(L[7],0,9999);if(L[8]!==undefined)int(L[8],0,5);}
 function listaRx(mid,L,from){vLista(L);const mapa=L[0],modo=L[1],run=L[2],sl=L[3],kd=L[4],rel=L[5]/10,p0=L[6],p1=L[7],rob=L[8]??5;if(run===1)int(mid,1,2e9);
@@ -1561,6 +1561,7 @@ function netMsg(from,d){if(!NET.sala||typeof from!=='string'||from===NET.id)retu
   if(tp===4){const k=int(d[1],-1,1);if(souHost()&&NET.players.some(p=>p.id===from)){mudaTime(from,k);salaUI();}return;}
   if(tp===3){if(from===NET.host||souHost()&&!G)listaRx(d[1],d[2],from);return;}
   if(tp===5||tp===6){if(!G||!NET.mid||G.over||d[1]!==NET.mid)return;const s=NET.slots.indexOf(from);if(s>=0&&ents[s].rem)PREMIO?.rede(ents[s],d);return;}
+  if(tp>=7&&tp<=9){if(G&&NET.mid&&!G.over&&d[1]===NET.mid)CHAO?.rede(from,NET.slots.indexOf(from),d);return;}
   if(tp===2){if(from!==NET.host)return;const t=nNum(d[1],0,1e12),mid=d[2],rel=nNum(d[3],-100,99999)/10,p0=int(d[4],0,9999),p1=int(d[5],0,9999),B=arr(d[7]),S=arr(d[8]),H=arr(d[9]),K=arr(d[10]);vK(K);vH(H);
     if(d[11])vLista(d[11]);if(B.length%9||B.length>90||S.length>400)throw new Error('robos');for(let i=0;i<B.length;i+=9){int(B[i],0,9);vEstado(B,i+1);}for(let i=0;i<S.length;){int(S[i],0,9);const n=int(S[i+1],1,16);if(i+2+2*n>S.length)throw new Error('tiros');for(let j=0;j<2*n;j++)nNum(S[i+2+j],-40000,40000);i+=2+2*n;}
     if(G&&NET.mid&&mid===NET.mid){if(Math.abs(G.clock-rel)>.5)G.clock=rel;G.score[0]=p0;G.score[1]=p1;if(d[6]===1&&!G.over)finish();} // o fim vem antes da lista: quem ve o placar final nao e jogado de volta ao menu
@@ -1666,11 +1667,11 @@ function tqAjuda(){let at=1;if(me?.alive&&G&&!G.over){const cp=Math.cos(pitch),f
 // uma vez por quadro (fora de step): o que aparece na tela. O DOM so e tocado quando a mascara muda
 function tqQuadro(dt){const jog=!!G&&!paused,fim=jog&&G.over,viv=jog&&!fim&&me.alive,g=viv?GUNS[me.gun]:null,a=viv?me.guns[me.gun]:null,pe=jog&&TQ.cel&&innerHeight>innerWidth,bomba=viv&&!!tip;
   if(TQ.corr&&!key.ShiftLeft&&viv&&me.stam>=2&&TBN.Folego.dono<0)key.ShiftLeft=true; // o folego voltou e o polegar segue na borda: corre de novo
-  const m=(jog?1:0)|(viv?2:0)|(fim?4:0)|(bomba?8:0)|(viv&&g.luneta&&g.ovl&&adsT>.5?16:0)|(viv&&ads?32:0)|(viv&&(key.Agacha||me.crouch)?64:0)|(key.Tab?128:0)|(pe?256:0)|(viv&&!me.reload?a.ammo===0?1024:a.ammo<=g.mag*.25?512:0:0)|(TQ.corr&&key.ShiftLeft?2048:0)|(bomba&&tip.includes('desarmar')?4096:0)|(jog&&!fim&&!me.alive?8192:0);
+  const m=(jog?1:0)|(viv?2:0)|(fim?4:0)|(bomba?8:0)|(viv&&g.luneta&&g.ovl&&adsT>.5?16:0)|(viv&&ads?32:0)|(viv&&(key.Agacha||me.crouch)?64:0)|(key.Tab?128:0)|(pe?256:0)|(viv&&!me.reload?a.ammo===0?1024:a.ammo<=g.mag*.25?512:0:0)|(TQ.corr&&key.ShiftLeft?2048:0)|(bomba&&tip.includes('desarmar')?4096:0)|(jog&&!fim&&!me.alive?8192:0)|(pegar&&bomba?16384:0);
   if(m!==TQ.masc){const o=TQ.masc<0?0:TQ.masc,B=document.body.classList;TQ.masc=m;B.toggle('jog',jog);B.toggle('empe',pe);
     tqEl.className=(viv?'vivo':'')+(fim?' fim':'')+(bomba?' bomba':'')+(m&16?' folego':'')+(m&8192?' morto':'');
     TBN.Mira.el.classList.toggle('fixo',!!(m&32));TBN.Agacha.el.classList.toggle('fixo',!!(m&64));TBN.Placar.el.classList.toggle('fixo',!!(m&128));TBN.Recarga.el.classList.toggle('aviso',!!(m&512));TBN.Recarga.el.classList.toggle('vazio',!!(m&1024));tqBase.classList.toggle('corre',!!(m&2048));
-    if((m^o)&4096||!o)TBN.Bomba.el.lastChild.textContent=m&4096?'Desarmar':'Plantar';
+    if((m^o)&20480||!o)TBN.Bomba.el.lastChild.textContent=m&16384?'Pegar':m&4096?'Desarmar':'Plantar';
     if((o&2)&&!(m&2)){ads=false;key.Agacha=false;trig=false;} // morreu: a mira e o agachar nao voltam ligados
     if((o&1)&&!(m&1)||(m&256)&&!(o&256))tqSolta(); // menu aberto ou tela em pe: solta tudo
     if(!(m&16)&&(o&16)&&TBN.Folego.dono>=0)key.ShiftLeft=false;
@@ -1708,6 +1709,10 @@ let armasP=null;function lerArmas(d){if(!d||typeof d!=='object')return;if(!OFI){
 import('./assets/jogo/oficina.js').then(m=>{OFI=m.criarOficina({$,renderer,cam,GUNS,VIEW,MODELO,esc,ehPist,dot,brilhoArma,get BON(){return BON},emJogo:()=>!!emJogo(),arma:()=>armaEscolhida,carregar:carregarArma,salvar:salvarArmas,aoTrocarBonecos:f=>aoTrocarB=f,
   pose:(e,dt,t)=>{if(e.mesh.bon)BON.quadro(e,dt,t,false,0,NET.players.find(p=>p.id===NET.id)?.boneco);}});
   let d=armasP;if(!d)try{d=JSON.parse(localStorage.getItem('ldf_armas'));}catch{}if(!d)try{d=JSON.parse(/\nldfarmas=(.*)$/s.exec(window.name)[1]);}catch{}if(d)lerArmas(d);else OFI.carregar({armas:{}});marcaTela();if(telaA==='armas')desenhar();}).catch(e=>console.error(e));
+import('./assets/jogo/chao.js').then(m=>{CHAO=m.criarChao({scene,GUNS,ents,boxes,lod,lodMat,dizer:say,carregar:carregarArma,get me(){return me},get time(){return time},get mid(){return NET.mid},
+  envia(d,to){if(NET.sala)avulsa(d,to);},donoDe:e=>NET.slots[e.slot]||NET.host,
+  troca(g){if(ehPist(g))me.pist=g;else me.arma=g;carregarArma(g);armar(me);me.use=0;trocar(g);if(ac)TIROS[GUNS[g].id]??=montarTiro(GUNS[g]);},
+  som(){if(ac)tocar3D(efeito('bip'),.25,me.x,me.y+1,me.z,SO.bip,1,0,.6);},baque(x,y,z){if(ac)tocar3D(efeito('imp_metal'),.35,x,y,z,SO.imp,1,0,.55);}});}).catch(e=>console.error(e));
 import('./assets/jogo/recompensas.js').then(m=>{PREMIO=m.criarRecompensas({$,scene,cam,cv,boxes,rayBox,nasce,tracer,COR,luzEm,ZONE,HOT,gunView,render3D:()=>render3D(),ents,esc,cel:CEL,dizer:say,TIMES:TEAM,
   get me(){return me},get time(){return time},get yaw(){return yaw},get mid(){return NET.mid},get jogando(){return !!G&&!G.over&&!!me},get pausa(){return paused},get toque(){return TQ.on},get ac(){return ac},get saida(){if(ac)audioInit();return geral},
   solta(){trig=ads=false;if(TQ.on)tqSolta();},treme(v){if(v>0)soco.v=clamp(soco.v+(R()<.5?-1:1)*v*2.4,-3,3);},
@@ -1717,7 +1722,7 @@ import('./assets/jogo/recompensas.js').then(m=>{PREMIO=m.criarRecompensas({$,sce
   // tipo: 0 missil, 1 rajada do helicoptero
   dano(v,dm,tipo){if(NET.sala&&v.rem){oH.push(v.slot,dm,2+tipo,me.slot);v.hurtAt=time;v.hdx=v.x-me.x;v.hdz=v.z-me.z;hm.a=1;hm.tipo=0;if(ac)somDano(v,me,false);}else hurt(v,dm,me,false,GUNS.length+tipo);}});}).catch(e=>console.error(e));
 
-window.LDF={mare(y){if(sea)sea.position.y=y;},get oficina(){return OFI},tela:mudaTela,get premio(){return PREMIO},hurt,furar,toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get bonecos(){return BON},get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
+window.LDF={get chao(){return CHAO},mare(y){if(sea)sea.position.y=y;},get oficina(){return OFI},tela:mudaTela,get premio(){return PREMIO},hurt,furar,toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get bonecos(){return BON},get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
 </script>
 </body>
 </html>

@@ -221,7 +221,7 @@ export async function criarFabrica(T,o={}){
     const mat=()=>modo==='sombra'?MAT.sombra:pers?pers[modo==='inimigo'?'inimigo':'normal']:MAT[lod===2?modo+'L':modo];
     const sem=Math.random()*20,porte=1+((sem*3.17%1)-.5)*.06;m.scale.set(porte,1,porte); // ombros e tronco ate 3% mais largos ou estreitos
     const b={raiz:m,ossos,gun,clarao:fl,arma:null,team,variante:va,sem,r:null,coronha:.25,costas:.16,frente:.155,pacote:0,get lod(){return lod;},
-      atualizar(e,dt,ctx){let n=ctx.lod;if(n===undefined){const d=ctx.cam?Math.hypot(e.x-ctx.cam.position.x,e.y+.9-ctx.cam.position.y,e.z-ctx.cam.position.z)*Math.tan((ctx.cam.fov||75)*Math.PI/360)/.767:0,h=lod<0?0:.8;n=d<9+(lod===0?h:-h)?0:d<24+(lod===2?-h*2:h*2)?1:2;n=Math.max(n,ctx.lodMin||0);}
+      atualizar(e,dt,ctx){gun.visible=gun.geometry!==vazio&&(e.alive!==false||!e.solta);let n=ctx.lod;if(n===undefined){const d=ctx.cam?Math.hypot(e.x-ctx.cam.position.x,e.y+.9-ctx.cam.position.y,e.z-ctx.cam.position.z)*Math.tan((ctx.cam.fov||75)*Math.PI/360)/.767:0,h=lod<0?0:.8;n=d<9+(lod===0?h:-h)?0:d<24+(lod===2?-h*2:h*2)?1:2;n=Math.max(n,ctx.lodMin||0);}
         if(n!==lod){lod=n;m.geometry=pers?(n?pers.longe||pers.geo:pers.geo):geoTom(sid,n,tm);m.material=mat();}animar(b,e,dt,ctx);},
       morrer(){},reviver(){b.r=zera();},visivel(v){m.visible=v;},modo(x){if(x===modo&&!pers)return;modo=b.emModo=x;const q=mat();if(m.material!==q)m.material=q;const g=x==='sombra'?MAT.sombra:armaMat;if(gun.material!==g)gun.material=g;},
       trocarArma(id){if(b.arma===id)return;b.arma=id;fl.position.set(0,.01,-((MODELO[id]||PADRAO).mz+.05));o.arma?.(id)?.then(g=>{if(g&&b.arma===id){gun.geometry=g;gun.visible=true;if(!g.boundingBox)g.computeBoundingBox();b.coronha=clamp(g.boundingBox.max.z,.05,.42);}});},
