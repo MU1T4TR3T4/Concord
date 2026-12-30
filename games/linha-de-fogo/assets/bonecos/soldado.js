@@ -137,7 +137,7 @@ export async function criarFabrica(T,o={}){
   function animar(b,e,dt,ctx){const r=b.r,O=b.ossos,time=ctx.time,eu=!!ctx.eu,viv=e.alive,sy=Math.sin(e.yaw),cy=Math.cos(e.yaw),k=1-Math.exp(-dt*11),kr=1-Math.exp(-dt*16),mo=MODELO[b.arma]||PADRAO,pist=!!mo.pistola;
     const vx=viv?e.vx:0,vz=viv?e.vz:0,sp0=Math.hypot(vx,vz);r.sp+=(sp0-r.sp)*kr;const sp=r.sp;
     if(sp0>.25){const fx=vx/sp0,fz=vz/sp0;r.dx+=(fx*cy-fz*sy-r.dx)*kr;r.dz+=(-(fx*sy+fz*cy)-r.dz)*kr;}
-    r.mv+=((sp0>.25?1:0)-r.mv)*(1-Math.exp(-dt*9));const mv=r.mv,cor=ss(2.6,5,sp)*mv,fr=Math.max(0,r.dz); // cor: quanto e corrida
+    r.mv+=((sp0>.25?1:0)-r.mv)*(1-Math.exp(-dt*9));r.de=(r.de||0)+((viv&&e.crouch&&sp0>5.4?1:0)-(r.de||0))*(1-Math.exp(-dt*(r.de>.5&&sp0>4?6:14)));const de=r.de,mv=r.mv*(1-de),cor=ss(2.6,5,sp)*mv,fr=Math.max(0,r.dz); // cor: quanto e corrida; de: escorregando (agachado e rapido): sentado para tras, perna esquerda esticada, direita dobrada
     // passada: o pe de apoio recua em linha reta na velocidade do corpo; por isso nao desliza
     const agm=(e.ag||0)*mv,f=(.80+.16*sp)*(1+.14*(1-cor))*(1+.30*agm),duty=sp>.05?clamp(mix(.66,.80,cor)*(1-.36*agm)*f/sp,.2,.62):.62,L=sp*duty/f; // andando a passada e mais curta; agachado, mais ainda
     if(sp0>.25)r.ph=(r.ph+f*dt)%1;const ph=r.ph,w2=Math.PI*2;
@@ -151,10 +151,10 @@ export async function criarFabrica(T,o={}){
     // raiz
     const alt=tras?b.costas:b.frente;b.raiz.position.set(e.x,e.y+cai*alt+Math.abs(qk)*.045,e.z);b.raiz.rotation.set(r.fall*(1.5708*cai-qk*.03),e.yaw+r.lado*.45*cai+(r.fim-1)*.22*cai,-r.lado*.10*cai); // alt: quanto as costas ou o peito ficam acima do eixo; cada malha tem o seu
     // quadril e tronco, no espaco da raiz
-    const s1=Math.sin(ph*w2),c1=Math.cos(ph*w2),c2=Math.cos(ph*w2*2),baixo=ss(0,-.7,pit),desce=(.028+.018*aim)*(1-baixo)-.022*ag*baixo+mv*(.032+.004*cor)+(.535-.055*agm)*ag*v+kn*.36*(1-cai)+.02*cai;
+    const s1=Math.sin(ph*w2),c1=Math.cos(ph*w2),c2=Math.cos(ph*w2*2),baixo=ss(0,-.7,pit),desce=(.028+.018*aim)*(1-baixo)-.022*ag*baixo+mv*(.032+.004*cor)+(.535-.055*agm)*ag*v+kn*.36*(1-cai)+.02*cai+.15*de*ag;
     let hy=Math.atan2(r.dx,Math.abs(r.dz)+.15)*(r.dz<-.1?-1:1);hy=-clamp(hy,-.75,.75)*mv*.85;const parado=(1-mv)*v;
     eul(QH,-.04*mv-.10*ag*v+(kn*(tras?.15:-.25)*(1-cai)),hy+(-.16-.10*aim)*parado+c1*.10*mv,(s1*.035)*mv+.030*parado*(1-aim)*(1-ag)*r.pe);
-    const lean=(-.045-.05*aim)*v-(.05+.24*cor)*fr*mv*(1-aim*.35)+.05*mv*Math.max(0,-r.dz)-(.20+.22*agm)*ag*v+pit*(pit<0?.24:.38)-pf*fl*.22+rk*.035+br*.010+kn*(tras?.22:-.50)*(1-cai)+cai*(tras?-b.pacote:-.03);
+    const lean=(-.045-.05*aim)*v-(.05+.24*cor)*fr*mv*(1-aim*.35)+.05*mv*Math.max(0,-r.dz)-(.20+.22*agm)*ag*v+pit*(pit<0?.24:.38)-pf*fl*.22+rk*.035+br*.010+kn*(tras?.22:-.50)*(1-cai)+cai*(tras?-b.pacote:-.03)+.62*de;
     const ty=-(.30+(pist?-.22:0))*aim*v-.10*(1-aim)*v-c1*(.11+.12*cor)*mv+px*fl*.32,tz=-r.dx*.07*mv-s1*.02*mv-.030*parado*(1-aim)*r.pe+cai*.12*r.lado;eul(QT,lean,ty,tz);
     PH.set(s1*.022*mv+.018*r.pe*parado*(1-aim)*(1-ag),.92-desce-c2*(.012+.022*cor)*mv,-pf*fl*.04);
     // cabeca: olha para a frente; o quadril cede para ela ficar sobre o eixo, dentro da caixa de acerto
@@ -167,9 +167,10 @@ export async function criarFabrica(T,o={}){
     for(let i=0;i<2;i++){const x=i?1:-1,h=i?11:8,u=(ph+i*.5)%1;let s,li=0,pi=0;if(u<duty){const q=u/duty;s=.5-q;pi=ss(.22,0,q)*.30-ss(.55,1,q)*(.55+.35*cor);}else{const q=(u-duty)/(1-duty),m=-(1-duty)/duty,q2=q*q,q3=q2*q;s=(2*q3-3*q2+1)*-.5+(q3-2*q2+q)*m+(3*q2-2*q3)*.5+(q3-q2)*m;li=Math.sin(Math.PI*q)**1.3*(.055+.055*Math.min(sp,2.5)/2.5+.16*cor)*(1-.45*agm);pi=mix(-(.55+.35*cor),.30,ss(.15,.95,q));}
       pi*=.35+.65*fr;const gira=r.gi*Math.max(0,Math.sin((ph+i*.5)*w2))*.05*(1-mv);
       // apoio parado: base aberta, pe esquerdo a frente ao mirar; agachado, joelho direito no chao e pe esquerdo plano
-      const joe=ag*i*(1-mv)*v,ax=x*(.105+.030*aim+.012+.012*r.va)+(i?.02:-.02)*ag,az=(i?.07:-.07)*(1+1.1*aim)*(aim>.5||r.pe>0?1:mix(-.8,1,aim*2))+(i?0:-.20)*ag;
+      const joe=ag*i*(1-mv)*v*(1-de),ax=x*(.105+.030*aim+.012+.012*r.va)+(i?.02:-.02)*ag,az=(i?.07:-.07)*(1+1.1*aim)*(aim>.5||r.pe>0?1:mix(-.8,1,aim*2))+(i?0:-.20)*ag;
       _t.set(mix(ax,x*(.085-.02*cor)+r.dx*s*L,mv),li*mv+gira,mix(az,-r.dz*s*L-.03*agm,mv));let fp=mix(-joe*.62,pi*Math.min(1,sp/1.6),mv),fy=mix(-x*(.16+.10*aim)*(1-joe*.8)-.10*aim,hy*.9-x*.07,mv);
       if(cai>0){fp=mix(fp,FIM[tras?0:1][r.fim][i][3],cai);fy=mix(fy,-x*FIM[tras?0:1][r.fim][i][4],cai);}
+      if(de>.01){_t.lerp(_u.set(x*.10,i?.03:.05,i?-.30:-.80),de);fp=mix(fp,i?-.15:.55,de);}
       // giro em torno da ponta (calcanhar subindo) ou do calcanhar (ponta subindo)
       eul(QP,fp,fy,0);const pz=fp<0?-.115:.055;_a.set(0,0,pz).applyAxisAngle(EY,fy);_a.add(_t);_c.set(0,.06,-pz).applyQuaternion(QP).add(_a);if(fp<0)_c.y-=Math.sin(fp)*.062*(1-cai);
       const S=_s.set(x*.1,-.04,0),H=_w.copy(S).applyQuaternion(QH).add(PH);
