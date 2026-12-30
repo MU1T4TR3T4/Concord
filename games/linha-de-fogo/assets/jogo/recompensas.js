@@ -1,5 +1,5 @@
 // Recompensas por abates seguidos sem morrer: em 3, 5 e 7 a pessoa escolhe UMA das duas: tecla 6 chama o apoio (radar, jato, helicoptero),
-// tecla 7 pega a habilidade (recarga 2x, municao infinita, bala em dobro), que vale ate morrer. Cada nivel sai uma vez por vida; o que nao foi escolhido se perde ao morrer.
+// tecla 7 pega a habilidade (recarga 2x, pentes ilimitados, duas balas por tiro), que vale ate morrer. Cada nivel sai uma vez por vida; o que nao foi escolhido se perde ao morrer.
 // Quem chamou decide os acertos e manda o dano pelo mesmo caminho dos tiros; os outros da sala so veem e ouvem.
 // Mensagens: [5,partida,tipo,x,z,rumo] chamada (cm e milirradianos). [6,partida,vaga] rajada do helicoptero em alguem.
 import * as T from 'three';
@@ -66,7 +66,7 @@ body.toque #premio{bottom:calc(58px + var(--sb));z-index:6;font-size:12px;gap:4p
     else{const g=heli();g.traverse(o=>{if(o.isMesh)o.frustumCulled=true;});scene.add(g);helis.push({e,g,T0,a0:rumo,minha,alvo:null,ult:null,raj:0,prox:T0+3.5,fase:'busca',tiros:0,dt:0,som:toca(somHeli(),0,true),p:new T.Vector3()});}
     dizer(`${tipo===0?'Radar':tipo===1?'Jato':'Helicóptero'} ${e.team===X.me.team?'do seu time':'inimigo'}: ${e===X.me?'você chamou':esc(e.name)}`,2.6);}
   function usar(){if(!X.jogando||!X.me.alive||!tem.length)return;const p=tem[tem.length-1];if(p===1){abre();return;}tem.pop();pede(p,0,0);}
-  function habilidade(){if(!X.jogando||!X.me.alive||!tem.length)return;fechaMapa();const p=tem.pop();hab[p]=true;dizer(PREMIOS[p].hnome+' até você morrer',2.2);}
+  function habilidade(){if(!X.jogando||!X.me.alive||!tem.length)return;fechaMapa();const p=tem.pop();hab[p]=true;dizer(p===2&&X.precisao?'Bala em dobro: não vale para arma de precisão':PREMIOS[p].hnome+' até você morrer',2.6);}
   function pede(p,x,z){const rumo=p===1?(LX>LZ?0:Math.PI/2)+(R()<.5?Math.PI:0)+(R()-.5)*.5:R()*6.28;chama(X.me,p,x,z,rumo,true);envia([5,X.mid,p,Math.round(x*100),Math.round(z*100),Math.round(rumo*1000)]);}
   // ---------- mapa para escolher onde o jato ataca
   function abre(){if(!foto)fotografa();ab=true;tela.hidden=false;X.solta();const t=X.toque,mx=innerWidth*(t?.8:.86),my=innerHeight-(t?120:150);mk=Math.min(mx/LX,my/LZ);const dpr=Math.min(2,devicePixelRatio||1);mc.width=LX*mk*dpr;mc.height=LZ*mk*dpr;mc.style.width=LX*mk+'px';mc.style.height=LZ*mk+'px';mk*=dpr;
@@ -116,9 +116,10 @@ body.toque #premio{bottom:calc(58px + var(--sb));z-index:6;font-size:12px;gap:4p
   for(const n of['touchstart','touchmove'])tela.addEventListener(n,e=>e.stopPropagation(),{passive:true});
   chip.addEventListener('pointerdown',e=>{const k=e.target.closest('button')?.dataset.k;if(X.toque&&k){e.stopPropagation();e.preventDefault();k==='6'?usar():habilidade();}});chip.addEventListener('touchstart',e=>e.stopPropagation(),{passive:true});
   return{tick,quadro,usar,habilidade,hab:i=>hab[i],confirma,abre,PREMIOS,REGRA,
-    abate(){seq++;const i=PREMIOS.findIndex(p=>p.n===seq);if(i>=0){tem.push(i);tem.sort();X.bonus?.();}},
-    zera(){seq=0;dados=X.me?.d??0;tem=[];hab.fill(false);radarAte=[-1,-1];livres=null;for(const q of voos){scene.remove(q.g);for(const w of q.mis)if(w.g)scene.remove(w.g);}for(const h of helis){scene.remove(h.g);try{h.som?.s.stop();}catch{}}voos=[];helis=[];fechaMapa();},
+    abate(){if(!X.vale)return;seq++;const i=PREMIOS.findIndex(p=>p.n===seq);if(i>=0){tem.push(i);tem.sort();X.bonus?.();}},
+    zera(){seq=0;dados=X.me?.d??0;tem=[];hab.fill(false);livres=null;this.limpa();},
+    limpa(){radarAte=[-1,-1];for(const q of voos){scene.remove(q.g);for(const w of q.mis)if(w.g)scene.remove(w.g);}for(const h of helis){scene.remove(h.g);try{h.som?.s.stop();}catch{}}voos=[];helis=[];fechaMapa();},
     // mensagem ja conferida quanto a origem; aqui so faixas
-    rede(e,d){if(d[0]===5){const k=d[2];if(![0,1,2].includes(k)||![3,4,5].every(i=>Number.isInteger(d[i])&&Math.abs(d[i])<=20000))throw new Error('recompensa');if(voos.length+helis.length>6)return;chama(e,k,clamp(d[3]/100,B.x0,B.x1),clamp(d[4]/100,B.z0,B.z1),d[5]/1000,false);}
+    rede(e,d){if(!X.vale)return;if(d[0]===5){const k=d[2];if(![0,1,2].includes(k)||![3,4,5].every(i=>Number.isInteger(d[i])&&Math.abs(d[i])<=20000))throw new Error('recompensa');if(voos.length+helis.length>6)return;chama(e,k,clamp(d[3]/100,B.x0,B.x1),clamp(d[4]/100,B.z0,B.z1),d[5]/1000,false);}
       else{const v=X.ents[d[2]];if(!v)throw new Error('alvo');const h=helis.find(q=>q.e===e&&!q.minha);if(h){h.alvo=v;h.tiros=8;h.dt=0;}}},
     get estado(){return{lista:voos,chaoEm,visto,seq,tem:tem.map(i=>PREMIOS[i].id),hab:PREMIOS.filter((q,i)=>hab[i]).map(q=>q.hab),radar:radarAte.map(t=>t-X.time),voos:voos.length,helis,mapa:ab,foto,cur,B};}};}

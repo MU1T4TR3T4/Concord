@@ -17,7 +17,7 @@ canvas{display:block}
 #life,#ammo{position:absolute;bottom:calc(18px + var(--sb));background:#10252dcc;padding:8px 16px;border-radius:6px;font-size:22px;font-weight:bold}
 #life{left:calc(18px + var(--sl))}#ammo{right:calc(18px + var(--sr));text-align:right}
 #life small,#ammo small{display:block;font-size:13px;font-weight:normal}#life,#ammo,#score{font-variant-numeric:tabular-nums}
-#ammo .pouca,#life .pouca{color:#ffb14a}#ammo .zero,#life .zero{color:#ff5a3c}#board tr.eu{background:#ffffff22}#ammo u,#life u{display:block;height:3px;margin-top:5px;background:#fff3}#ammo u b,#life u b{display:block;height:100%;background:#ffd166}#life u{position:absolute;left:12px;right:12px;bottom:3px;margin:0;background:none}#life u:has(b){background:#fff3}#life u b{background:#7fd6ff}#life u.cans b{background:#ff5a3c}
+#ammo .pouca,#life .pouca{color:#ffb14a}#ammo .zero,#life .zero,#info .zero{color:#ff5a3c}#board tr.eu{background:#ffffff22}#ammo u,#life u{display:block;height:3px;margin-top:5px;background:#fff3}#ammo u b,#life u b{display:block;height:100%;background:#ffd166}#life u{position:absolute;left:12px;right:12px;bottom:3px;margin:0;background:none}#life u:has(b){background:#fff3}#life u b{background:#7fd6ff}#life u.cans b{background:#ff5a3c}
 #cross,#hit,#dano i{position:absolute;left:50%;top:50%;width:0;height:0}
 #cross i{position:absolute;left:-1px;top:-1px;width:2px;height:2px;background:#fff;box-shadow:0 0 2px #000}
 #cross i:nth-child(1){top:-9px;height:9px}#cross i:nth-child(2){top:0;height:9px}#cross i:nth-child(3){left:-9px;width:9px}#cross i:nth-child(4){left:0;width:9px}
@@ -126,7 +126,7 @@ body.toque #menu .folha,body.toque #lista,body.toque #ficha{touch-action:pan-y;-
 #menu #pVolta{width:auto;margin:clamp(6px,3vh,28px) 0 0;padding:9px 18px;font-size:19px;font-weight:700;border-radius:3px}
 @media(max-height:480px){#pausa{padding:8px calc(22px)}#menu #pOps button{font-size:22px;padding:3px 12px}#menu #pOps button small{font-size:13px}#pInfo{font-size:14px;margin-bottom:4px}#menu #pVolta{font-size:16px;padding:6px 14px;margin-top:6px}#menu #pEq button{padding:5px 12px}#menu #pEq button b{font-size:19px}#menu #pEq button small{font-size:13px}}
 @media(max-width:1000px){#principal{grid-template-columns:minmax(260px,56%) minmax(0,1fr)}#arsenal{grid-template-columns:minmax(128px,22%) minmax(0,1fr) minmax(212px,34%)}}
-@media(max-height:480px){#menu{grid-template-columns:clamp(112px,17vw,150px) minmax(0,1fr);font-size:16px}#trilho{padding:8px 0 8px 12px}#trilho h1{font-size:23px;margin-bottom:6px}#trilho h1 i{display:none}#menu #trilho button{font-size:20px;padding:2px 6px 2px 0}#menu #trilho button small{font-size:12px}#menu #trilho #bSair{font-size:15px}#principal,#arsenal{padding:8px 12px}.folha{align-self:start}#arsenal{gap:5px 10px}#arsenal h2{font-size:20px}#arsenal #aviso{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#menu #abas button{padding:4px 10px;font-size:16px}#menu #lista{grid-template-columns:1fr}#lista img{height:32px}#ficha{padding:8px 10px}#ficha h3{font-size:20px}#menu .folha>button,#menu #pe button,#menu #jogo button{font-size:18px;padding:6px 12px}.folha p{font-size:14px}#menu .opc span{min-width:86px;font-size:14px}#menu #mapas button{height:62px}}
+@media(max-height:480px){#menu{grid-template-columns:clamp(112px,17vw,150px) minmax(0,1fr);font-size:16px}#trilho{padding:8px 0 8px 12px}#trilho h1{font-size:23px;margin-bottom:6px}#trilho h1 i{display:none}#menu #trilho button{font-size:20px;padding:2px 6px 2px 0}#menu #trilho button small{font-size:12px}#menu #trilho #bSair{font-size:15px}#principal,#arsenal{padding:8px 12px}.folha{align-self:start}#arsenal{gap:5px 10px}#arsenal h2{font-size:20px}#arsenal #aviso{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#menu #abas button{padding:4px 10px;font-size:16px}#menu #lista{grid-template-columns:1fr}#lista img{height:32px}#ficha{padding:8px 10px}#ficha h3{font-size:20px}#menu .folha>button,#menu #pe button,#menu #jogo button{font-size:18px;padding:6px 12px}.folha p{font-size:14px}#menu .opc span{min-width:86px;font-size:14px}#menu #mapas button{height:62px}#jogo{position:sticky;bottom:0;z-index:2;margin-top:8px;padding:8px 0;background:linear-gradient(#0b171c00,#0b171c 8px)}#menu #jogo .sec{background:#2c3a40}}
 @media(max-width:700px) and (orientation:portrait){#menu{grid-template:auto minmax(0,1fr)/1fr;overflow:auto}#trilho{flex-direction:row;flex-wrap:wrap;gap:4px 16px;padding:14px}#trilho h1{width:100%;margin:0 0 4px}#menu #trilho button small{display:none}#menu #trilho #bSair{margin:0}#principal{grid-template:minmax(0,1fr) auto/1fr}#vitrine{grid-row:1}.folha{grid-row:2}#arsenal{grid-template:auto auto minmax(150px,1fr) 170px minmax(0,1.2fr) auto/1fr;padding:10px 14px}#arsenal h2,#arsenal #aviso,#abas,#lista,#bancada,#ficha,#pe{grid-column:1;grid-row:auto}#arsenal #aviso{text-align:left}#menu #lista{grid-template-columns:repeat(auto-fill,minmax(110px,1fr))}#menu #pe #bEntra{min-width:0;flex:1}}
 </style>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/saira-condensed@5/latin-600.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/saira-condensed@5/latin-700.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/saira-condensed@5/latin-800.css"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/saira-condensed@5/latin-500.css">
@@ -152,6 +152,7 @@ body.toque #menu .folha,body.toque #lista,body.toque #ficha{touch-action:pan-y;-
 <div id="principal">
   <div class="folha" id="tJogar"><h2 id="sub">5 contra 5 com robôs</h2><div id="sala" hidden></div><div id="mapas" class="opc" role="group" aria-label="Mapa"><span>Mapa</span><button data-m="casa" style="background-image:url(assets/jogo/mapa-casa.webp)"><b>Casa de Matar</b></button><button data-m="farol" style="background-image:url(assets/jogo/mapa-farol.webp)"><b>Trilho do Farol</b></button><button data-m="parobe" style="background-image:url(assets/jogo/mapa-parobe.webp)"><b>Parobé (teste)</b></button></div><p id="cred" hidden>Contornos dos prédios: © colaboradores do OpenStreetMap (openstreetmap.org/copyright) e Microsoft Building Footprints, licença ODbL.</p>
   <div id="robos" class="opc"><span></span><button data-r="0">Sem</button><button data-r="1">1</button><button data-r="2">2</button><button data-r="3">3</button><button data-r="4">4</button><button data-r="5">5</button></div>
+  <div id="bonus" class="opc" role="group" aria-label="Bônus de eliminação"><span>Bônus de eliminação</span><button data-b="1">Com bônus</button><button data-b="0">Sem bônus</button></div>
   <div id="times" role="group" aria-label="Escolha seu time" hidden><button data-t="0"></button><button data-t="1"></button><button data-t="-1"></button></div>
   <input id="nick" maxlength="16" placeholder="Seu nick" aria-label="Seu nick">
   <div id="jogo"><button id="bResume" style="display:none">Voltar à partida</button><button id="bT">Mata-mata em equipe</button><button id="bB" class="sec">Modo bomba</button></div><p id="err"></p></div>
@@ -159,7 +160,7 @@ body.toque #menu .folha,body.toque #lista,body.toque #ficha{touch-action:pan-y;-
   <div class="folha" id="tAjustes" hidden><h2>Ajustes</h2><div id="qual" class="opc"><span>Gráficos</span><button data-q="leve">Leve</button><button data-q="alta">Alta</button></div><p id="qInfo" role="status"></p>
   <div id="tqOpc"><div class="opc"><span>Sensibilidade</span><button id="tqSm" aria-label="Menos sensibilidade">−</button><b id="tqSv">100%</b><button id="tqSM" aria-label="Mais sensibilidade">+</button></div><div class="opc"><span>Mão</span><button data-mao="d">Destro</button><button data-mao="e">Canhoto</button></div><div class="opc"><span>Mirar ao atirar</span><button data-ma="1">Sim</button><button data-ma="0">Não</button></div><div class="opc"><span>Recarga automática</span><button data-ra="1">Sim</button><button data-ra="0">Não</button></div></div>
   <p class="soToque"><b>Lado esquerdo</b>: andar (empurre até a borda para correr) · <b>Lado direito</b>: arraste para olhar · <b>Botões</b>: atirar, mirar, recarregar, pular, agachar e trocar de arma · <b>☰</b> abre o menu. Sem som? Confira a chave de silêncio e o volume.</p>
-  <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <span id="tAg"><b>Ctrl</b> agachar</span> · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · correndo, <b>Ctrl</b> ou <b>C</b> escorrega · Abates sem morrer, escolha um: <b>6</b> chama apoio (3: radar · 5: jato · 7: helicóptero) ou <b>7</b> pega habilidade até morrer (3: recarga 2x · 5: munição infinita · 7: bala em dobro) · <b>F</b> pegar a arma de quem caiu (5 s), plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p></div>
+  <p class="soPC"><b>WASD</b> andar · <b>Shift</b> correr · <b>Espaço</b> pular · <span id="tAg"><b>Ctrl</b> agachar</span> · <b>Mouse</b> atirar e mirar · <b>R</b> recarregar · <b>1/2</b>, <b>Q</b> ou roda: trocar arma · correndo, <b>Ctrl</b> ou <b>C</b> escorrega · Abates sem morrer, escolha um: <b>6</b> chama apoio (3: radar · 5: jato · 7: helicóptero) ou <b>7</b> pega habilidade até morrer (3: recarga 2x · 5: pentes ilimitados com recarga rápida · 7: cada tiro solta duas balas, menos nas armas de precisão) · <b>F</b> pegar a arma de quem caiu (5 s), plantar/desarmar · <b>Tab</b> placar · <b>Esc</b> menu</p></div>
   <div id="vitrine"></div>
 </div>
 <div id="arsenal" hidden>
@@ -547,6 +548,7 @@ sea=new T.Mesh(new T.PlaneGeometry(600,500),new T.MeshStandardMaterial({color:'#
 }
 let tide=CASA||PRB?-9:-1.6;
 // locais da bomba
+const BOMBA=20,PLANTAR=3,DESARMAR=4; // segundos: ate explodir, segurando F para plantar e para desarmar
 const SITES=PRB?PAROBE.SITES:CASA?[{n:'A',x:-4.2,y:0,z:11.4},{n:'B',x:-12.4,y:0,z:-9.6}]:[{n:'A',x:31.5,y:6,z:-16},{n:'B',x:-8,y:0,z:16}];
 for(const s of SITES){const g=new T.Mesh(new T.RingGeometry(2.2,2.5,32),new T.MeshBasicMaterial({color:'#ffd166',side:2}));g.rotation.x=-Math.PI/2;g.position.set(s.x,s.y+.04,s.z);scene.add(g);
   const cv=document.createElement('canvas');cv.width=cv.height=64;const c=cv.getContext('2d');c.fillStyle='#ffd166';c.font='bold 56px sans-serif';c.textAlign='center';c.fillText(s.n,32,52);
@@ -768,7 +770,7 @@ const ZONE=PRB?PAROBE.ZONE:CASA?[{x:[21,25],y:0,z:[-11,11]},{x:[-25,-21],y:0,z:[
 const HOT=(PRB?PAROBE.HOT:CASA?[[-23.5,0,-9],[-23.5,0,0],[-23.5,0,10],[23.5,0,-9],[23.5,0,0],[23.5,0,10],[-15,0,-1],[15,0,-1],[-15,2.6,-1],[15,2.6,-1],[-5.5,0,11],[5.5,0,11],[0,0,-9.5],[-9.5,0,-5.5],[9.5,0,-5.5],[-10,0,7],[10,0,7]]:[[-38,6,-14],[-10,6,-10],[12,6,-17],[34,6,-15],[-30,3,3],[-8,3,4],[20,3,0],[38,3,3],[-36,0,15],[-8,0,15],[16,0,15],[35,0,12],[-20,3,-14],[0,-1.2,25]]).map(([x,y,z])=>({x,y,z}));
 function place(e,zone){let p;for(let i=0;i<60;i++){p={x:zone.x[0]+R()*(zone.x[1]-zone.x[0]),y:zone.y,z:zone.z[0]+R()*(zone.z[1]-zone.z[0])};if(!solid(p.x,p.y+.02,p.z)&&!ents.some(o=>o!==e&&o.alive&&Math.hypot(o.x-p.x,o.z-p.z)<1))break;}spawnAt(e,p);}
 const FOL=4,DESL=.65; // segundos de corrida seguida (zerou: 1 s de espera e volta cheio) e duracao da escorregada
-function spawnAt(e,p){Object.assign(e,{x:p.x,y:p.y+.02,z:p.z,vx:0,vy:0,vz:0,hp:100,alive:true,path:[],goal:null,target:null,crouch:false,h:1.8,use:0,reload:0,shot:0,gun:e===me?armaEscolhida:e.arma,burst:0,raj:0,stam:FOL,cans:0,desl:0,desE:0,safe:time+1.6,ag:0,tOn:0,ex:0,ey:0,sup:0,bN:0,fich:0,lkT:-99,lkx:0,lky:0,lkz:0,lkQ:null,corr:false,think:R()*.25,pista:R()*99,olharT:0,olharX:0,olharZ:0,modo:0,cobT:0,cobF:0,esperaT:0,busca:false,cauto:false,parado:false,cmF:0,cmT:0,fx:0,fz:0,stuck:0,re:0,sAr:0,an:0});
+function spawnAt(e,p){Object.assign(e,{x:p.x,y:p.y+.02,z:p.z,vx:0,vy:0,vz:0,hp:100,alive:true,path:[],goal:null,target:null,crouch:false,h:1.8,use:0,reload:0,shot:0,gun:e===me?armaEscolhida:e.arma,burst:0,raj:0,stam:FOL,cans:0,desl:0,desE:0,dup:0,volT:0,safe:time+1.6,ag:0,tOn:0,ex:0,ey:0,sup:0,bN:0,fich:0,lkT:-99,lkx:0,lky:0,lkz:0,lkQ:null,corr:false,think:R()*.25,pista:R()*99,olharT:0,olharX:0,olharZ:0,modo:0,cobT:0,cobF:0,esperaT:0,busca:false,cauto:false,parado:false,cmF:0,cmT:0,fx:0,fz:0,stuck:0,re:0,sAr:0,an:0});
   e.guns=GUNS.map(g=>({ammo:g.mag,res:g.res}));e.yaw=p.x>0?Math.PI/2:-Math.PI/2;if(e===me){e.arma=armaEscolhida;e.pist=pistEscolhida;armar(e);carregarArma(e.arma);carregarArma(e.pist);volta.p=volta.y=volta.rp=volta.ry=rec.i=rec.p=rec.y=calor=pedido=corr=osc.c=degrau=bobY=bobX=rolo=cai.x=cai.v=lentoT=puloT=regT=0;osc.f=4;shown=-1;yaw=e.yaw;pitch=0;}}
 // Renascer (mata-mata): longe de inimigo e fora da vista dele, perto de companheiro, nunca onde acabou de morrer (ele ou um companheiro) nem em ponto recem-usado; nasce olhando para o lado mais aberto
 const MORTES=[0,1,2,3,4,5].map(()=>({x:0,z:0,t:-99,team:0})),_pt={x:0,y:0,z:0,crouch:false};let morteN=0;
@@ -1034,10 +1036,10 @@ function fire(e,d0,spread,rep){ // rep: tiro de entidade remota, com as direcoes
   let forca=1;for(const[s,f,a,b]of fu.furos)if(s<=t){forca=f;bater(o.x+d.x*a,o.y+d.y*a,o.z+d.z*a,d,b,Math.min(.12,a/TRV));_dn.x=-d.x;_dn.y=-d.y;_dn.z=-d.z;bater(o.x+d.x*s,o.y+d.y*s,o.z+d.z*s,_dn,b,Math.min(.12,s/TRV));} /* parede fina: marca e poeira na entrada e na saida */
   if(v){if(time>=v.safe){impacto(ex,ey,ez,-d.x,-d.y,-d.z,d.x,d.y,d.z,4,at,head);if(ac&&v!==me)somImpacto(ex,ey,ez,4,at);}}else bater(ex,ey,ez,d,fu.b,at); // alvo ainda protegido (acabou de nascer): sem sangue nem som de acerto, porque nao ha dano
   if(v){const[q0,q1,mn]=g.queda,yh=o.y+d.y*t-v.y,zona=head?1.5:yh<(v.crouch?.42:.78)?.85:g.cls==='prec'&&yh>(v.crouch?.6:1.15)?1.5:1; // cabeca, pernas, peito (so armas de precisao)
-    const dm=g.dmg*(1-(1-mn)*clamp((t-q0)/(q1-q0),0,1))*zona*forca*(e===me&&!rep&&HAB(2)?2:1);
+    const dm=g.dmg*(1-(1-mn)*clamp((t-q0)/(q1-q0),0,1))*zona*forca;
     if(rep);else if(NET.sala&&v.rem){if(time>=v.safe&&!G.over){(e===me?oH:bH).push(v.slot,Math.round(dm*10)/10,head?1:0,e.slot);v.hurtAt=time;v.hdx=v.x-e.x;v.hdz=v.z-e.z;if(e===me){hm.a=1;hm.tipo=0;if(ac)somDano(v,e,head);}}} // vitima de outro cliente: o dano viaja e o dono dela aplica
     else hurt(v,dm,e,head);}}}
-let PREMIO=null;const HAB=i=>!!PREMIO?.hab(i); // habilidades de quem joga aqui: 0 recarga 2x, 1 municao infinita, 2 dano em dobro
+let PREMIO=null;const HAB=i=>!!PREMIO?.hab(i); // habilidades de quem joga aqui: 0 recarga 2x, 1 pentes ilimitados com recarga rapida, 2 cada tiro solta duas balas (menos nas armas de precisao)
 const NOMEA=i=>GUNS[i]?.n??['Jato','Helicóptero'][i-GUNS.length]??'';
 function hurt(v,dmg,by,head,arma=by?by.gun:0){if(!v.alive||time<v.safe||G.over)return;v.hp-=dmg;v.hurtAt=time;if(by){v.hdx=v.x-by.x;v.hdz=v.z-by.z;}v.sup=Math.min(1,v.sup+.35);if(v.bot&&by&&!v.target){if(sees(v,by)){v.target=by;v.react=.12+.5*v.reac;v.tOn=0;}else{v.olharX=by.x;v.olharZ=by.z;v.olharT=1.5;}} // levou tiro: vira para o atirador
   if(v===me){feridoA=.9;if(by&&by!==me){const s=DN[dnN++%4],m=clamp(dmg/60,.3,1.2);s.x=by.x;s.z=by.z;s.t=1.4;soco.v=clamp(soco.v-Math.sin(Math.atan2(v.x-by.x,v.z-by.z)-yaw)*1.4*m,-3,3);if(!me.bot)rec.p=Math.min(.3,rec.p+.006*m);}}
@@ -1047,8 +1049,8 @@ function hurt(v,dmg,by,head,arma=by?by.gun:0){if(!v.alive||time<v.safe||G.over)r
     feed(`<span class="t${by?by.team:v.team}">${esc(by?by.name:'Bomba')}</span> ${head?'na cabeça de':'eliminou'} <span class="t${v.team}">${esc(v.name)}</span>${by?` <small>${NOMEA(arma)}</small>`:''}`);
     if(G.carrier===v){G.carrier=null;G.bomb={x:v.x,y:v.y,z:v.z,planted:false};}}}
 const feeds=[];function feed(h){feeds.unshift({h,t:5});feeds.length=Math.min(5,feeds.length);}
-function reload(e){const g=GUNS[e.gun],a=e.guns[e.gun];if(!e.reload&&a.ammo<g.mag&&a.res>0){e.reload=e.relT=(g.cart||a.ammo?g.rel:g.relV)*(e===me&&HAB(0)?.5:1);e.recB=false;e.raj=0;if(ac&&e.bot)somRecargaBot(e,g);}}
-function gunTick(e,dt){e.shot-=dt;if(e.reload>0&&(e.reload-=dt)<=0){e.reload=0;const g=GUNS[e.gun],a=e.guns[e.gun],n=Math.min(g.cart?1:g.mag-a.ammo,a.res);a.ammo+=n;if(!e.bot)a.res-=n;if(g.cart)reload(e);}
+function reload(e){const g=GUNS[e.gun],a=e.guns[e.gun];if(!e.reload&&a.ammo<g.mag&&a.res>0){e.reload=e.relT=(g.cart||a.ammo?g.rel:g.relV)*(e===me&&(HAB(0)||HAB(1))?.5:1);e.recB=false;e.raj=0;if(ac&&e.bot)somRecargaBot(e,g);}}
+function gunTick(e,dt){e.shot-=dt;if(e.reload>0&&(e.reload-=dt)<=0){e.reload=0;const g=GUNS[e.gun],a=e.guns[e.gun],n=Math.min(g.cart?1:g.mag-a.ammo,a.res);a.ammo+=n;if(!e.bot&&!(e===me&&HAB(1)))a.res-=n;if(g.cart)reload(e);}
   if(e.hp<100&&time-e.hurtAt>4)e.hp=Math.min(100,e.hp+40*dt);}
 
 /* ---------- partida ---------- */
@@ -1058,17 +1060,17 @@ function start(mode,mid){NET.fora=0;if(!mid)NET.saiu.clear();CHAO?.zera();for(co
   if(NET.sala){mode='tdm';if(mid)NET.mid=mid;else{NET.mid=1+(R()*1e9|0);distribuir(true);NET.rT=0;} // sala: 10 vagas fixas (0-4 Nojentos, 5-9 Sujeiras); cada humano ocupa uma, o resto e robo do anfitriao
     for(let s=0;s<10;s++){const e=ent(BOTN[s],s<5?0:1,true,IDX(s%5===1&&R()<.4?RAROS[R()*RAROS.length|0]:sorteio.pop()));e.slot=s;e.dono=null;e.rem=false;e.fora=false;e.sb=new Float64Array(36);e.sn=0;e.od=NaN;e.src='';e.pit=0;e.rAim=false;perfil(e,SKS[s]);}
     if(!aplicarSlots(true)){NET.slots[NET.slots.indexOf('')]=NET.id;aplicarSlots(true);}oS.length=oH.length=oK.length=bS.length=bH.length=bK.length=oKa.length=bKa.length=0;for(const q of FILA)q.e=q.a=null;}
-  else{me=ent(nick,0,false,armaEscolhida);NAMES.forEach((l,k)=>l.slice(0,(NET.rob||5)-(k?0:1)).forEach((n,i)=>perfil(ent(n,k,true,IDX(i===1&&R()<.4?RAROS[R()*RAROS.length|0]:sorteio.pop())),SK[k][i])));}
+  else{me=ent(nick,NET.solT,false,armaEscolhida);[[...NAMES[0],'Mangue'],NAMES[1]].forEach((l,k)=>l.slice(0,(NET.rob||5)-(k===NET.solT?1:0)).forEach((n,i)=>perfil(ent(n,k,true,IDX(i===1&&R()<.4?RAROS[R()*RAROS.length|0]:sorteio.pop())),SK[k][i])));}
   me.pist=pistEscolhida;INFO[0].t=INFO[1].t=-99;G={mode,score:[0,0],clock:480,round:0,over:false,carrier:null,bomb:null,att:0};
   for(const s of SITES)s.sprite.visible=s.ring.visible=mode==='bomb';bombMesh.visible=false;
   if(NET.sala)for(const e of ents){if(e.rem||e.fora||e===me&&mid&&!NET.fresco){spawnAt(e,{x:(ZONE[e.team].x[0]+ZONE[e.team].x[1])/2,y:ZONE[e.team].y,z:0});e.alive=false;e.diedAt=-99;e.respawn=.8;}else place(e,ZONE[e.team]);} // quem entra no meio nasce quando ja sabe onde estao os outros
   else if(mode==='tdm')ents.forEach(e=>place(e,ZONE[e.team]));else newRound();
   $('menu').style.display='none';$('hud').style.display='block';paused=false;ac??=new (window.AudioContext||window.webkitAudioContext)();aquecer();lock();salaUI();PREMIO?.zera();}
-function newRound(){CHAO?.zera();INFO[0].t=INFO[1].t=-99;G.round++;G.att=G.round<=3?0:1;G.clock=105;G.end=0;G.bomb=null;G.site=SITES[R()*2|0];
+function newRound(){CHAO?.zera();INFO[0].t=INFO[1].t=-99;G.round++;G.att=1;PREMIO?.limpa();G.clock=105;G.end=0;G.bomb=null;G.site=SITES[R()*2|0];
   ents.forEach(e=>{e.alive=false;});ents.forEach(e=>place(e,ZONE[e.team===G.att?1:0]));
   const a=ents.filter(e=>e.team===G.att);G.carrier=G.att===me.team?me:a[R()*a.length|0];
   let i=0;ents.forEach(e=>{if(e.team!==G.att)e.post=SITES[i++%2];});
-  say(G.att===me.team?'Ataque: plante a bomba em A ou B':'Defesa: proteja A e B',3);}
+  say(G.att===me.team?'Plante a bomba em A ou B':'Não deixe plantar a bomba em A ou B',3);}
 function endRound(team,why){if(G.end)return;G.score[team]++;G.end=4;say(`${TEAM[team]} venceram a rodada: ${why}`,4);}
 let sayT=0;function say(t,s){$('msg').textContent=t;sayT=s;}
 function finish(){G.over=true;const [a,b]=G.score;say(a===b?'Empate':`${TEAM[a>b?0:1]} venceram a partida. ${TQ.on?'Toque em ☰':'Esc'} para o menu`,1e9);}
@@ -1076,20 +1078,20 @@ function useBomb(e,dt){ // retorna o texto da acao disponivel
   if(G.mode!=='bomb'||G.end||!e.alive)return'';const b=G.bomb;
   if(b&&!b.planted&&e.team===G.att&&Math.hypot(e.x-b.x,e.z-b.z)<1.4&&Math.abs(e.y-b.y)<1.5){G.carrier=e;G.bomb=null;}
   let need=0,txt='';
-  if(G.carrier===e){const s=SITES.find(s=>Math.hypot(e.x-s.x,e.z-s.z)<2.5&&Math.abs(e.y-s.y)<1);if(s){need=4;txt='Segure F para plantar';}}
-  else if(b?.planted&&e.team!==G.att&&Math.hypot(e.x-b.x,e.z-b.z)<1.8&&Math.abs(e.y-b.y)<1){need=6;txt='Segure F para desarmar';}
+  if(G.carrier===e){const s=SITES.find(s=>Math.hypot(e.x-s.x,e.z-s.z)<2.5&&Math.abs(e.y-s.y)<1);if(s){need=PLANTAR;txt='Segure F para plantar';}}
+  else if(b?.planted&&e.team!==G.att&&Math.hypot(e.x-b.x,e.z-b.z)<1.8&&Math.abs(e.y-b.y)<1){need=DESARMAR;txt='Segure F para desarmar';}
   if(!need||!e.using){e.use=0;return txt;}
-  e.use+=dt;e.need=need;if(need===6)b.desT=time;if(e.use>=need){e.use=0;if(need===4){G.carrier=null;G.bomb={x:e.x,y:e.y,z:e.z,planted:true,t:40,tick:0};say('Bomba plantada',3);}else{G.bomb.planted=false;G.bomb.off=true;endRound(e.team,'bomba desarmada');}}
+  e.use+=dt;e.need=need;if(need===DESARMAR)b.desT=time;if(e.use>=need){e.use=0;if(need===PLANTAR){G.carrier=null;G.bomb={x:e.x,y:e.y,z:e.z,planted:true,t:BOMBA,tick:0};say(e.team===me.team?`Bomba plantada: segure ${BOMBA} segundos`:`Bomba plantada: ${BOMBA} segundos para desarmar`,3);}else{G.bomb.planted=false;G.bomb.off=true;endRound(e.team,'bomba desarmada');}}
   return txt;}
 const ALVO=CASA?75:60; // abates que encerram o mata-mata: a Casa de Matar e pequena e os abates saem mais depressa
 function rules(dt){if(G.over)return;
   if(G.mode==='tdm'){const vz=semRival();if(G.vz&&!vz)say('Adversário na partida: valendo!',3);G.vz=vz;if(!vz)G.clock-=dt;for(const e of ents)if(!e.alive&&!e.rem&&!e.fora&&(e.respawn-=dt)<=0)tdmSpawn(e);if((!NET.sala||souHost())&&(Math.max(...G.score)>=ALVO||G.clock<=0))finish();return;} // na sala cada um renasce os seus e so o anfitriao encerra
   if(G.end){if((G.end-=dt)<=0){if(Math.max(...G.score)>=4)finish();else newRound();}return;}
   const al=t=>ents.some(e=>e.alive&&e.team===t),df=1-G.att,b=G.bomb;
-  if(b?.planted){b.t-=dt;if((b.tick-=dt)<=0){b.tick=b.t<10?.4:1;if(ac)tocar3D(efeito('bip'),.5,b.x,b.y+.2,b.z,SO.bip,1,0,1);}
+  if(b?.planted){b.t-=dt;if((b.tick-=dt)<=0){b.tick=b.t<5?.2:b.t<10?.45:1;if(ac)tocar3D(efeito('bip'),.5,b.x,b.y+.2,b.z,SO.bip,1,0,1);}
     if(b.t<=0){if(ac)tocar3D(efeito('explosao'),1.6,b.x,b.y+.5,b.z,SO.expl);b.planted=false;for(const e of ents)if(e.alive&&Math.hypot(e.x-b.x,e.y-b.y,e.z-b.z)<11)hurt(e,200,null);bombMesh.visible=false;G.bomb=null;endRound(G.att,'bomba detonada');return;}}
-  else{G.clock-=dt;if(G.clock<=0)return endRound(df,'tempo esgotado');if(!al(G.att))return endRound(df,'ataque eliminado');}
-  if(!al(df))endRound(G.att,'defesa eliminada');}
+  else{G.clock-=dt;if(G.clock<=0)return endRound(df,'tempo esgotado');if(!al(G.att))return endRound(df,'plantadores eliminados');}
+  if(!al(df))endRound(G.att,'ninguém sobrou para desarmar');} // plantada, a morte de todos os Sujeiras nao encerra: quem ficou vivo ainda precisa desarmar a tempo
 
 /* ---------- bots ---------- */
 function goalFor(e){const j=(p,r)=>({x:p.x+(R()-.5)*r,y:p.y,z:p.z+(R()-.5)*r});
@@ -1107,7 +1109,7 @@ function goalFor(e){const j=(p,r)=>({x:p.x+(R()-.5)*r,y:p.y,z:p.z+(R()-.5)*r});
 function posto(e,b){let best=b,bs=-1;for(let i=0;i<12;i++){_pt.x=b.x+(R()-.5)*24;_pt.y=b.y;_pt.z=b.z+(R()-.5)*24;const n=near(_pt);if(!n)continue;const d=Math.hypot(n.x-b.x,n.z-b.z);if(d<6||d>12||tapado(n.x,n.y+1.1,n.z,b.x,b.y+.3,b.z))continue;
     let s=20;for(const o of ents)if(o!==e&&o.alive&&o.team===e.team)s=Math.min(s,Math.hypot(o.x-n.x,o.z-n.z));if(s>bs){bs=s;best=n;}}return best;}
 // Habilidade: sk de 0 (novato) a 1 (veterano), fixa por posicao na lista para os times ficarem parelhos. Dela saem reacao (s), erro de mira (rad), giro (rad/s) e ritmo do dedo (s).
-const SK=[[.35,.5,.6,.8],[.3,.45,.55,.6,.8]],gs=()=>(R()+R()+R()-1.5)*2,_mira={x:0,y:0,z:0};let DIF=1,azar=0; // DIF: ajuste geral (LDF.dif); azar: mortes seguidas do jogador sem abater
+const SK=[[.35,.5,.6,.8,.55],[.3,.45,.55,.6,.8]],gs=()=>(R()+R()+R()-1.5)*2,_mira={x:0,y:0,z:0};let DIF=1,azar=0; // DIF: ajuste geral (LDF.dif); azar: mortes seguidas do jogador sem abater
 function perfil(e,sk){const v=()=>.92+R()*.16;e.sk=sk;e.reac=(.42-.2*sk)*v();e.err=(.02-.009*sk)*v();e.giro=(5+4*sk)*v();e.dedo=(.22-.09*sk)*v();}
 // por tipo de arma: distancia que o robo procura manter (d0 a d1, m), erro, quanto andar piora a mira (mv), velocidade em combate e chance de parar para atirar
 const PAPEL={fuzil:{d0:9,d1:28,err:1,mv:.14,vel:2.9,par:.35},sub:{d0:4,d1:14,err:.95,mv:.07,vel:4.2,par:.1},lmg:{d0:12,d1:32,err:1.5,mv:.3,vel:2.2,par:.7},esc:{d0:0,d1:8,err:.7,mv:.05,vel:4.6,par:0},prec:{d0:12,d1:60,err:1.4,mv:.3,vel:2.2,par:.9},pist:{d0:3,d1:12,err:1.15,mv:.08,vel:4,par:.1}};
@@ -1119,7 +1121,7 @@ function chao(x,z,y){const l=cells.get(ck(Math.floor(x),Math.floor(z)));if(l)for
 function virar(e,x,z,v,dt){if(Math.abs(x-e.x)+Math.abs(z-e.z)<.3)return;const w=Math.atan2(e.x-x,e.z-z);e.yaw+=clamp(Math.atan2(Math.sin(w-e.yaw),Math.cos(w-e.yaw)),-v*dt,v*dt);}
 const ZC={x:(ZONE[1].x[0]+ZONE[1].x[1])/2,y:ZONE[1].y,z:(ZONE[1].z[0]+ZONE[1].z[1])/2}; // de onde o ataque sai
 const rota=(e,to)=>path(e,to,e.pista); // cada robo tem sua faixa preferida enquanto vive: o time nao anda em fila
-function seguir(e){for(let n;n=e.path[0];e.path.shift()){const dx=n.x-e.x,dz=n.z-e.z,l=Math.hypot(dx,dz);if(l>=.5&&(l>=1.1||dx*e.vx+dz*e.vz>=0)){_dir.x=dx/l;_dir.z=dz/l;return true;}}return false;} // proximo no do caminho; no que ficou para tras e descartado
+function seguir(e){for(let n;n=e.path[0];e.path.shift()){const dx=n.x-e.x,dz=n.z-e.z,l=Math.hypot(dx,dz);if(l>=(time-e.volU<3?.22:.5)&&(l>=1.1||dx*e.vx+dz*e.vz>=0)){_dir.x=dx/l;_dir.z=dz/l;return true;}}return false;} // proximo no do caminho; no que ficou para tras e descartado
 // procura, a ate 8,5 m, o piso mais perto que a ameaca (ultimo ponto visto) nao enxerga nem agachado; uma busca por passo no jogo inteiro (orc)
 let orc=1;function cobertura(e){orc--;e.cobT=time+3;const ci=Math.floor(e.x),cj=Math.floor(e.z),tx=e.lkx,ty=e.lky+1.5,tz=e.lkz,dT=Math.hypot(tx-e.x,tz-e.z);let best=null,bc=1e9;
   for(let i=-8;i<9;i++)for(let j=-8;j<9;j++){const l=(i+j)&1?null:cells.get(ck(ci+i,cj+j));if(l)for(const n of l){if(!main.has(n)||Math.abs(n.y-e.y)>1.2)continue;
@@ -1179,8 +1181,9 @@ function bot(e,dt){e.think-=dt;e.olharT-=dt;e.sup*=Math.exp(-dt*1.6);const g=GUN
     e.busca&&=e.esperaT>0;if(ouve)virar(e,e.olharX,e.olharZ,e.giro,dt);}
   if(wx||wz)for(const o of ents)if(o!==e&&o.alive&&o.team===e.team){const sx=e.x-o.x,sz=e.z-o.z,d=Math.hypot(sx,sz);if(d<1.1&&d>.01&&Math.abs(o.y-e.y)<1.5){wx+=sx/d*(1.1-d)*2;wz+=sz/d*(1.1-d)*2;}} // nao anda colado no companheiro
   if(e.crouch){const m=Math.hypot(wx,wz);if(m>2.6){agachar(e,false);if(e.crouch){wx*=2.6/m;wz*=2.6/m;}}}if(e.y<tide-.1){wx*=.7;wz*=.7;}
+  if(e.volT>0){e.volT-=dt;const n=e.vol,dx=n.x-e.x,dz=n.z-e.z,l=Math.hypot(dx,dz);if(l<.12)e.volT=0;else{const v=Math.min(2.5,l*8);wx=dx/l*v;wz=dz/l*v;}} // soltando de uma quina: vai ao centro do piso antes de seguir
   const k=1-Math.exp(-dt*10),px=e.x,pz=e.z;e.vx+=(wx-e.vx)*k;e.vz+=(wz-e.vz)*k;walk(e,dt); // acelera e freia como gente
-  e.stuck=(wx||wz)&&Math.hypot(e.x-px,e.z-pz)<.3*dt?e.stuck+dt:0;if(e.stuck>.7){e.stuck=0;e.strafe=-e.strafe;e.path=[];e.re=0;}useBomb(e,dt);}
+  e.stuck=(wx||wz)&&Math.hypot(e.x-px,e.z-pz)<.3*dt?e.stuck+dt:0;if(e.stuck>.7){e.stuck=0;e.strafe=-e.strafe;e.path=[];e.re=0;const n=near(e);e.volN=time-(e.volU??-9)<4?(e.volN||0)+1:0;e.volU=time;if(e.volN)e.pista=R()*99;if(n){e.vol=e.volN&&n.e.length?n.e[R()*n.e.length|0]:n;e.volT=.9;}}useBomb(e,dt);}
 
 /* ---------- jogador ---------- */
 const key={};let trig=false,ads=false,adsT=0,paused=true,semi=false,tip='',CHAO=null,pegar=false,chaoT=-1;
@@ -1261,7 +1264,7 @@ function player(dt){const e=me,g=GUNS[e.gun],a=e.guns[e.gun],c=RC[g.cls],ka=1-Ma
   pitch-=volta.p*qv*fr;yaw-=volta.y*qv*fr;volta.p*=1-qv;volta.y*=1-qv;if(time-e.fireT>60/g.rpm+.12)rec.i=Math.max(0,rec.i-dt*14);if(e.shot<=0)calor=Math.max(0,calor-dt*3.5);
   const tq=TQ.f!==0||TQ.s!==0,f=tq?TQ.f:(key.KeyW?1:0)-(key.KeyS?1:0),s=tq?TQ.s:(key.KeyD?1:0)-(key.KeyA?1:0),l=tq?1:Math.hypot(f,s)||1; // direcional do toque: eixos de -1 a 1 (anda devagar com o dedo perto do centro)
   e.using=!!key.KeyF;const lockd=e.use>0;const aim=ads&&!e.reload&&!lockd;adsT=clamp(adsT+(aim?dt:-dt*1.4)*g.mira,0,1);
-  if(HAB(1)){a.ammo=g.mag;e.reload=0;}
+  if(HAB(1)&&a.res<g.mag)a.res=g.mag;
   // escorregada: Agachar no meio da corrida. Sai a 10,5 m/s, freia ate 4,5 e anda uns 5 m; da para atirar e pular no meio
   const vh=Math.hypot(e.vx,e.vz),pa=!!key.Agacha;e.desE=Math.max(0,e.desE-dt);
   if(pa&&!agAntes&&e.corr&&e.ground>0&&vh>5.2&&!e.desE&&!lockd){e.desl=DESL;e.desE=DESL+.4;e.dx=e.vx/vh;e.dz=e.vz/vh;e.stam=Math.max(.05,e.stam-.6);regT=.5;if(TQ.on)key.Agacha=false;} // no toque o botao so escorrega: no fim fica de pe
@@ -1282,8 +1285,10 @@ function player(dt){const e=me,g=GUNS[e.gun],a=e.guns[e.gun],c=RC[g.cls],ka=1-Ma
   if(gr&&no&&dy>.08)degrau=Math.max(-.6,degrau-dy);degrau*=Math.exp(-dt*14);if(!gr&&no&&vy0<-4.5){lentoT=.18;cai.v-=Math.min(1.6,.5+(-vy0-4.5)*.25);}mola(cai,110,.75,dt);
   if(no&&(bobF+=v*dt*1.53)>6283)bobF-=6283.185;bobY+=(-A*.5*(1+Math.cos(2*bobF))-bobY)*kb;bobX+=(Math.cos(bobF)*A*.5-bobX)*kb;rolo+=(-(e.vx*Math.cos(yaw)-e.vz*Math.sin(yaw))/5*.012*(1-adsT)+.055*desT*(1-.7*adsT)-rolo)*(1-Math.exp(-dt*8));
   // pd: o clique dado ate 150 ms antes de a arma ficar pronta nao se perde; corr: a arma leva ~90 ms para subir depois da corrida
+  // bala em dobro: a segunda bala sai na metade do intervalo entre dois tiros, para onde a mira estiver, sem gastar municao a mais
+  if(e.dup>0&&(e.dup-=dt)<=0){e.dup=0;if(e.dupG===e.gun&&!lockd){const P=pitch+osc.p,Y=yaw+osc.y,cp=Math.cos(P);_fd.x=-Math.sin(Y)*cp;_fd.y=Math.sin(P);_fd.z=-Math.cos(Y)*cp;fire(e,_fd,disp(e,g));}}
   if(run||lockd)e.raj=0;const quer=g.auto?trig||pd:e.raj>0||(trig||pd)&&!semi;if(quer&&e.reload&&(g.cart||e.recB)&&a.ammo>0)e.reload=0;
-  if(quer&&!run&&!lockd&&corr<.4&&e.shot<=0&&!e.reload){pedido=0;if(a.ammo>0){semi=true;if(!HAB(1))a.ammo--;e.shot=60/g.rpm;if(g.modo==='rajada'){e.raj=(e.raj||3)-1;if(!e.raj)e.shot=.4-120/g.rpm;}
+  if(quer&&!run&&!lockd&&corr<.4&&e.shot<=0&&!e.reload){pedido=0;if(a.ammo>0){semi=true;a.ammo--;e.shot=60/g.rpm;if(HAB(2)&&g.cls!=='prec'){e.dup=30/g.rpm;e.dupG=e.gun;}if(g.modo==='rajada'){e.raj=(e.raj||3)-1;if(!e.raj)e.shot=.4-120/g.rpm;}
       const P=pitch+osc.p,Y=yaw+osc.y,cp=Math.cos(P),[cs,cl,cd=0]=g.coice,i=rec.i|0,m=(1+(1-adsT)*(c.hip-1))*(e.crouch?c.ag:1)*(e.ground>0?1:1.3)*(1+.15*Math.min(1,Math.hypot(e.vx,e.vz)/5));_fd.x=-Math.sin(Y)*cp;_fd.y=Math.sin(P);_fd.z=-Math.cos(Y)*cp;
       fire(e,_fd,disp(e,g));e.safe=0;calor=Math.min(1,calor+DSP[g.cls].cal);let up=cs*(i?Math.max(c.vmin,1-i*c.dec):c.v0)*(.9+R()*.2)*m;if(volta.p+rec.p>c.teto)up*=.3;
       rec.p+=up;rec.y+=((g.sg*c.A*Math.sin(i*c.w)+c.J*(1-2*R()))*cl-cd)*m;rec.i=Math.min(rec.i+1,40);}else{if(!semi)somMao('clique',.5);semi=true;e.raj=0;reload(e);}}
@@ -1363,9 +1368,9 @@ function draw(dt){
   feridoA=me.alive?Math.max((100-me.hp)/220,feridoA-dt*2):0;const fe=Math.round(Math.min(.6,feridoA)*50);if(fe!==feridoV){feridoV=fe;HUDS.hurt.style.opacity=fe/50;}
   for(let k=0;k<4;k++){const s=DN[k];if(s.t>0){s.t=me.alive?Math.max(0,s.t-dt):0;const o=HUDS.dano.children[k].style;o.opacity=Math.min(1,s.t/.5).toFixed(2);if(s.t>0)o.transform=`rotate(${(yaw-Math.atan2(me.x-s.x,me.z-s.z)).toFixed(3)}rad)`;}} // arco aponta de onde veio o tiro
   const c=Math.max(0,Math.ceil(G.clock));poe('score',`<span class="t0">${TEAM[0]} ${G.score[0]}</span> × <span class="t1">${G.score[1]} ${TEAM[1]}</span>`);
-  poe('info',(b?.planted?'Bomba ativa':`${c/60|0}:${String(c%60).padStart(2,'0')}`)+(G.mode==='bomb'?` · Rodada ${G.round} · ${G.att===0?'Atacando':'Defendendo'}`:' · até '+ALVO)+(sea?` · Água ${Math.sin(time*Math.PI*2/120)>0?'subindo':'descendo'}`:''));
+  poe('info',(b?.planted?`<b class="zero">Bomba 0:${String(Math.max(0,Math.ceil(b.t))).padStart(2,'0')}</b>`:`${c/60|0}:${String(c%60).padStart(2,'0')}`)+(G.mode==='bomb'?` · Rodada ${G.round} · ${G.att===me.team?'Plantar':'Desarmar'}`:' · até '+ALVO)+(sea?` · Água ${Math.sin(time*Math.PI*2/120)>0?'subindo':'descendo'}`:''));
   poe('feed',feeds.map(f=>`<p>${f.h}</p>`).join(''));poe('life',`<span class="${me.hp<25?'zero':me.hp<50?'pouca':''}">${Math.max(0,Math.ceil(me.hp))}</span>${me.alive&&me.stam<FOL?`<u class="${me.cans?'cans':''}"><b style="width:${Math.round(me.stam/FOL*20)*5}%"></b></u>`:'<u></u>'}<small>${esc(me.name)} · Nível 55</small>`);
-  const a=me.guns[me.gun];poe('ammo',me.reload?`Recarregando<u><b style="width:${Math.round((1-me.reload/me.relT)*25)*4}%"></b></u><small>${g.n}</small>`:`<span class="${a.ammo?a.ammo<=g.mag*.25?'pouca':'':'zero'}">${HAB(1)?'<b style="font-size:1.5em;line-height:.7">∞</b>':a.ammo+' / '+a.res}</span><small>${g.n}</small>`);
+  const a=me.guns[me.gun];poe('ammo',me.reload?`Recarregando<u><b style="width:${Math.round((1-me.reload/me.relT)*25)*4}%"></b></u><small>${g.n}</small>`:`<span class="${a.ammo?a.ammo<=g.mag*.25?'pouca':'':'zero'}">${a.ammo} / ${HAB(1)?'<b style="font-size:1.4em;line-height:.7">∞</b>':a.res}</span><small>${g.n}</small>`);
   poe('tip',!me.alive?(me.porH||'')+(G.mode==='tdm'?`Voltando em ${Math.max(0,Math.ceil(me.respawn))}`:spec?`Assistindo ${esc(spec.name)}`:''):(G.carrier===me&&!tip?'Você está com a bomba':TQ.on&&tip?pegar?tip.slice(3):'':tip||(scoped&&GUNS[me.gun].luneta&&dicaFolego?TQ.on?'Segure FÔLEGO para firmar a mira':'Shift: prender a respiração':NET.sala&&!travado&&!paused&&!TQ.on?'Clique na tela para jogar':G.vz?'Esperando adversário: o relógio começa quando alguém entrar no outro time':''))+(me.use>0&&!TQ.on?`<div id="bar" style="display:block"><i style="width:${Math.round(me.use/me.need*100)}%"></i></div>`:''));
   mostra('board',key.Tab||G.over);if(key.Tab||G.over)poe('board','<table><tr><th>Jogador<th>Abates<th>Mortes</tr>'+ents.filter(e=>!e.fora).sort((p,q)=>p.team-q.team||q.k-p.k).map(e=>`<tr class="t${e.team}${e===me?' eu':''}"><td>${esc(e.name)}<td>${e.k}<td>${e.d}</tr>`).join('')+'</table>');
   render3D();}
@@ -1469,7 +1474,7 @@ addEventListener('wheel',()=>{if(!paused&&document.pointerLockElement===cv)troca
 addEventListener('keyup',e=>{key[e.code]=false;if(CTRL(e))key.Agacha=false;});
 // Ctrl agacha: enquanto se joga, os atalhos do navegador com Ctrl (salvar, recarregar, zoom na roda) ficam desligados. Ctrl+W so o aplicativo e a tela cheia conseguem segurar
 addEventListener('wheel',e=>{if(e.ctrlKey&&!paused)e.preventDefault();},{passive:false});
-for(const b of document.querySelectorAll('[data-m]')){b.setAttribute('aria-pressed',b.dataset.m===MAPA);b.onclick=()=>{const m=b.dataset.m;if(m===MAPA)return;if(NET.sala){if(!souHost())return;return avulsa([3,0,[m,'tdm',0,NET.slots,[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],0,0,0,NET.rob]],'',()=>recarregar(m));} // anfitriao troca o mapa: encerra a partida de todos e recarrega
+for(const b of document.querySelectorAll('[data-m]')){b.setAttribute('aria-pressed',b.dataset.m===MAPA);b.onclick=()=>{const m=b.dataset.m;if(m===MAPA)return;if(NET.sala){if(!souHost())return;return avulsa([3,0,[m,'tdm',0,NET.slots,[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],0,0,0,NET.rob,NET.bon]],'',()=>recarregar(m));} // anfitriao troca o mapa: encerra a partida de todos e recarrega
   let ok=true;try{localStorage.setItem('ldf_mapa',m);}catch{ok=false;}if(ok&&!QS.has('mapa'))location.reload();else recarregar(m);};}
 // tela de armas: abre ao entrar numa partida e pelo menu de pausa; a escolha vale no proximo renascimento
 let aba='fuzil',entrar=null;const gravar=(k,v)=>{try{localStorage.setItem(k,v);}catch{}},emJogo=()=>G&&!G.over&&!NET.fora; // NET.fora: numero da partida da sala que deixei para ficar no lobby
@@ -1499,7 +1504,7 @@ let pedeVolta=false;function pausa(eq){telaA='partida';marcaTela();$('menu').cla
 function equipes(){$('pEq').innerHTML=[0,1].map(k=>{const l=ents.filter(e=>e.team===k&&!e.fora),meu=me.team===k,cheio=NET.sala&&!meu&&gente(k)>4;return`<button data-e="${k}" aria-pressed="${meu}"${cheio?' disabled':''}><b class="t${k}">${TEAM[k]}${meu?' (sua equipe)':cheio?' (cheia)':''}</b><small>${l.map(e=>e===me?'você':esc(e.name)).join(', ')||'ninguém ainda'}</small></button>`;}).join('');
   for(const b of $('pEq').children)b.onclick=()=>{const k=+b.dataset.e;if(k!==me.team){if(NET.sala)pedeTime(k);else trocaSolo(k);say(`Você vai para ${k?'as':'os'} ${TEAM[k]}`,2);}voltar();};}
 // sem sala: troca de lugar com um robo do outro time e os dois renascem
-function trocaSolo(k){const o=ents.filter(e=>e.bot&&e.team===k).sort((a,b)=>a.alive-b.alive)[0];if(!o)return;for(const[e,q]of[[me,k],[o,1-k]]){if(G.carrier===e){G.carrier=null;G.bomb={x:e.x,y:e.y,z:e.z,planted:false};}e.team=q;largaCorpo(e.mesh);e.mesh=body(q);e.mesh.visible=false;armar(e);e.alive=false;e.diedAt=-99;e.respawn=.6;e.use=0;}for(const e of ents){e.target=null;e.goal=null;}PREMIO?.zera();}
+function trocaSolo(k){NET.solT=k;gravar('ldf_ts',k);robosUI();const o=ents.filter(e=>e.bot&&e.team===k).sort((a,b)=>a.alive-b.alive)[0];if(!o)return;for(const[e,q]of[[me,k],[o,1-k]]){if(G.carrier===e){G.carrier=null;G.bomb={x:e.x,y:e.y,z:e.z,planted:false};}e.team=q;largaCorpo(e.mesh);e.mesh=body(q);e.mesh.visible=false;armar(e);e.alive=false;e.diedAt=-99;e.respawn=.6;e.use=0;}for(const e of ents){e.target=null;e.goal=null;}PREMIO?.zera();}
 // sai para o lobby. Na sala a partida dos outros continua: a minha vaga vira robo, e se eu for o anfitriao o meu aparelho segue cuidando dela por tras
 function sair(){if(!emJogo()||!NET.sala)return sairPartida();const mid=NET.mid,host=souHost(),i=NET.slots.indexOf(NET.id);
   if(!host){NET.fora=mid;envia([10,mid]);sairPartida();return;}
@@ -1526,8 +1531,8 @@ $('bSair').onclick=()=>{try{window.parent.postMessage({concord:1,t:'close'},'*')
 //  T tiros (direcoes ja sorteadas), A acertos [vitima,dano,cabeca,atirador], M mortes [vitima,autor,cabeca,arma], L=[mapa,modo,rodando,vagas[10],abates e mortes[20],relogio,p0,p1,robos]. [4,time] pedido de time ao anfitriao (0 Nojentos, 1 Sujeiras, -1 automatico).
 // robos (0 a 5): quantos por time contando as pessoas; vaga vazia alem disso fica 'fora' (ninguem nela). Todos calculam igual, a partir das vagas.
 // Quem atira decide o acerto e manda o dano; o dono da vitima aplica (hurt) e anuncia a morte uma vez; o placar e do anfitriao.
-const NET={sala:false,ponte:false,solo:true,id:'',nome:'',host:'',players:[],mid:0,slots:['','','','','','','','','',''],mapaH:MAPA,viuHost:false,fresco:false,indo:false,rSujo:false,rT:0,olaT:0,t1:0,t2:0,quer:new Map(),time:/^[01]$/.test(QS.get('time'))?+QS.get('time'):-1,timeT:-9999,fora:0,saiu:new Set(),noLobby:false,rob:(()=>{let v=QS.get('rb');try{v??=localStorage.getItem('ldf_rb');}catch{}return/^[0-5]$/.test(v)?+v:5;})(),jan:[],env:0,rec:0,maior:0,cortadas:0,grandes:0,ruins:0,ultRuim:'',fila:[],pico:0,get anfitriao(){return souHost()}};
-const ATRASO=.1,BOTN=['Mangue',...NAMES[0],...NAMES[1]],SKS=[.55,...SK[0],...SK[1]],FILA=[],REP={a:null,i:0,n:0},_fz={x:0,y:0,z:-1};for(let i=0;i<64;i++)FILA.push({e:null,t:0,a:null,i:0,n:0});
+const NET={sala:false,ponte:false,solo:true,id:'',nome:'',host:'',players:[],mid:0,slots:['','','','','','','','','',''],mapaH:MAPA,viuHost:false,fresco:false,indo:false,rSujo:false,rT:0,olaT:0,t1:0,t2:0,quer:new Map(),time:/^[01]$/.test(QS.get('time'))?+QS.get('time'):-1,timeT:-9999,fora:0,saiu:new Set(),noLobby:false,rob:(()=>{let v=QS.get('rb');try{v??=localStorage.getItem('ldf_rb');}catch{}return/^[0-5]$/.test(v)?+v:5;})(),bon:(()=>{let v=QS.get('bn');try{v??=localStorage.getItem('ldf_bn');}catch{}return v==='0'?0:1;})(),solT:(()=>{let v=QS.get('ts');try{v??=localStorage.getItem('ldf_ts');}catch{}return v==='1'?1:0;})(),jan:[],env:0,rec:0,maior:0,cortadas:0,grandes:0,ruins:0,ultRuim:'',fila:[],pico:0,get anfitriao(){return souHost()}};
+const ATRASO=.1,BOTN=['Mangue',...NAMES[0],...NAMES[1]],SKS=[.55,...SK[0].slice(0,4),...SK[1]],FILA=[],REP={a:null,i:0,n:0},_fz={x:0,y:0,z:-1};for(let i=0;i<64;i++)FILA.push({e:null,t:0,a:null,i:0,n:0});
 let oS=[],oH=[],oK=[],bS=[],bH=[],bK=[],oKa=[],bKa=[],filaN=0; // oKa, bKa: as mortes vao em duas mensagens seguidas (quem recebe ignora a repetida); se o servidor descartar uma, o placar nao perde o abate
 const souHost=()=>NET.sala&&NET.host===NET.id,nomeDe=id=>{for(const p of NET.players)if(p.id===id)return p.name;return'';},limpaN=n=>String(n??'').replace(/[\u0000-\u001f<>]/g,'').trim().slice(0,20)||'Jogador';
 const nNum=(v,a,b)=>{if(typeof v!=='number'||!(v>=a&&v<=b))throw new Error('numero fora da faixa');return v;},int=(v,a,b)=>{if(!Number.isInteger(v))throw new Error('nao e inteiro');return nNum(v,a,b);},arr=v=>{if(!Array.isArray(v))throw new Error('nao e lista');return v;};
@@ -1538,7 +1543,7 @@ function envia(d,to){if(!NET.sala||NET.solo)return 0;let s;try{s=JSON.stringify(
 // mensagem avulsa durante a partida: vai no lugar do meu proximo estado, para a taxa nunca passar de 12/s (22/s no anfitriao)
 function avulsa(d,to,f){if(G&&NET.mid)NET.fila.push({d,to,f});else{envia(d,to);f?.();}}
 function pedir(){if(NET.fora)return;const n=performance.now();if(n-NET.olaT>1000){NET.olaT=n;envia([0]);}}
-function listaR(run){const kd=[];for(let s=0;s<10;s++){const e=G&&ents[s];kd.push(e?e.k:0,e?e.d:0);}return[MAPA,G?G.mode:'tdm',run,NET.slots,kd,G?Math.round(G.clock*10):0,G?G.score[0]:0,G?G.score[1]:0,NET.rob];}
+function listaR(run){const kd=[];for(let s=0;s<10;s++){const e=G&&ents[s];kd.push(e?e.k:0,e?e.d:0);}return[MAPA,G?G.mode:'tdm',run,NET.slots,kd,G?Math.round(G.clock*10):0,G?G.score[0]:0,G?G.score[1]:0,NET.rob,NET.bon];}
 const gente=k=>{let n=0;for(let i=0;i<5;i++)if(NET.slots[k*5+i])n++;return n;};
 function vagaFora(i){if(NET.slots[i])return false;const k=i<5?0:1;let v=0;for(let j=k*5;j<i;j++)if(!NET.slots[j])v++;return v>=NET.rob-gente(k);}
 function semRival(){if(!NET.sala||!NET.mid)return false;let a=0,b=0;for(const e of ents)if(!e.fora)e.team?b++:a++;return!a||!b;} // sozinho e sem robo: o relogio espera alguem entrar
@@ -1548,6 +1553,8 @@ function mudaTime(id,k){const s=NET.slots,i=s.indexOf(id);if(k<0)NET.quer.delete
   s[i]='';s[j]=id;if(valendo()){const a=ents[i].k,b=ents[i].d;aplicarSlots();ents[j].k=a;ents[j].d=b;}NET.rSujo=true;}
 function pedeTime(k){NET.time=k;NET.timeT=performance.now();if(souHost())mudaTime(NET.id,k);else avulsa([4,k],NET.host);salaUI();}
 function confereTime(){const i=NET.slots.indexOf(NET.id);if(NET.time<0||souHost()||i<0||(i<5?0:1)===NET.time||gente(NET.time)>4||performance.now()-NET.timeT<2500)return;pedeTime(NET.time);} // o pedido se perdeu ou o anfitriao mudou: pede de novo
+function poeBonus(v){if(v===NET.bon)return;NET.bon=v;PREMIO?.zera();} // sem bonus: abates seguidos nao liberam apoio nem habilidade, para ninguem
+function mudaBonus(v){if(NET.sala&&!souHost())return;poeBonus(v);gravar('ldf_bn',v);if(NET.sala)NET.rSujo=true;salaUI();robosUI();}
 function mudaRobos(n){NET.rob=n;gravar('ldf_rb',n);if(NET.sala){if(!souHost())return;if(valendo())aplicarSlots();NET.rSujo=true;}salaUI();robosUI();}
 // anfitriao: tira das vagas quem saiu e da vaga a quem chegou, no time com menos gente
 function distribuir(novo){const s=NET.slots;for(let i=0;i<10;i++)if(novo&&!NET.quer.has(s[i])||s[i]&&!NET.players.some(p=>p.id===s[i]))s[i]='';
@@ -1563,11 +1570,11 @@ function aplicarSlots(ini){const host=souHost();let meu=null;
   if(meu&&meu!==me){me=meu;if(!ini){spawnAt(me,{x:me.x,y:me.y,z:me.z});me.alive=false;me.diedAt=-99;me.respawn=.8;}}return!!meu;}
 function sairPartida(){PREMIO?.zera();CHAO?.zera();NET.fila.length=0;for(const e of ents)largaCorpo(e.mesh);ents.length=0;G=null;NET.mid=0;feeds.length=0;$('hud').style.display='none';$('msg').textContent='';paused=true;trig=ads=false;for(const k in key)key[k]=false;try{document.exitPointerLock();}catch{}$('menu').style.display='grid';principal();$('bResume').style.display='none';salaUI();}
 function vLista(L){arr(L);const sl=arr(L[3]),kd=arr(L[4]);if(!Object.hasOwn(MAPAS_JOGO,L[0])||L[1]!=='tdm'||sl.length!==10||kd.length!==20)throw new Error('lista invalida');
-  for(const s of sl)if(typeof s!=='string'||s.length>200)throw new Error('vaga invalida');for(const v of kd)int(v,0,99999);nNum(L[5],-100,99999);int(L[6],0,9999);int(L[7],0,9999);if(L[8]!==undefined)int(L[8],0,5);}
-function listaRx(mid,L,from){vLista(L);const mapa=L[0],modo=L[1],run=L[2],sl=L[3],kd=L[4],rel=L[5]/10,p0=L[6],p1=L[7],rob=L[8]??5;if(run===1)int(mid,1,2e9);
+  for(const s of sl)if(typeof s!=='string'||s.length>200)throw new Error('vaga invalida');for(const v of kd)int(v,0,99999);nNum(L[5],-100,99999);int(L[6],0,9999);int(L[7],0,9999);if(L[8]!==undefined)int(L[8],0,5);if(L[9]!==undefined)int(L[9],0,1);}
+function listaRx(mid,L,from){vLista(L);const mapa=L[0],modo=L[1],run=L[2],sl=L[3],kd=L[4],rel=L[5]/10,p0=L[6],p1=L[7],rob=L[8]??5,bon=L[9]??1;if(run===1)int(mid,1,2e9);
   const poe=()=>{for(let s=0;s<10;s++){ents[s].k=kd[2*s];ents[s].d=kd[2*s+1];}};
-  if(from!==NET.host){if(!souHost()||G||run!==1||mapa!==MAPA)return;int(mid,1,2e9);NET.rob=rob;for(let i=0;i<10;i++)NET.slots[i]=sl[i];distribuir(false);NET.fresco=false;principal();start(modo,mid);G.clock=rel;G.score[0]=p0;G.score[1]=p1;poe();NET.rSujo=true;if(NET.noLobby){NET.noLobby=false;sair();}return;} // retomada: recarreguei sendo o anfitriao e a partida continua nos outros
-  NET.viuHost=true;NET.mapaH=mapa;NET.rob=rob;if(NET.fora){if(run===1&&mid===NET.fora){for(let i=0;i<10;i++)NET.slots[i]=sl[i];if(sl.indexOf(NET.id)>=0)envia([10,mid]);salaUI();return;}NET.fora=0;}if(run!==1){for(let i=0;i<10;i++)NET.slots[i]=sl[i];if(valendo())sairPartida();else salaUI();confereTime();return;}int(mid,1,2e9);
+  if(from!==NET.host){if(!souHost()||G||run!==1||mapa!==MAPA)return;int(mid,1,2e9);NET.rob=rob;poeBonus(bon);for(let i=0;i<10;i++)NET.slots[i]=sl[i];distribuir(false);NET.fresco=false;principal();start(modo,mid);G.clock=rel;G.score[0]=p0;G.score[1]=p1;poe();NET.rSujo=true;if(NET.noLobby){NET.noLobby=false;sair();}return;} // retomada: recarreguei sendo o anfitriao e a partida continua nos outros
+  NET.viuHost=true;NET.mapaH=mapa;NET.rob=rob;poeBonus(bon);if(NET.fora){if(run===1&&mid===NET.fora){for(let i=0;i<10;i++)NET.slots[i]=sl[i];if(sl.indexOf(NET.id)>=0)envia([10,mid]);salaUI();return;}NET.fora=0;}if(run!==1){for(let i=0;i<10;i++)NET.slots[i]=sl[i];if(valendo())sairPartida();else salaUI();confereTime();return;}int(mid,1,2e9);
   if(G&&mid===NET.mid){for(let i=0;i<10;i++)NET.slots[i]=sl[i];if(!aplicarSlots())pedir();poe();salaUI();confereTime();return;}
   if(sl.indexOf(NET.id)<0){pedir();salaUI();return;}
   if(mapa!==MAPA){if(!NET.indo){NET.indo=true;recarregar(mapa);}return;}
@@ -1623,16 +1630,18 @@ function netTick(){if(!NET.sala)return;const n=performance.now(),host=souHost();
   if(n-NET.t1>=(G.over?1000:84)){NET.t1=n;const e=me,q=NET.fila.shift();if(q){envia(q.d,q.to);q.f?.();}else{envia([1,Math.round(performance.now()),NET.mid,r2(e.x),r2(e.y),r2(e.z),r3(ang(e.yaw)),r3(e.bot?0:pitch),bits(e,!e.corr),e.gun,Math.round(e.hp),oS,oH,oKa.length?oK.concat(oKa):oK]);oKa=oK.slice();oS.length=oH.length=oK.length=0;}}
   if(host&&n-NET.t2>=(G.over&&G.fimEnv?1000:100)){G.fimEnv=G.over;NET.t2=n;const B=[];for(const e of ents)if(e.dono===''&&!e.rem&&!e.fora){const t=e.alive&&e.target?.alive?e.target:null;B.push(e.slot,r2(e.x),r2(e.y),r2(e.z),r3(ang(e.yaw)),t?r3(Math.atan2(t.y-e.y,Math.hypot(t.x-e.x,t.z-e.z))):0,bits(e,!!t),e.gun,Math.round(e.hp));}
     let L=0;if(NET.rSujo||n-NET.rT>1000){NET.rT=n;NET.rSujo=false;L=listaR(G.over?0:1);}const m=[2,Math.round(performance.now()),NET.mid,Math.round(G.clock*10),G.score[0],G.score[1],G.over?1:0,B,bS,bH,bKa.length?bK.concat(bKa):bK,L];if(!envia(m)){m[8]=[];envia(m);}bKa=bK.slice();bS.length=bH.length=bK.length=0;}}
-function recarregar(mapa){try{const u=new URL(location.href);u.searchParams.set('mapa',mapa);u.searchParams.set('rb',NET.rob);if(NET.time>=0)u.searchParams.set('time',NET.time);else u.searchParams.delete('time');u.searchParams.set('q',qPedido);u.searchParams.set('arma',GUNS[armaEscolhida].id);u.searchParams.set('pist',GUNS[pistEscolhida].id);if(TQ.on){u.searchParams.set('sens',TQ.sens);u.searchParams.set('mao',TQ.canhoto?'e':'d');u.searchParams.set('ra',TQ.recAuto?'1':'0');u.searchParams.set('ma',TQ.mirar?'1':'0');}location.replace(u.href);}catch{location.reload();}}
+function recarregar(mapa){try{const u=new URL(location.href);u.searchParams.set('mapa',mapa);u.searchParams.set('rb',NET.rob);u.searchParams.set('bn',NET.bon);u.searchParams.set('ts',NET.solT);if(NET.time>=0)u.searchParams.set('time',NET.time);else u.searchParams.delete('time');u.searchParams.set('q',qPedido);u.searchParams.set('arma',GUNS[armaEscolhida].id);u.searchParams.set('pist',GUNS[pistEscolhida].id);if(TQ.on){u.searchParams.set('sens',TQ.sens);u.searchParams.set('mao',TQ.canhoto?'e':'d');u.searchParams.set('ra',TQ.recAuto?'1':'0');u.searchParams.set('ma',TQ.mirar?'1':'0');}location.replace(u.href);}catch{location.reload();}}
 function salaUI(){if(!NET.ponte)return;$('bSair').hidden=false;$('persT').textContent=NET.players.find(p=>p.id===NET.id)?.boneco?'Você joga com o seu boneco 3D. Para trocar: Concord › Jogos › Meu personagem.':'Quer jogar com um boneco 3D seu? Envie em Concord › Jogos › Meu personagem.';if(!NET.sala)return;const host=souHost(),hn=nomeDe(NET.host)||'o anfitrião',run=!!NET.fora||!!G&&!G.over&&!!NET.mid;$('bResume').style.display=run&&NET.fora&&!(G&&G.over)?'block':'none';if(!$('pausa').hidden&&!$('pEq').hidden&&emJogo())equipes();
-  $('nick').hidden=true;$('sub').textContent='Sala do Concord · '+(NET.rob?`robôs completam até ${NET.rob} por time`:'sem robôs');robosUI();timesUI();$('mapas').hidden=!host;$('bT').hidden=!host;$('bB').hidden=true;$('bT').textContent=run?'Recomeçar: mata-mata em equipe':'Iniciar mata-mata em equipe';
+  $('nick').hidden=true;$('sub').textContent='Sala do Concord · '+(NET.rob?`robôs completam até ${NET.rob} por time`:'sem robôs')+(NET.bon?' · com bônus':' · sem bônus');robosUI();timesUI();$('mapas').hidden=!host;$('bT').hidden=!host;$('bB').hidden=true;$('bT').textContent=run?'Recomeçar: mata-mata em equipe':'Iniciar mata-mata em equipe';
   const h=`<b>Na sala (${NET.players.length})</b>: `+NET.players.map(p=>`<span${p.id===NET.id?' class="eu"':''}>${esc(p.name)}${p.id===NET.host?' (anfitrião)':''}</span>`).join(', ')+'<br>'+(host?run?'Você é o anfitrião. A partida segue enquanto você está no lobby.':'Você é o anfitrião: escolha o mapa e inicie a partida.':run?`Partida em andamento · ${MAPAS_JOGO[MAPA]}`:NET.viuHost?`Aguardando ${esc(hn)} iniciar · mapa: ${MAPAS_JOGO[NET.mapaH]}`:`Aguardando ${esc(hn)}…`);
   $('sala').hidden=false;if($('sala').innerHTML!==h)$('sala').innerHTML=h;}
-function robosUI(){const d=$('robos');d.hidden=NET.sala&&!souHost();d.firstElementChild.textContent=NET.sala?'Completar com robôs':'Jogadores por time';for(const b of d.querySelectorAll('[data-r]')){const n=+b.dataset.r;b.hidden=!n&&!NET.sala;b.setAttribute('aria-pressed',n===(NET.sala?NET.rob:NET.rob||5));}if(!NET.sala)$('sub').textContent=`${NET.rob||5} contra ${NET.rob||5} com robôs`;}
-function timesUI(){const d=$('times'),i=NET.slots.indexOf(NET.id),meu=i<0?-1:i<5?0:1;d.hidden=false;for(const b of d.children){const k=+b.dataset.t;let h;
+function robosUI(){const d=$('robos');d.hidden=NET.sala&&!souHost();d.firstElementChild.textContent=NET.sala?'Completar com robôs':'Jogadores por time';for(const b of d.querySelectorAll('[data-r]')){const n=+b.dataset.r;b.hidden=!n&&!NET.sala;b.setAttribute('aria-pressed',n===(NET.sala?NET.rob:NET.rob||5));}if(!NET.sala)$('sub').textContent=`${NET.rob||5} contra ${NET.rob||5} com robôs`;const o=$('bonus');o.hidden=d.hidden;for(const b of o.querySelectorAll('[data-b]'))b.setAttribute('aria-pressed',+b.dataset.b===NET.bon);if(!NET.sala)timesSolo();}
+function timesSolo(){const d=$('times');d.hidden=false;for(const b of d.children){const k=+b.dataset.t;b.hidden=k<0;b.disabled=false;b._h='';if(k<0)continue;b.innerHTML=`<b class="t${k}">${TEAM[k]}</b><small>${k?'Terroristas: no modo bomba, plantam':'Policiais: no modo bomba, desarmam'}</small>`;b.setAttribute('aria-pressed',k===NET.solT);}} // sozinho: o time vale para a proxima partida
+function timesUI(){const d=$('times'),i=NET.slots.indexOf(NET.id),meu=i<0?-1:i<5?0:1;d.hidden=false;for(const b of d.children){const k=+b.dataset.t;let h;b.hidden=false;
   if(k<0)h=NET.time<0?'Time automático':'Voltar ao time automático';else{const ids=NET.slots.slice(k*5,k*5+5).filter(x=>x&&nomeDe(x)),r=Math.max(0,NET.rob-ids.length),l=ids.map(x=>x===NET.id?'<u>você</u>':esc(nomeDe(x)));if(r)l.push(r===1?'1 robô':r+' robôs');b.disabled=k!==meu&&gente(k)>4;h=`<b class="t${k}">${TEAM[k]}${b.disabled?' (cheio)':''}</b><small>${l.join(', ')||'ninguém ainda'}</small>`;}
   b.setAttribute('aria-pressed',k<0?NET.time<0:k===meu);if(b._h!==h){b._h=h;b.innerHTML=h;}}}
-for(const b of $('times').children)b.onclick=()=>pedeTime(+b.dataset.t);
+for(const b of $('times').children)b.onclick=()=>{if(NET.sala)return pedeTime(+b.dataset.t);NET.solT=+b.dataset.t;gravar('ldf_ts',NET.solT);robosUI();};
+for(const b of $('bonus').querySelectorAll('[data-b]'))b.onclick=()=>mudaBonus(+b.dataset.b);
 for(const b of $('robos').querySelectorAll('[data-r]'))b.onclick=()=>mudaRobos(+b.dataset.r);
 robosUI();
 function ponteMsg(ev){if(ev.source!==window.parent)return;const m=ev.data;if(!m||m.concord!==1)return;try{
@@ -1758,7 +1767,7 @@ import('./assets/jogo/chao.js').then(m=>{CHAO=m.criarChao({scene,GUNS,ents,boxes
   troca(g){if(ehPist(g))me.pist=g;else me.arma=g;carregarArma(g);armar(me);me.use=0;trocar(g);if(ac)TIROS[GUNS[g].id]??=montarTiro(GUNS[g]);},
   som(){if(ac)tocar3D(efeito('bip'),.25,me.x,me.y+1,me.z,SO.bip,1,0,.6);},baque(x,y,z){if(ac)tocar3D(efeito('imp_metal'),.35,x,y,z,SO.imp,1,0,.55);}});}).catch(e=>console.error(e));
 import('./assets/jogo/recompensas.js').then(m=>{PREMIO=m.criarRecompensas({$,scene,cam,cv,boxes,rayBox,nasce,tracer,COR,luzEm,ZONE,HOT,gunView,render3D:()=>render3D(),ents,esc,cel:CEL,dizer:say,TIMES:TEAM,
-  get me(){return me},get time(){return time},get yaw(){return yaw},get mid(){return NET.mid},get jogando(){return !!G&&!G.over&&!!me},get pausa(){return paused},get toque(){return TQ.on},get ac(){return ac},get saida(){if(ac)audioInit();return geral},
+  get me(){return me},get time(){return time},get yaw(){return yaw},get mid(){return NET.mid},get jogando(){return !!G&&!G.over&&!!me},get vale(){return !!NET.bon},get precisao(){return GUNS[me.gun].cls==='prec'},get pausa(){return paused},get toque(){return TQ.on},get ac(){return ac},get saida(){if(ac)audioInit();return geral},
   solta(){trig=ads=false;if(TQ.on)tqSolta();},treme(v){if(v>0)soco.v=clamp(soco.v+(R()<.5?-1:1)*v*2.4,-3,3);},
   envia(d){if(NET.sala)avulsa(d);},bonus(){if(ac)tocar3D(efeito('cabeca'),.6,me.x,me.y+1.5,me.z,SO.bip,1,.12,.7);},
   explosaoSom(x,y,z){tocar3D(efeito('explosao'),1.5,x,y,z,SO.expl);},
