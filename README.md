@@ -23,7 +23,7 @@ cd app && npm install && npm run dev
 
 A seção **Jogos** roda páginas de jogo dentro do Concord, cada uma isolada em um quadro (`iframe` com `sandbox`), sem acesso à conta de quem joga.
 
-- `games/` guarda os jogos que vêm com o Concord (hoje, o Linha de Fogo). No deploy, `server/scripts/copy-games.mjs` copia a pasta para `server/public/games` e grava os cabeçalhos de isolamento.
+- `games/` guarda os jogos que vêm com o Concord (hoje, o Bala City, na pasta `linha-de-fogo`, nome antigo dele, e a Sinuca do Boteco, na pasta `sinuca`). No deploy, `server/scripts/copy-games.mjs` copia a pasta para `server/public/games` e grava os cabeçalhos de isolamento.
 - Qualquer pessoa pode enviar um jogo (`.zip` com `index.html`, ou só uma página `.html`; até 60 MB). Os arquivos ficam no banco do servidor e saem em `/api/game/<id>/...`.
 - Quem está na mesma sala de voz e abre o mesmo jogo cai na mesma partida. O servidor só repassa as mensagens entre os jogadores (`game.msg`, até 45 por segundo e 2000 caracteres cada); o jogo decide o que fazer com elas.
 - A página conversa com o aplicativo por `postMessage`; o contrato está no começo de `app/src/renderer/src/Games.tsx` e no painel "Como fazer um jogo funcionar em grupo" da própria seção.

@@ -1,4 +1,4 @@
-/* Soldados do Linha de Fogo: malha organica com esqueleto, 3 niveis de detalhe, animacao por formula. Feito para three r160 (WebGL2).
+/* Soldados do Bala City: malha organica com esqueleto, 3 niveis de detalhe, animacao por formula. Feito para three r160 (WebGL2).
 
    const F = await criarFabrica(THREE, {
      url:'assets/soldados.bin',          // gerado por sol/gerar.mjs (formas em sol/pecas.mjs)
@@ -101,9 +101,13 @@ export async function criarFabrica(T,o={}){
   const mg=new Uint8Array(buf,0,2);if(mg[0]===31&&mg[1]===139)buf=await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
   const dv=new DataView(buf),nj=dv.getUint32(0,true),cab=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,4,nj))),B0=4+nj,RIG=cab.rig;
   const GEO={},esfera=new T.Sphere(new T.Vector3(0,.9,0),2),caixa=new T.Box3(new T.Vector3(-1,0,-1),new T.Vector3(1,2,1));
+  // cor do time: o arquivo traz as fardas em agua e em couro; aqui viram azul (0 a 2) e vermelho (3 a 5). Pele, pelo e olho ficam. aCor guarda a raiz da cor
+  const corT=new T.Color(),hsl={};function tingir(s,c,m){const ver=s>2;for(let i=0;i<c.length;i+=4){if(m[i]===2||m[i]===6||m[i]===7)continue;corT.setRGB((c[i]/255)**2,(c[i+1]/255)**2,(c[i+2]/255)**2,T.LinearSRGBColorSpace).getHSL(hsl,T.SRGBColorSpace);
+      if(m[i+3]&1)corT.setStyle(ver?'#c8302a':'#2f7de0');else if(hsl.s<.05||(ver?hsl.h>.16&&hsl.h<.92:hsl.h<.38||hsl.h>.68))continue;else if(ver)corT.setHSL(.008,Math.min(1,hsl.s*(m[i]===3?.8:.92)),hsl.l*.74,T.SRGBColorSpace);else corT.setHSL(.597,Math.min(1,hsl.s*1.3+.02),hsl.l*.84,T.SRGBColorSpace);
+      c[i]=Math.round(Math.sqrt(corT.r)*255);c[i+1]=Math.round(Math.sqrt(corT.g)*255);c[i+2]=Math.round(Math.sqrt(corT.b)*255);}return c;}
   function geo(s,l){return GEO[s*3+l]??=(()=>{const c=cab.soldados[s][l],n=c.nv,P=new Float32Array(n*3),No=new Int8Array(n*4),U=new Float32Array(n*2),blo=k=>{const r=new Uint8Array(n*4);for(let i=0;i<n;i++){const a=B0+c.v+i*32+k;r[i*4]=dv.getUint8(a);r[i*4+1]=dv.getUint8(a+1);r[i*4+2]=dv.getUint8(a+2);r[i*4+3]=dv.getUint8(a+3);}return r;};
     for(let i=0;i<n;i++){const a=B0+c.v+i*32;for(let k=0;k<3;k++){P[i*3+k]=dv.getUint16(a+k*2,true)*cab.q.esc+cab.q.min[k];No[i*4+k]=dv.getInt8(a+8+k);}U[i*2]=dv.getInt16(a+12,true)*cab.uv;U[i*2+1]=dv.getInt16(a+14,true)*cab.uv;}
-    const g=new T.BufferGeometry(),A=(m,v,q,z)=>g.setAttribute(m,new T.BufferAttribute(v,q,z));A('position',P,3);A('normal',No,4,true);A('uv',U,2);A('aCor',blo(16),4,true);A('aMat',blo(20),4,false);A('skinIndex',blo(24),4,false);A('skinWeight',blo(28),4,true);g.setIndex(new T.BufferAttribute(new Uint16Array(buf.slice(B0+c.i,B0+c.i+c.ni*2)),1));g.boundingSphere=esfera;g.boundingBox=caixa;return g;})();}
+    const g=new T.BufferGeometry(),A=(m,v,q,z)=>g.setAttribute(m,new T.BufferAttribute(v,q,z));A('position',P,3);A('normal',No,4,true);A('uv',U,2);const mt=blo(20);A('aCor',tingir(s,blo(16),mt),4,true);A('aMat',mt,4,false);A('skinIndex',blo(24),4,false);A('skinWeight',blo(28),4,true);g.setIndex(new T.BufferAttribute(new Uint16Array(buf.slice(B0+c.i,B0+c.i+c.ni*2)),1));g.boundingSphere=esfera;g.boundingBox=caixa;return g;})();}
   // o segundo soldado igual do mesmo time troca o tom da pele, do cabelo e da roupa: mesma malha, so outra cor por vertice
   const TOM={};function geoTom(s,l,tom){if(!tom)return geo(s,l);return TOM[s*3+l]??=(()=>{const b=geo(s,l),g=new T.BufferGeometry(),a=b.attributes.aCor.array,m=b.attributes.aMat.array,c=new Uint8Array(a);for(const k in b.attributes)g.setAttribute(k,b.attributes[k]);const pl=[.80,1.24,.74,1.16,.78,1.34][s];
     for(let i=0;i<c.length;i+=4){if(m[i+3]&1)continue;const f=m[i]===2?[pl,pl*(pl<1?.97:1.01),pl*(pl<1?.95:1.02)]:m[i]===7?[1.75,1.55,1.35]:m[i+1]?[.90,.93,.95]:m[i]===6?[1,1,1]:[1.10,1.05,.98];for(let k=0;k<3;k++)c[i+k]=Math.min(255,a[i+k]*f[k]);}
@@ -133,7 +137,7 @@ export async function criarFabrica(T,o={}){
   function animar(b,e,dt,ctx){const r=b.r,O=b.ossos,time=ctx.time,eu=!!ctx.eu,viv=e.alive,sy=Math.sin(e.yaw),cy=Math.cos(e.yaw),k=1-Math.exp(-dt*11),kr=1-Math.exp(-dt*16),mo=MODELO[b.arma]||PADRAO,pist=!!mo.pistola;
     const vx=viv?e.vx:0,vz=viv?e.vz:0,sp0=Math.hypot(vx,vz);r.sp+=(sp0-r.sp)*kr;const sp=r.sp;
     if(sp0>.25){const fx=vx/sp0,fz=vz/sp0;r.dx+=(fx*cy-fz*sy-r.dx)*kr;r.dz+=(-(fx*sy+fz*cy)-r.dz)*kr;}
-    r.mv+=((sp0>.25?1:0)-r.mv)*(1-Math.exp(-dt*9));const mv=r.mv,cor=ss(2.6,5,sp)*mv,fr=Math.max(0,r.dz); // cor: quanto e corrida
+    r.mv+=((sp0>.25?1:0)-r.mv)*(1-Math.exp(-dt*9));r.de=(r.de||0)+((viv&&e.crouch&&sp0>5.4?1:0)-(r.de||0))*(1-Math.exp(-dt*(r.de>.5&&sp0>4?6:14)));const de=r.de,mv=r.mv*(1-de),cor=ss(2.6,5,sp)*mv,fr=Math.max(0,r.dz); // cor: quanto e corrida; de: escorregando (agachado e rapido): sentado para tras, perna esquerda esticada, direita dobrada
     // passada: o pe de apoio recua em linha reta na velocidade do corpo; por isso nao desliza
     const agm=(e.ag||0)*mv,f=(.80+.16*sp)*(1+.14*(1-cor))*(1+.30*agm),duty=sp>.05?clamp(mix(.66,.80,cor)*(1-.36*agm)*f/sp,.2,.62):.62,L=sp*duty/f; // andando a passada e mais curta; agachado, mais ainda
     if(sp0>.25)r.ph=(r.ph+f*dt)%1;const ph=r.ph,w2=Math.PI*2;
@@ -147,10 +151,10 @@ export async function criarFabrica(T,o={}){
     // raiz
     const alt=tras?b.costas:b.frente;b.raiz.position.set(e.x,e.y+cai*alt+Math.abs(qk)*.045,e.z);b.raiz.rotation.set(r.fall*(1.5708*cai-qk*.03),e.yaw+r.lado*.45*cai+(r.fim-1)*.22*cai,-r.lado*.10*cai); // alt: quanto as costas ou o peito ficam acima do eixo; cada malha tem o seu
     // quadril e tronco, no espaco da raiz
-    const s1=Math.sin(ph*w2),c1=Math.cos(ph*w2),c2=Math.cos(ph*w2*2),baixo=ss(0,-.7,pit),desce=(.028+.018*aim)*(1-baixo)-.022*ag*baixo+mv*(.032+.004*cor)+(.535-.055*agm)*ag*v+kn*.36*(1-cai)+.02*cai;
+    const s1=Math.sin(ph*w2),c1=Math.cos(ph*w2),c2=Math.cos(ph*w2*2),baixo=ss(0,-.7,pit),desce=(.028+.018*aim)*(1-baixo)-.022*ag*baixo+mv*(.032+.004*cor)+(.535-.055*agm)*ag*v+kn*.36*(1-cai)+.02*cai+.15*de*ag;
     let hy=Math.atan2(r.dx,Math.abs(r.dz)+.15)*(r.dz<-.1?-1:1);hy=-clamp(hy,-.75,.75)*mv*.85;const parado=(1-mv)*v;
     eul(QH,-.04*mv-.10*ag*v+(kn*(tras?.15:-.25)*(1-cai)),hy+(-.16-.10*aim)*parado+c1*.10*mv,(s1*.035)*mv+.030*parado*(1-aim)*(1-ag)*r.pe);
-    const lean=(-.045-.05*aim)*v-(.05+.24*cor)*fr*mv*(1-aim*.35)+.05*mv*Math.max(0,-r.dz)-(.20+.22*agm)*ag*v+pit*(pit<0?.24:.38)-pf*fl*.22+rk*.035+br*.010+kn*(tras?.22:-.50)*(1-cai)+cai*(tras?-b.pacote:-.03);
+    const lean=(-.045-.05*aim)*v-(.05+.24*cor)*fr*mv*(1-aim*.35)+.05*mv*Math.max(0,-r.dz)-(.20+.22*agm)*ag*v+pit*(pit<0?.24:.38)-pf*fl*.22+rk*.035+br*.010+kn*(tras?.22:-.50)*(1-cai)+cai*(tras?-b.pacote:-.03)+.62*de;
     const ty=-(.30+(pist?-.22:0))*aim*v-.10*(1-aim)*v-c1*(.11+.12*cor)*mv+px*fl*.32,tz=-r.dx*.07*mv-s1*.02*mv-.030*parado*(1-aim)*r.pe+cai*.12*r.lado;eul(QT,lean,ty,tz);
     PH.set(s1*.022*mv+.018*r.pe*parado*(1-aim)*(1-ag),.92-desce-c2*(.012+.022*cor)*mv,-pf*fl*.04);
     // cabeca: olha para a frente; o quadril cede para ela ficar sobre o eixo, dentro da caixa de acerto
@@ -163,9 +167,10 @@ export async function criarFabrica(T,o={}){
     for(let i=0;i<2;i++){const x=i?1:-1,h=i?11:8,u=(ph+i*.5)%1;let s,li=0,pi=0;if(u<duty){const q=u/duty;s=.5-q;pi=ss(.22,0,q)*.30-ss(.55,1,q)*(.55+.35*cor);}else{const q=(u-duty)/(1-duty),m=-(1-duty)/duty,q2=q*q,q3=q2*q;s=(2*q3-3*q2+1)*-.5+(q3-2*q2+q)*m+(3*q2-2*q3)*.5+(q3-q2)*m;li=Math.sin(Math.PI*q)**1.3*(.055+.055*Math.min(sp,2.5)/2.5+.16*cor)*(1-.45*agm);pi=mix(-(.55+.35*cor),.30,ss(.15,.95,q));}
       pi*=.35+.65*fr;const gira=r.gi*Math.max(0,Math.sin((ph+i*.5)*w2))*.05*(1-mv);
       // apoio parado: base aberta, pe esquerdo a frente ao mirar; agachado, joelho direito no chao e pe esquerdo plano
-      const joe=ag*i*(1-mv)*v,ax=x*(.105+.030*aim+.012+.012*r.va)+(i?.02:-.02)*ag,az=(i?.07:-.07)*(1+1.1*aim)*(aim>.5||r.pe>0?1:mix(-.8,1,aim*2))+(i?0:-.20)*ag;
+      const joe=ag*i*(1-mv)*v*(1-de),ax=x*(.105+.030*aim+.012+.012*r.va)+(i?.02:-.02)*ag,az=(i?.07:-.07)*(1+1.1*aim)*(aim>.5||r.pe>0?1:mix(-.8,1,aim*2))+(i?0:-.20)*ag;
       _t.set(mix(ax,x*(.085-.02*cor)+r.dx*s*L,mv),li*mv+gira,mix(az,-r.dz*s*L-.03*agm,mv));let fp=mix(-joe*.62,pi*Math.min(1,sp/1.6),mv),fy=mix(-x*(.16+.10*aim)*(1-joe*.8)-.10*aim,hy*.9-x*.07,mv);
       if(cai>0){fp=mix(fp,FIM[tras?0:1][r.fim][i][3],cai);fy=mix(fy,-x*FIM[tras?0:1][r.fim][i][4],cai);}
+      if(de>.01){_t.lerp(_u.set(x*.10,i?.03:.05,i?-.30:-.80),de);fp=mix(fp,i?-.15:.55,de);}
       // giro em torno da ponta (calcanhar subindo) ou do calcanhar (ponta subindo)
       eul(QP,fp,fy,0);const pz=fp<0?-.115:.055;_a.set(0,0,pz).applyAxisAngle(EY,fy);_a.add(_t);_c.set(0,.06,-pz).applyQuaternion(QP).add(_a);if(fp<0)_c.y-=Math.sin(fp)*.062*(1-cai);
       const S=_s.set(x*.1,-.04,0),H=_w.copy(S).applyQuaternion(QH).add(PH);
