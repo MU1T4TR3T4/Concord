@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
 import { hashPassword, inviteCode, randomHex, safeEqual, sha256Hex } from './auth';
-import { cleanEmail, emailKey, mailOn, maskEmail, sendMail, sixDigits } from './mail';
+import { cleanEmail, emailKey, ipKey, mailOn, maskEmail, sendMail, sixDigits } from './mail';
 import { ROOM_MAX_PLAYERS, type RoomStatus } from './room';
 import { gameCsp, gameMime, serveRows, type GameReport } from './store';
 import { conferirMapa, type Ficha } from '../../games/concord/mapa.js';
@@ -74,8 +74,14 @@ const TERMS_VERSION = '2026-12-31';
 /** Código de e-mail: vale 15 minutos e aceita poucas tentativas. */
 const MAIL_CODE_MS = 900_000;
 const MAIL_TRIES = 5;
-/** Teto de e-mails por dia: segura gasto e abuso, mesmo que os outros limites falhem. */
-const MAIL_PER_DAY = 600;
+/**
+ * Teto de e-mails por dia: segura gasto e abuso, mesmo que os outros limites falhem. A troca de senha tem a parte dela:
+ * uma enxurrada de cadastros não impede ninguém de recuperar a conta.
+ */
+const MAIL_PER_DAY = { conta: 400, senha: 200 };
+/** E-mails que um mesmo lugar (endereço de internet) ou uma mesma conta pode causar. */
+const MAIL_PER_PLACE = { hour: 20, day: 60 };
+const MAIL_PER_USER = { hour: 5, day: 10 };
 /** Letras do código de recuperação: sem 0/O e 1/I, para não confundir ao copiar. */
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -97,6 +103,8 @@ const MAX_GAMES_PER_USER = 8;
 const ROOM_VIS = ['aberto', 'amigos', 'privado'];
 const MAX_ROOMS = 300;
 const MAX_ROOMS_PER_USER = 3;
+/** Entradas (jogar agora, entrar, criar) por pessoa. Folgado para quem troca muito e para quem perde a conexão. */
+const ROOM_ENTRIES = { max: 30, ms: 300_000 };
 /** Capa e fotos (imagens) e vídeo da página do jogo. */
 const MAX_GAME_IMAGE_BYTES = 1_500_000;
 const MAX_GAME_VIDEO_BYTES = 15 * 1024 * 1024;
@@ -211,6 +219,8 @@ export class Hub extends DurableObject<Env> {
   private lastSound = new Map<string, number>();
   /** Último "chamar a atenção" de cada pessoa, para ninguém ficar tremendo a tela dos outros sem parar. */
   private lastNudge = new Map<string, number>();
+  /** Entradas em servidores de jogo de cada pessoa na janela atual. */
+  private roomRate = new Map<string, { t: number; n: number }>();
   /** Mensagens de texto de cada pessoa na janela atual. */
   private msgRate = new Map<string, { t: number; n: number }>();
   /** Mensagens de jogo de cada pessoa no segundo atual. */
@@ -334,6 +344,7 @@ export class Hub extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS rooms (
         id TEXT PRIMARY KEY, game_id TEXT NOT NULL, ver INTEGER NOT NULL, name TEXT NOT NULL, owner_id TEXT NOT NULL,
         vis TEXT NOT NULL, code TEXT NOT NULL, max INTEGER NOT NULL, players TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS room_last (user_id TEXT PRIMARY KEY, room_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS hub_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS blocks (blocker TEXT NOT NULL, blocked TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (blocker, blocked));
       CREATE TABLE IF NOT EXISTS reports (
@@ -427,9 +438,9 @@ export class Hub extends DurableObject<Env> {
       if (url.pathname === '/api/boneco') return json(await this.uploadBoneco(req, url));
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
       const body = await readJson(req);
-      const ip = req.headers.get('CF-Connecting-IP') ?? 'local';
+      const ip = ipKey(req.headers.get('CF-Connecting-IP') ?? 'local');
       if (url.pathname === '/api/register/confirm') return json(await this.confirmRegister(body, ip));
-      if (url.pathname === '/api/register/resend') return json(await this.resendRegister(body));
+      if (url.pathname === '/api/register/resend') return json(await this.resendRegister(body, ip));
       if (url.pathname === '/api/recover/email') return json(await this.forgot(body, ip));
       if (url.pathname === '/api/recover/email/confirm') return json(await this.recoverByEmail(body, ip));
       if (url.pathname === '/api/register') return json(await this.register(body, ip));
@@ -1340,22 +1351,40 @@ export class Hub extends DurableObject<Env> {
     return this.one('SELECT * FROM rooms WHERE id = ?', id)!;
   }
 
+  private limitRooms(uid: string): void {
+    const now = Date.now();
+    const r = this.roomRate.get(uid);
+    if (!r || now - r.t >= ROOM_ENTRIES.ms) this.roomRate.set(uid, { t: now, n: 1 });
+    else if (++r.n > ROOM_ENTRIES.max) throw new Fail('Você trocou de servidor muitas vezes. Espere uns minutos.');
+  }
+
   /** Reserva a vaga e devolve o bilhete. A pessoa joga em um servidor por vez: sai dos outros. */
-  private async enterRoom(uid: string, r: Row): Promise<{ erro: string } | Record<string, unknown>> {
+  private async enterRoom(uid: string, att: Att, r: Row): Promise<{ erro: string } | Record<string, unknown>> {
     const u = this.user(uid)!;
     const res = await this.room(String(r.id)).admit({ id: uid, name: u.displayName, ...(u.boneco ? { boneco: u.boneco } : {}) });
     if ('erro' in res) return res;
-    for (const o of this.all('SELECT id, players FROM rooms WHERE id != ?', r.id)) {
-      if (this.roomPlayers(o).includes(uid)) this.leaveRooms(uid, 'Você entrou em outro servidor', String(o.id));
+    // Sai dos outros, inclusive de um em que só pegou o bilhete: ninguém guarda vaga em vários.
+    const others = this.roomsOf(uid).filter((id) => id !== r.id);
+    this.sql.exec('INSERT OR REPLACE INTO room_last (user_id, room_id) VALUES (?,?)', uid, r.id);
+    for (const id of others) this.leaveRooms(uid, 'Você entrou em outro servidor', id);
+    // Enquanto a sala respondia, a conta pode ter sido suspensa ou a sessão encerrada.
+    if (this.accountBlock(uid) || (att.th && !this.one('SELECT 1 AS x FROM sessions WHERE token_hash = ?', att.th))) {
+      this.leaveRooms(uid, 'Sessão encerrada');
+      throw new Fail('Sessão encerrada');
     }
     return { room: this.roomObj(uid, r), bilhete: res.bilhete };
   }
 
+  /** Servidores em que a pessoa está jogando ou para onde pegou o último bilhete. */
+  private roomsOf(uid: string): string[] {
+    const last = this.one('SELECT room_id FROM room_last WHERE user_id = ?', uid)?.room_id;
+    return this.all('SELECT id, players FROM rooms').filter((r) => r.id === last || this.roomPlayers(r).includes(uid)).map((r) => String(r.id));
+  }
+
   /** Tira a pessoa das partidas em servidores (de todas, ou só de uma). */
   private leaveRooms(uid: string, reason: string, only?: string): void {
-    for (const r of this.all('SELECT id FROM rooms')) {
-      if (only && r.id !== only) continue;
-      this.ctx.waitUntil(this.room(String(r.id)).remove(uid, reason).catch((e) => console.error('sair do servidor', e)));
+    for (const id of only ? [only] : this.roomsOf(uid)) {
+      this.ctx.waitUntil(this.room(id).remove(uid, reason).catch((e) => console.error('sair do servidor', e)));
     }
   }
 
@@ -1415,7 +1444,7 @@ export class Hub extends DurableObject<Env> {
 
     if (this.one('SELECT id FROM users WHERE username = ?', username)) throw new Fail('Esse usuário já existe');
 
-    if (mailOn(this.env) && !isOwner) return this.startRegister({ username, displayName, password }, body.email);
+    if (mailOn(this.env) && !isOwner) return this.startRegister({ username, displayName, password }, body.email, ip);
 
     const id = crypto.randomUUID();
     const salt = randomHex(16);
@@ -1445,13 +1474,26 @@ export class Hub extends DurableObject<Env> {
     return sha256Hex(`mail:${scope}:${String(code ?? '').replace(/\D/g, '')}`);
   }
 
-  /** Cada caixa de entrada recebe no máximo 5 e-mails por hora e 10 por dia, venha o pedido de onde vier. */
-  private async mail(to: string, subject: string, lines: string[], code?: string): Promise<void> {
-    const k = emailKey(to);
-    if (this.tooMany(`mail:h:${k}`, 5, 3_600_000) || this.tooMany(`mail:d:${k}`, 10, 86_400_000)) {
-      throw new Fail('Já mandamos vários e-mails para esse endereço. Veja também a caixa de spam ou espere 1 hora.');
+  /** Quem está causando e-mails: um lugar (`ip:…`) ou uma conta (`u:…`). Sem isto, um só gastaria o teto do dia de todos. */
+  private limitMailBy(who: string, max: { hour: number; day: number }): void {
+    if (this.tooMany(`mailby:h:${who}`, max.hour, 3_600_000) || this.tooMany(`mailby:d:${who}`, max.day, 86_400_000)) {
+      throw new Fail('Muitos pedidos de e-mail. Espere um pouco e tente de novo.');
     }
-    if (this.tooMany('mail:total', MAIL_PER_DAY, 86_400_000)) throw new Fail('Muitos pedidos hoje. Tente de novo amanhã.');
+  }
+
+  /**
+   * Cada caixa de entrada recebe no máximo 5 e-mails por hora e 10 por dia de cada tipo, venha o pedido de onde vier.
+   * `conta` e `senha` têm contas separadas: o limite de uma rota não conta, na outra, se o e-mail tem cadastro.
+   * `aviso` (o e-mail da conta mudou) sempre sai: senão bastaria gastar o limite antes para o dono não ficar sabendo.
+   */
+  private async mail(kind: 'conta' | 'senha' | 'aviso', to: string, subject: string, lines: string[], code?: string): Promise<void> {
+    if (kind !== 'aviso') {
+      const k = `${kind}:${emailKey(to)}`;
+      if (this.tooMany(`mail:h:${k}`, 5, 3_600_000) || this.tooMany(`mail:d:${k}`, 10, 86_400_000)) {
+        throw new Fail('Já mandamos vários e-mails para esse endereço. Veja também a caixa de spam ou espere 1 hora.');
+      }
+      if (this.tooMany(`mail:total:${kind}`, MAIL_PER_DAY[kind], 86_400_000)) throw new Fail('Muitos pedidos hoje. Tente de novo amanhã.');
+    }
     try {
       await sendMail(this.env, to, subject, lines, code);
     } catch (e) {
@@ -1460,9 +1502,10 @@ export class Hub extends DurableObject<Env> {
     }
   }
 
-  private async startRegister(u: { username: string; displayName: string; password: string }, rawEmail: unknown) {
+  private async startRegister(u: { username: string; displayName: string; password: string }, rawEmail: unknown, ip: string) {
     const email = cleanEmail(rawEmail);
     if (!email) throw new Fail('Escreva um e-mail válido');
+    this.limitMailBy(`ip:${ip}`, MAIL_PER_PLACE);
     this.sql.exec('DELETE FROM pending_users WHERE expires < ?', Date.now() - 3_600_000);
     const id = crypto.randomUUID();
     const code = sixDigits();
@@ -1479,14 +1522,15 @@ export class Hub extends DurableObject<Env> {
   private registerMail(email: string, code: string): Promise<void> {
     const taken = this.userByEmail(email);
     return taken
-      ? this.mail(email, 'Você já tem conta no Concord', [`Alguém tentou criar uma conta com este e-mail, mas ele já é da conta @${taken.username}.`, 'Se foi você, entre com ela ou use "Esqueci a senha".'])
-      : this.mail(email, 'Seu código do Concord', ['Use este código para terminar de criar a sua conta:', 'Ele vale por 15 minutos.'], code);
+      ? this.mail('conta', email, 'Você já tem conta no Concord', [`Alguém tentou criar uma conta com este e-mail, mas ele já é da conta @${taken.username}.`, 'Se foi você, entre com ela ou use "Esqueci a senha".'])
+      : this.mail('conta', email, 'Seu código do Concord', ['Use este código para terminar de criar a sua conta:', 'Ele vale por 15 minutos.'], code);
   }
 
-  private async resendRegister(body: Record<string, unknown>) {
+  private async resendRegister(body: Record<string, unknown>, ip: string) {
     const p = this.one('SELECT * FROM pending_users WHERE id = ?', String(body.id ?? ''));
     if (!p) throw new Fail('Esse cadastro venceu. Comece de novo.');
     if (this.tooMany(`resend:${p.id}`, 1, 60_000)) throw new Fail('Espere 1 minuto para pedir outro código.');
+    this.limitMailBy(`ip:${ip}`, MAIL_PER_PLACE);
     const code = sixDigits();
     const hash = await this.codeHash(String(p.id), code);
     await this.registerMail(String(p.email), code);
@@ -1521,15 +1565,19 @@ export class Hub extends DurableObject<Env> {
     if (this.tooMany(`forgot:${ip}`, 10, 3_600_000)) throw new Fail('Muitos pedidos. Espere 1 hora.');
     const email = cleanEmail(body.email);
     if (!email) throw new Fail('Escreva um e-mail válido');
+    // Um lugar sozinho não gasta os e-mails do dia de alguém. Conta antes de olhar se a conta existe.
+    if (this.tooMany(`forgot:${ip}:${emailKey(email)}`, 4, 86_400_000)) throw new Fail('Você já pediu vários códigos para esse e-mail. Use o último que chegou ou tente amanhã.');
     const u = this.userByEmail(email);
-    if (u && !this.accountBlock(String(u.id))) this.ctx.waitUntil(this.sendUserCode(String(u.id), 'senha', String(u.email)).catch(() => undefined));
+    // Pediu de novo logo depois: o código que já foi continua valendo.
+    const recent = u && this.one("SELECT 1 AS x FROM email_codes WHERE user_id = ? AND kind = 'senha' AND tries < ? AND expires > ?", u.id, MAIL_TRIES, Date.now() + MAIL_CODE_MS - 120_000);
+    if (u && !recent && !this.accountBlock(String(u.id))) this.ctx.waitUntil(this.sendUserCode(String(u.id), 'senha', String(u.email)).catch(() => undefined));
     return { ok: true };
   }
 
   private async sendUserCode(uid: string, kind: 'senha' | 'email', email: string): Promise<void> {
     const code = sixDigits();
     const hash = await this.codeHash(`${uid}:${kind}`, code);
-    await this.mail(email, 'Seu código do Concord', [kind === 'senha' ? 'Use este código para trocar a senha da sua conta:' : 'Use este código para confirmar o e-mail da sua conta:', 'Ele vale por 15 minutos.'], code);
+    await this.mail(kind === 'senha' ? 'senha' : 'conta', email, 'Seu código do Concord', [kind === 'senha' ? 'Use este código para trocar a senha da sua conta:' : 'Use este código para confirmar o e-mail da sua conta:', 'Ele vale por 15 minutos.'], code);
     this.sql.exec('INSERT OR REPLACE INTO email_codes (user_id, kind, email, code_hash, tries, expires) VALUES (?,?,?,?,0,?)', uid, kind, email, hash, Date.now() + MAIL_CODE_MS);
   }
 
@@ -1550,7 +1598,9 @@ export class Hub extends DurableObject<Env> {
     if (password.length < 6 || password.length > 100) throw new Fail('A senha nova deve ter pelo menos 6 caracteres');
     const email = cleanEmail(body.email);
     const u = email ? this.userByEmail(email) : null;
-    if (!u || !(await this.takeUserCode(String(u.id), 'senha', body.codigo))) throw new Fail('Código errado ou vencido. Confira no e-mail ou peça outro.');
+    const sentTo = u ? await this.takeUserCode(String(u.id), 'senha', body.codigo) : null;
+    // O código só vale se foi para o e-mail que a conta tem agora (e não para um que acabou de ser trocado).
+    if (!u || !sentTo || this.one('SELECT email_key FROM users WHERE id = ?', u.id)?.email_key !== emailKey(sentTo)) throw new Fail('Código errado ou vencido. Confira no e-mail ou peça outro.');
     const id = String(u.id);
     const blocked = this.accountBlock(id);
     if (blocked) throw new Fail(blocked);
@@ -1566,6 +1616,8 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', id);
     this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', id);
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', id);
+    // A partida tem conexão própria: cai mesmo que a do Hub já tenha sido fechada.
+    this.leaveRooms(id, 'Sua senha foi trocada. Entre de novo.');
     for (const sk of this.sockets()) if (sk.att.uid === id) this.closeSocket(sk.ws, 'Sua senha foi trocada. Entre de novo.');
   }
 
@@ -1594,8 +1646,11 @@ export class Hub extends DurableObject<Env> {
     if (blocked) throw new Fail(blocked);
     // Código usado não vale de novo. O de recuperação cai junto, mesmo quando a troca foi com o código do admin.
     await this.resetPassword(id, password);
+    // Quem soube a senha pode ter posto o próprio e-mail na conta, e voltaria por ele. A pessoa cadastra o dela de novo.
+    const emailApagado = Boolean(this.one('SELECT email FROM users WHERE id = ?', id)?.email);
+    this.sql.exec('UPDATE users SET email = NULL, email_key = NULL WHERE id = ?', id);
     this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', keys[0], `login:u:${username}`);
-    return { token: await this.newSession(id), user: this.user(id)!, recoveryUsed: byRecovery };
+    return { token: await this.newSession(id), user: this.user(id)!, recoveryUsed: byRecovery, emailApagado };
   }
 
   private newRecoveryCode(): string {
@@ -1669,8 +1724,9 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('DELETE FROM warnings WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', uid);
+    this.sql.exec('DELETE FROM room_last WHERE user_id = ?', uid);
     const mailbox = this.one('SELECT email_key FROM users WHERE id = ?', uid)?.email_key;
-    if (mailbox) this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', `mail:h:${mailbox}`, `mail:d:${mailbox}`);
+    if (mailbox) for (const t of ['conta', 'senha']) this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', `mail:h:${t}:${mailbox}`, `mail:d:${t}:${mailbox}`);
     const username = this.one('SELECT username FROM users WHERE id = ?', uid)?.username;
     this.sql.exec('DELETE FROM attempts WHERE k LIKE ? OR k LIKE ?', `login:u:${username}`, `rec:u:${username}`);
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', uid);
@@ -1832,8 +1888,10 @@ export class Hub extends DurableObject<Env> {
         this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', uid);
         // Os outros aparelhos saem; este continua.
         this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', uid, att.th ?? '');
+        this.leaveRooms(uid, 'Sua senha foi trocada. Entre de novo na partida.');
         for (const sk of this.sockets(ws)) if (sk.att.uid === uid && sk.att.th !== att.th) this.closeSocket(sk.ws, 'Sua senha foi trocada. Entre de novo.');
-        return { codigoApagado: hadCode };
+        const mail = this.one('SELECT email FROM users WHERE id = ?', uid)?.email;
+        return { codigoApagado: hadCode, email: mail ? maskEmail(String(mail)) : null };
       }
       case 'account.email.set': {
         // Conta antiga sem e-mail, ou troca de e-mail. Só vale depois do código que chega na caixa nova.
@@ -1841,10 +1899,11 @@ export class Hub extends DurableObject<Env> {
         await this.checkPassword(uid, d.senha);
         const email = cleanEmail(d.email);
         if (!email) throw new Fail('Escreva um e-mail válido');
+        this.limitMailBy(`u:${uid}`, MAIL_PER_USER);
         const owner = this.userByEmail(email);
         if (owner && owner.id !== uid) {
           // Já é de outra conta: avisa só o dono da caixa, sem contar aqui.
-          await this.mail(email, 'Você já tem conta no Concord', [`Alguém tentou usar este e-mail em outra conta, mas ele já é da conta @${owner.username}.`]);
+          await this.mail('conta', email, 'Você já tem conta no Concord', [`Alguém tentou usar este e-mail em outra conta, mas ele já é da conta @${owner.username}.`]);
           this.sql.exec("DELETE FROM email_codes WHERE user_id = ? AND kind = 'email'", uid);
         } else await this.sendUserCode(uid, 'email', email);
         return { email: maskEmail(email) };
@@ -1858,7 +1917,11 @@ export class Hub extends DurableObject<Env> {
         this.sql.exec('UPDATE users SET email = ?, email_key = ? WHERE id = ?', email, emailKey(email), uid);
         this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', uid);
         if (old && emailKey(String(old)) !== emailKey(email)) {
-          this.ctx.waitUntil(this.mail(String(old), 'O e-mail da sua conta mudou', ['O e-mail da sua conta no Concord foi trocado por outro.', 'Se não foi você, fale com o admin agora.']).catch(() => undefined));
+          this.ctx.waitUntil(this.mail('aviso', String(old), 'O e-mail da sua conta mudou', ['O e-mail da sua conta no Concord foi trocado por outro.', 'Se não foi você, fale com o admin agora.']).catch(() => undefined));
+        }
+        // Os outros aparelhos da conta ficam sabendo.
+        for (const sk of this.sockets(ws)) {
+          if (sk.att.uid === uid) sk.ws.send(JSON.stringify({ ev: 'account.email', d: { email: maskEmail(email) } }));
         }
         return { email: maskEmail(email) };
       }
@@ -2332,13 +2395,14 @@ export class Hub extends DurableObject<Env> {
         // "Jogar agora": o servidor aberto mais cheio que ainda tem vaga e onde não há ninguém bloqueado. Sem nenhum, cria.
         const gameId = String(d.gameId ?? '');
         const { ver, max } = this.roomGame(uid, gameId);
+        this.limitRooms(uid);
         for (const r of this.roomsFor(uid, gameId, ver)) {
           const ps = this.roomPlayers(r);
           if (r.vis !== 'aberto' || ps.length >= Number(r.max) || ps.some((p) => this.blockedEither(uid, p))) continue;
-          const res = await this.enterRoom(uid, r);
+          const res = await this.enterRoom(uid, att, r);
           if (!('erro' in res)) return res;
         }
-        const res = await this.enterRoom(uid, await this.createRoom(uid, gameId, `Servidor de ${this.user(uid)!.displayName}`.slice(0, 40), 'aberto', max, ver));
+        const res = await this.enterRoom(uid, att, await this.createRoom(uid, gameId, `Servidor de ${this.user(uid)!.displayName}`.slice(0, 40), 'aberto', max, ver));
         if ('erro' in res) throw new Fail(String(res.erro));
         return res;
       }
@@ -2350,18 +2414,20 @@ export class Hub extends DurableObject<Env> {
         if (!ROOM_VIS.includes(vis)) throw new Fail('Escolha quem pode entrar');
         const seats = d.max === undefined ? max : Number(d.max);
         if (!Number.isInteger(seats) || seats < 2 || seats > max) throw new Fail(`Vagas: de 2 a ${max}`);
-        const res = await this.enterRoom(uid, await this.createRoom(uid, gameId, name, vis, seats, ver));
+        this.limitRooms(uid);
+        const res = await this.enterRoom(uid, att, await this.createRoom(uid, gameId, name, vis, seats, ver));
         if ('erro' in res) throw new Fail(String(res.erro));
         return res;
       }
       case 'room.join': {
         // Pelo id (da lista) ou pelo código (que abre até o servidor privado).
+        this.limitRooms(uid);
         const code = String(d.code ?? '').trim().toUpperCase();
         if (code && this.tooMany(`roomcode:${uid}`, 30, 600_000)) throw new Fail('Muitas tentativas. Espere 10 minutos.');
         const r = code ? this.one('SELECT * FROM rooms WHERE code = ?', code) : this.one('SELECT * FROM rooms WHERE id = ?', String(d.roomId ?? ''));
         if (!r || !this.canEnterRoom(uid, r, code)) throw new Fail(code ? 'Código não encontrado. O servidor pode ter fechado.' : 'Este servidor não está disponível');
         if (this.roomGame(uid, String(r.game_id)).ver !== Number(r.ver)) throw new Fail('O jogo foi atualizado. Entre em um servidor novo.');
-        const res = await this.enterRoom(uid, r);
+        const res = await this.enterRoom(uid, att, r);
         if ('erro' in res) throw new Fail(String(res.erro));
         return res;
       }
@@ -2792,6 +2858,10 @@ export class Hub extends DurableObject<Env> {
           this.sql.exec('DELETE FROM friendships WHERE a = ? AND b = ?', a, b);
           this.sendTo([uid], 'friend.removed', { userId: oid });
           this.sendTo([oid], 'friend.removed', { userId: uid });
+        }
+        // Bloqueado sai dos meus servidores na hora. O motivo não conta que foi um bloqueio.
+        for (const id of this.roomsOf(oid)) {
+          if (this.one('SELECT 1 AS x FROM rooms WHERE id = ? AND owner_id = ?', id, uid)) this.leaveRooms(oid, 'Este servidor não está mais disponível para você', id);
         }
         this.sendTo([uid], 'blocks.update', this.blockedBy(uid));
         this.pushGames([uid, oid]);

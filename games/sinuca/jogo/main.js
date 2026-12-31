@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { A, B, DT, R, SAIDA, abrir, paradas, passo, resumo, tacada } from './fisica.js';
 import { alvos, comecar, grupoDe, grupoDoJogador, resolver, vazia } from './regras.js';
 import { escolher } from './robo.js';
+import { brancaCerta, caidasCertas, lugarCerto, mesaCerta, miraCerta, podeTacar, tacadaCerta } from './conferir.js';
 import { H, criarMesa, criarTaco } from './mesa.js';
 import { BALCAO, SALA, copoAmericano, criarBar, garrafaCeva, materiais, fioDeCeva, garrafaDeServir } from './bar.js';
 import { VAO, animar, criarPessoa, debrucar, levantar, mao, maoDeApoio } from './gente.js';
@@ -179,17 +180,22 @@ function atender(id, d) {
   publicar({ ...vazia(M.n + 1), fase: 'esperando', j: [id, null], valendo: d.valendo ? 1 : 0, txt: `${nomeDe(id)} pôs a ficha${d.valendo ? ' valendo uma cerveja' : ''}. Quem encara?` });
 }
 
+/** Tudo que vem dos outros passa pelo conferir.js antes de mexer no jogo. */
 function receber(de, d) {
+  if (!d || typeof d !== 'object') return;
   const o = outros.get(de);
   if (d.k === 'p' && o) {
-    [o.ax, o.az, o.aang, o.alc] = d.p; o.ay = d.p[4] ?? 0; o.mira = d.m ?? null; if (d.b) o.bebe = 0.6;
-    const t = outros.get(ROBO); if (d.r && t && M.j.includes(de)) { [t.ax, t.az, t.aang, t.alc] = d.r; t.mira = d.rm ?? null; }
+    const l = lugarCerto(d.p); if (!l) return;
+    [o.ax, o.az, o.aang, o.alc, o.ay] = l; o.mira = miraCerta(d.m); if (d.b) o.bebe = 0.6;
+    const t = outros.get(ROBO), r = t && M.j.includes(de) && lugarCerto(d.r); if (r) { [t.ax, t.az, t.aang, t.alc] = r; t.mira = miraCerta(d.rm); }
   } else if (d.k === 'oi' && me.id === anfitriao) mandar({ k: 'M', m: M, c: mortas }, de);
-  else if (d.k === 'M') aplicar(d.m, d.c);
+  else if (d.k === 'M') { const m = mesaCerta(d.m, de, anfitriao, fila ? fila[0] : M); if (m) aplicar(m, caidasCertas(d.c)); }
   else if (d.k === 'pede' && me.id === anfitriao) atender(de, d);
-  else if (d.k === 'tac' && M.fase === 'jogo') { terminarJa(); bolas = abrir(d.b); tacar(d.x, d.y, d.v, d.l, d.a, false); }
-  else if (d.k === 'mao' && M.fase === 'jogo' && !sim) { M.b[0] = d.p; bolas[0].x = d.p[0]; bolas[0].y = d.p[1]; porBolas(); }
-  else if (d.k === 'brinde') { eu.cred++; som.vidro(); falar(nomeDe(de), `Essa é por minha conta! Vira tudo! (${COMO_BEBE})`); hud(); }
+  else if (d.k === 'tac') {
+    const t = tacadaCerta(d); if (!t || !podeTacar(fila ? fila[0] : M, de, ROBO)) return;
+    terminarJa(); bolas = abrir(t.b); tacar(t.x, t.y, t.v, t.l, t.a, false);
+  } else if (d.k === 'mao' && !sim && M.mao && podeTacar(M, de, ROBO)) { const b = brancaCerta(d.p); if (b) { M.b[0] = b; [bolas[0].x, bolas[0].y] = b; porBolas(); } }
+  else if (d.k === 'brinde' && M.fase === 'jogo' && meuLado() >= 0 && M.j[1 - meuLado()] === de) { eu.cred++; som.vidro(); falar(nomeDe(de), `Essa é por minha conta! Vira tudo! (${COMO_BEBE})`); hud(); }
   else if (d.k === 'diz') falar(nomeDe(de), String(d.t).slice(0, 120));
 }
 /** Entalhe e barra do sistema do telefone, avisados pelo Concord. */
@@ -243,7 +249,7 @@ function fecharSim() {
     fila = null; publicar(m);
   } else if (fila) { const [m, c] = fila; fila = null; aplicar(m, c); } else porBolas();
 }
-function terminarJa() { if (!sim) return; for (let n = 0; n < 60000 && !paradas(bolas); n++) passo(bolas, sim.ev); while (sim) { andarSim(0.05); } }
+function terminarJa() { if (!sim) return; for (let n = 0; n < 60000 && !paradas(bolas); n++) passo(bolas, sim.ev); for (const b of bolas) b.vx = b.vy = b.wx = b.wy = b.wz = 0; while (sim) { andarSim(0.05); } }
 
 // ------------------------------------------------------------------ bar, pontos e bebida
 function falar(quem, t) { $('fala').innerHTML = ''; const b = document.createElement('b'); b.textContent = quem + ': '; $('fala').append(b, t); $('fala').style.opacity = 1; falaAte = tempo + 4.5; }

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as F from './fisica.js';
 import { alvos, comecar, resolver, vazia } from './regras.js';
 import { escolher } from './robo.js';
+import { FORCA_MAX, bolasCertas, caidasCertas, lugarCerto, mesaCerta, podeTacar, tacadaCerta } from './conferir.js';
 
 const vazio = () => Array.from({ length: 16 }, () => ({ ...F.bola(0, 0), on: false }));
 function rodar(b, max = 40) {
@@ -79,4 +80,28 @@ test('o Tião sóbrio termina partidas e a mesa cabe numa mensagem', () => {
   }
   console.log(`tacadas ${tac}, acertos ${(100 * matou / tac).toFixed(0)}%`);
   assert.ok(matou / tac > 0.2);
+});
+
+test('mensagens de um app alterado são ignoradas e nenhuma tacada fica sem fim', () => {
+  const m = comecar(vazia(), ['ana', 'bia'], 0, 7, 0), tac = { b: m.b, x: 1, y: 0, v: 5, l: 0, a: 0 };
+  assert.ok(tacadaCerta(tac));
+  for (const x of [{ x: NaN }, { x: 0 }, { x: 1e308, y: 1e308 }, { v: NaN }, { v: -1 }, { v: '9' }, { b: [] }, { b: null }, { b: m.b.map((p, i) => (i ? p : 0)) }, { b: m.b.map(() => [1e9, 0]) }]) assert.equal(tacadaCerta({ ...tac, ...x }), null);
+  // A maior força aceita, com o maior efeito, sempre para.
+  for (const [l, a] of [[9, 9], [-9, 9], [9, -9], [0, 0]]) for (let ang = 0; ang < 6; ang += 0.4) {
+    const t = tacadaCerta({ ...tac, x: Math.cos(ang), y: Math.sin(ang), v: 1e300, l, a }), b = F.abrir(t.b);
+    assert.ok(t.v === FORCA_MAX && Math.abs(t.l) <= 1 && Math.abs(t.a) <= 1);
+    F.tacada(b, t.x, t.y, t.v, t.l, t.a); rodar(b);
+  }
+  assert.ok(podeTacar(m, 'ana', 'robo') && !podeTacar(m, 'bia', 'robo') && !podeTacar(m, 'intruso', 'robo'));
+  assert.ok(podeTacar({ ...m, j: ['ana', 'robo'], vez: 1 }, 'ana', 'robo') && !podeTacar({ ...m, j: ['ana', 'robo'], vez: 1 }, 'bia', 'robo'));
+  const seg = { ...m, n: m.n + 1, vez: 1 };
+  assert.deepEqual(mesaCerta(seg, 'ana', 'dono', m), seg);
+  assert.ok(mesaCerta({ ...vazia(9), fase: 'esperando', j: ['bia', null] }, 'dono', 'dono', m));
+  assert.ok(mesaCerta(vazia(3), 'dono', 'dono', m));
+  assert.equal(mesaCerta(seg, 'intruso', 'dono', m), null);
+  for (const x of [{ n: 1e15 }, { n: 'x' }, { j: ['ana', 'ana'] }, { fase: 'livre' }, { vez: 5 }, { b: [1] }, { fase: 'fim', venc: null }]) assert.equal(mesaCerta({ ...seg, ...x }, 'ana', 'dono', m), null);
+  assert.equal(mesaCerta(null, 'dono', 'dono', m), null);
+  assert.equal(bolasCertas('x'.repeat(16)), null);
+  assert.equal(lugarCerto([NaN, 0, 0, 0]), null); assert.equal(lugarCerto(undefined), null);
+  assert.deepEqual(caidasCertas([1, 1, 99, 'a', 0, 8]), [1, 8]);
 });

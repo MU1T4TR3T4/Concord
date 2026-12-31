@@ -674,6 +674,10 @@ function handleEvent(ev: string, d: any): void {
       if (loaded) set({ messages: { ...state.messages, [d.channelId]: loaded.map((m) => (m.id === d.id ? { ...m, content: d.content } : m)) } });
       break;
     }
+    case 'account.email':
+      // O e-mail da conta foi cadastrado ou trocado em outro aparelho.
+      set({ email: d.email, notice: `O e-mail da sua conta agora é ${d.email}. Se não foi você, troque a senha e o e-mail em Configurações → Conta.` });
+      break;
     case 'notice':
       set({ notice: d.text });
       break;
@@ -787,7 +791,7 @@ export async function serverConfig(): Promise<{ email: boolean; convite: boolean
 }
 /** Troca a senha com o código de recuperação (ou o que o admin gerou) e já entra na conta. */
 export const recoverPassword = (username: string, codigo: string, nova: string) =>
-  authCall('/api/recover', { username, codigo, nova }) as Promise<{ recoveryUsed: boolean }>;
+  authCall('/api/recover', { username, codigo, nova }) as Promise<{ recoveryUsed: boolean; emailApagado?: boolean }>;
 
 function signOutLocal(reason: string | null = null): void {
   localStorage.removeItem(TOKEN_KEY);

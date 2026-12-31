@@ -310,12 +310,12 @@ function AccountSafety({ s }: { s: State }) {
   const trocar = async () => {
     setPwNote('');
     try {
-      const r = await request<{ codigoApagado?: boolean } | null>('account.password', { atual, nova });
+      const r = await request<{ codigoApagado?: boolean; email?: string | null } | null>('account.password', { atual, nova });
       setAtual('');
       setNova('');
       setCodigo('');
-      patch({ hasRecovery: false });
-      setPwNote(`Senha trocada. Os outros aparelhos saíram da conta.${r?.codigoApagado ? ' O código de recuperação antigo parou de valer: gere outro logo abaixo.' : ''}`);
+      patch({ hasRecovery: false, email: r?.email ?? null });
+      setPwNote(`Senha trocada. Os outros aparelhos saíram da conta.${r?.codigoApagado ? ' O código de recuperação antigo parou de valer: gere outro logo abaixo.' : ''}${r?.email ? ` O e-mail da conta é ${r.email}. Se não é o seu, troque logo abaixo.` : ''}`);
     } catch (e) {
       setPwNote((e as Error).message);
     }

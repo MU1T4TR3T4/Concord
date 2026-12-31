@@ -28,6 +28,19 @@ export function emailKey(email: string): string {
 /** "ana.silva@exemplo.com" vira "an•••@exemplo.com": serve para a pessoa reconhecer. */
 export const maskEmail = (email: string): string => `${email.slice(0, Math.min(2, email.indexOf('@')))}•••${email.slice(email.lastIndexOf('@'))}`;
 
+/**
+ * De onde vem o pedido, para os limites. No IPv6 cada casa recebe um bloco enorme de endereços: conta o bloco (/64),
+ * senão bastaria trocar de endereço a cada pedido.
+ */
+export function ipKey(ip: string): string {
+  if (!ip.includes(':') || ip.includes('.')) return ip;
+  const [a, b] = ip.toLowerCase().split('::');
+  const left = a ? a.split(':') : [];
+  const right = b ? b.split(':') : [];
+  const all = b === undefined ? left : [...left, ...Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right];
+  return `${all.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+
 /** Código de 6 números, sorteado sem favorecer nenhum. */
 export function sixDigits(): string {
   const b = new Uint32Array(1);

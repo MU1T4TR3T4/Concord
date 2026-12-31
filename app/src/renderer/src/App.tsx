@@ -180,8 +180,8 @@ function AuthScreen() {
         patch({ notice: 'Senha trocada. Os outros aparelhos saíram da conta.' });
       }
       else if (mode === 'recover') {
-        await recoverPassword(username, recCode, password);
-        patch({ notice: 'Senha trocada. O código de recuperação antigo parou de valer: gere outro em Configurações → Conta.' });
+        const r = await recoverPassword(username, recCode, password);
+        patch({ notice: `Senha trocada. O código de recuperação antigo parou de valer: gere outro em Configurações → Conta.${r.emailApagado ? ' Por segurança, cadastre o seu e-mail de novo.' : ''}` });
       }
       else {
         const r = await register({ username, displayName, password, code, email, adulto: aceite, termos: TERMS_VERSION });

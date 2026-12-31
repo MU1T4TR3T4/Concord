@@ -38,6 +38,7 @@ export const ROOM_MAX_PLAYERS = 32;
 const TICKET_MS = 30_000;
 const LOGIN_MS = 10_000;
 const EMPTY_MS = 45_000;
+const MAX_LOOSE = ROOM_MAX_PLAYERS * 2;
 const GAME_PER_SECOND = 45;
 const MAX_DATA = 2000;
 const MAX_RAW = 9000;
@@ -111,9 +112,13 @@ export class GameRoom extends DurableObject<RoomEnv> {
     const cfg = await this.cfg();
     if (!cfg) return new Response('Servidor fechado', { status: 404 });
     // Conexões que ainda não entregaram o bilhete também ocupam memória: poucas de cada vez.
-    const loose = this.ctx.getWebSockets().filter((ws) => !this.seat(ws));
-    for (const ws of loose) if (Date.now() - (ws.deserializeAttachment()?.since ?? 0) > LOGIN_MS) this.end(ws, 'Tempo esgotado');
-    if (loose.length >= ROOM_MAX_PLAYERS * 2) return new Response('Muita gente entrando', { status: 503 });
+    // Encheu? Sai a mais antiga, nunca a que chega: quem tem bilhete o entrega logo, e conexões vazias não fecham a porta.
+    const since = (ws: WebSocket) => Number(ws.deserializeAttachment()?.since ?? 0);
+    const loose = this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN && !this.seat(ws)).sort((a, b) => since(a) - since(b));
+    const extra = loose.length - (MAX_LOOSE - 1);
+    loose.forEach((ws, i) => {
+      if (i < extra || Date.now() - since(ws) > LOGIN_MS) this.end(ws, 'Tempo esgotado');
+    });
     const pair = new WebSocketPair();
     this.ctx.acceptWebSocket(pair[1]);
     pair[1].serializeAttachment({ since: Date.now() });
