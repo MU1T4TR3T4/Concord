@@ -1,5 +1,7 @@
 // Pessoas feitas por código: o corpo é esculpido somando formas macias, vira malha e ganha ossos.
 import * as THREE from 'three';
+import { celular } from './perfil.js';
+import { juntar, simplificar } from './leve.js';
 
 const cap = (a, b, r0, r1, osso, cor, k = 0.03) => ({ a, b, r0, r1, osso, cor, k });
 const elip = (c, r, osso, cor, k = 0.03) => ({ c, r, osso, cor, k });
@@ -28,27 +30,35 @@ export function esculpir(ps, res, centro = [0, 0, 0], pele = false) {
   }
   const [nx, ny, nz] = [0, 1, 2].map((i) => Math.ceil((hi[i] - lo[i]) / res) + 1);
   const f = new Float32Array(nx * ny * nz), id = (x, y, z) => x + nx * (y + ny * z);
-  for (let z = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) f[id(x, y, z)] = campo(ps, lo[0] + x * res, lo[1] + y * res, lo[2] + z * res);
-  const pos = [], idx = [], mapa = new Int32Array(f.length).fill(-1);
+  // Em blocos de 4: longe da superfície basta o sinal, e perto dela só contam as formas que chegam ali.
+  const T = 4, bx = Math.ceil(nx / T), by = Math.ceil(ny / T), blocos = [], vazio = [], raio = T * res * 0.87 * 1.7 + res, ds = new Float64Array(ps.length), qual = (x, y, z) => ((x / T) | 0) + bx * (((y / T) | 0) + by * ((z / T) | 0));
+  for (let z = 0; z < nz; z += T) for (let y = 0; y < ny; y += T) for (let x = 0; x < nx; x += T) {
+    const cx = lo[0] + (x + T / 2) * res, cy = lo[1] + (y + T / 2) * res, cz = lo[2] + (z + T / 2) * res; let d = 9;
+    for (let i = 0; i < ps.length; i++) { ds[i] = dist(ps[i], cx, cy, cz); d = Math.min(d, ds[i]); }
+    const l = ps.filter((p, i) => ds[i] < d + p.k + 2 * raio), longe = d - 0.03 > raio + 0.02 ? 1 : d < -raio - 0.02 ? -1 : 0; blocos.push(l); vazio.push(longe);
+    for (let c = z; c < Math.min(z + T, nz); c++) for (let b = y; b < Math.min(y + T, ny); b++) for (let a = x; a < Math.min(x + T, nx); a++) f[id(a, b, c)] = longe || campo(l, lo[0] + a * res, lo[1] + b * res, lo[2] + c * res);
+  }
+  const pos = [], idx = [], perto3 = [], mapa = new Int32Array(f.length).fill(-1);
   for (let z = 0; z < nz - 1; z++) for (let y = 0; y < ny - 1; y++) for (let x = 0; x < nx - 1; x++) {
+    if (vazio[qual(x, y, z)]) continue;
     let n = 0, sx = 0, sy = 0, sz = 0;
     const v = []; for (let i = 0; i < 8; i++) v.push(f[id(x + (i & 1), y + ((i >> 1) & 1), z + (i >> 2))]);
     for (let i = 0; i < 8; i++) for (const e of [1, 2, 4]) if (!(i & e) && v[i] < 0 !== v[i | e] < 0) {
       const t = v[i] / (v[i] - v[i | e]); n++;
       sx += (i & 1) + (e === 1 ? t : 0); sy += ((i >> 1) & 1) + (e === 2 ? t : 0); sz += (i >> 2) + (e === 4 ? t : 0);
     }
-    if (n) { mapa[id(x, y, z)] = pos.length / 3; pos.push(lo[0] + (x + sx / n) * res, lo[1] + (y + sy / n) * res, lo[2] + (z + sz / n) * res); }
+    if (n) { mapa[id(x, y, z)] = pos.length / 3; perto3.push(blocos[qual(x, y, z)]); pos.push(lo[0] + (x + sx / n) * res, lo[1] + (y + sy / n) * res, lo[2] + (z + sz / n) * res); }
   }
   const quad = (a, b, c, d, vira) => (vira ? idx.push(a, c, b, a, d, c) : idx.push(a, b, c, a, c, d));
   for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
-    const d = f[id(x, y, z)] < 0, m = (a, b, c) => mapa[id(x - a, y - b, z - c)];
+    if (vazio[qual(x, y, z)]) continue; const d = f[id(x, y, z)] < 0, m = (a, b, c) => mapa[id(x - a, y - b, z - c)];
     if (d !== f[id(x + 1, y, z)] < 0) quad(m(0, 1, 1), m(0, 0, 1), m(0, 0, 0), m(0, 1, 0), !d);
     if (d !== f[id(x, y + 1, z)] < 0) quad(m(1, 0, 1), m(1, 0, 0), m(0, 0, 0), m(0, 0, 1), !d);
     if (d !== f[id(x, y, z + 1)] < 0) quad(m(1, 1, 0), m(0, 1, 0), m(0, 0, 0), m(1, 0, 0), !d);
   }
   const nor = [], cor = [], si = [], sw = [], c = new THREE.Color(), c2 = new THREE.Color(), e = res * 0.6;
   for (let i = 0; i < pos.length; i += 3) {
-    const [x, y, z] = [pos[i], pos[i + 1], pos[i + 2]];
+    const [x, y, z] = [pos[i], pos[i + 1], pos[i + 2]], ps = perto3[i / 3];
     const g = [campo(ps, x + e, y, z) - campo(ps, x - e, y, z), campo(ps, x, y + e, z) - campo(ps, x, y - e, z), campo(ps, x, y, z + e) - campo(ps, x, y, z - e)];
     const l = Math.hypot(...g) || 1; nor.push(g[0] / l, g[1] / l, g[2] / l);
     let perto = 9, seg = 9, q = ps[0], q2 = q; const peso = {};
@@ -69,7 +79,8 @@ export function esculpir(ps, res, centro = [0, 0, 0], pele = false) {
   return geo;
 }
 
-const material = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, envMapIntensity: 0.5 });
+const pele3d = celular ? [0, 1].map(() => new THREE.MeshLambertMaterial({ vertexColors: true })) : null, G = celular ? 1.45 : 1; // G: grão da escultura, mais grosso no celular
+const material = (comOssos = 0) => pele3d?.[comOssos] ?? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, envMapIntensity: 0.5 });
 const OSSOS = [
   ['quadril', -1, [0, 0.95, 0]], ['tronco', 0, [0, 1.02, 0]], ['cabeca', 1, [0, 1.52, 0]],
   ['bracoE', 1, [-0.19, 1.43, 0]], ['antebracoE', 3, [-0.265, 1.15, 0]], ['bracoD', 1, [0.19, 1.43, 0]], ['antebracoD', 5, [0.265, 1.15, 0]],
@@ -129,7 +140,7 @@ export function criarPessoa(op = {}) {
       elip([s * 0.105, 0.045, -0.05], [0.047, 0.044, 0.128], O['pe' + l], sapato, 0.02),
     );
   }
-  const corpo = new THREE.SkinnedMesh(esculpir(c, 0.0125, [0, 0, 0], true), material());
+  const corpo = new THREE.SkinnedMesh(esculpir(c, 0.0125 * G, [0, 0, 0], true), material(1));
   const lista = OSSOS.map(([n]) => { const o = new THREE.Bone(); o.name = n; return o; });
   OSSOS.forEach(([, pai, p], i) => { const q = pai < 0 ? [0, 0, 0] : OSSOS[pai][2]; lista[i].position.set(p[0] - q[0], p[1] - q[1], p[2] - q[2]); (pai < 0 ? corpo : lista[pai]).add(lista[i]); });
   corpo.updateMatrixWorld(true); corpo.bind(new THREE.Skeleton(lista));
@@ -147,12 +158,13 @@ export function criarPessoa(op = {}) {
   if (bigode) h.push(cap([0, 1.637, -0.103], [-0.04, 1.625, -0.084], 0.011, 0.007, 0, cabelo, 0.006), cap([0, 1.637, -0.103], [0.04, 1.625, -0.084], 0.011, 0.007, 0, cabelo, 0.006));
   if (!careca) h.push(elip([0, 1.712, 0.022], [0.084, 0.088, 0.094], 0, cabelo, 0.01));
   if (bone) h.push(elip([0, 1.735, 0.006], [0.09, 0.075, 0.102], 0, bone, 0.008), elip([0, 1.738, -0.115], [0.066, 0.009, 0.068], 0, bone, 0.012));
-  const cab = new THREE.Mesh(esculpir(h, 0.0068, OSSOS[2][2]), material());
+  const cab = new THREE.Mesh(esculpir(h, 0.0068 * (celular ? 1.25 : 1), OSSOS[2][2]), material());
   cab.castShadow = true; ossos.cabeca.add(cab);
   const olho = new THREE.SphereGeometry(0.0125, 16, 12), pup = new THREE.SphereGeometry(0.0062, 12, 8);
   const br = new THREE.MeshStandardMaterial({ color: '#e9e2d8', roughness: 0.12 }), pt = new THREE.MeshStandardMaterial({ color: '#1c0f08', roughness: 0.08 });
   for (const s of [-1, 1]) { const o = new THREE.Mesh(olho, br); o.position.set(s * 0.029, 0.166, -0.0795); const p = new THREE.Mesh(pup, pt); p.position.z = -0.0085; o.add(p); ossos.cabeca.add(o); }
-  for (const [s, l] of [[-1, 'E'], [1, 'D']]) { const m = mao(pele, s, 'punho', 0.0075); m.castShadow = true; ossos['mao' + l].add(m); }
+  if (celular) { simplificar(ossos.cabeca); juntar(ossos.cabeca, ossos.cabeca); }
+  for (const [s, l] of [[-1, 'E'], [1, 'D']]) { const m = mao(pele, s, 'punho', 0.0075 * (celular ? 1.25 : 1)); m.castShadow = true; ossos['mao' + l].add(m); }
   const objeto = new THREE.Group(); objeto.add(corpo);
   return { objeto, ossos, pele };
 }

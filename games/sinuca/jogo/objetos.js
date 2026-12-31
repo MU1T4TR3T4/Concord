@@ -8,7 +8,7 @@ const URL_JOLT = 'https://cdn.jsdelivr.net/npm/jolt-physics@1.1.2/dist/jolt-phys
 export function criarObjetos(cena, bar, som) {
   const { cadeira, engradado, banqueta } = bar.modelos, itens = [];
   // partes: caixas [meia largura, meia altura, meia profundidade, x, y, z] a partir do chão do objeto.
-  const por = (modelo, x, y, z, ry, massa, partes, tipo) => { const o = modelo.clone(); o.position.set(x, y, z); o.rotation.y = ry; cena.add(o); itens.push({ o, massa, partes, tipo, ini: o.position.clone(), q0: o.quaternion.clone() }); };
+  const por = (modelo, x, y, z, ry, massa, partes, tipo) => { const o = modelo.clone(); o.position.set(x, y, z); o.rotation.y = ry; cena.add(o); itens.push({ o, modelo, massa, partes, tipo, ini: o.position.clone(), q0: o.quaternion.clone() }); };
   const CAD = [[0.23, 0.02, 0.22, 0, 0.42, 0], [0.22, 0.21, 0.025, 0, 0.66, 0.2], ...[-1, 1].flatMap((a) => [-1, 1].map((b) => [0.03, 0.2, 0.03, a * 0.23, 0.2, b * 0.23]))];
   bar.mesinhas.forEach(([x, z], i) => { const l = i === 2 ? -1 : 1;
     for (const [dx, dz, r] of [[-0.62, 0.05, -1.5], [0.64, 0.02, 1.6], [0.05, 0.62 * l, l > 0 ? 0.1 : 3.2]]) por(cadeira, x + dx, 0, z + dz, r, 3, CAD, 'plastico'); });
@@ -57,7 +57,7 @@ export function criarObjetos(cena, bar, som) {
         if (!it.b.IsActive()) { it.v = 0; continue; }
         const p = it.b.GetPosition(), q = it.b.GetRotation(), v = it.b.GetLinearVelocity(), vel = Math.hypot(v.GetX(), v.GetY(), v.GetZ());
         it.o.position.set(p.GetX(), p.GetY(), p.GetZ()); it.o.quaternion.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW());
-        if (Math.abs(vel - (it.v ?? 0)) > 0.9) som.batida(it.tipo, Math.min(1, Math.abs(vel - it.v) / 3), it.o.position); it.v = vel;
+        if (Math.abs(vel - (it.v ?? 0)) > 0.9) som.batida(it.tipo, Math.min(1, Math.abs(vel - it.v) / 3), it.o.position); it.v = vel; it.mexeu = true;
       }
     },
   };

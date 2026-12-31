@@ -26,3 +26,5 @@ Baixados em 2026-12-30, na versão 1K.
 - Fontes Shrikhand e Barlow Condensed, SIL Open Font License 1.1
 
 Mesa, bolas, taco, pessoas, cachorro, garrafas, placas e sons são nossos, feitos por código. As marcas nas placas e nos rótulos são inventadas.
+
+As pastas `leve/` (texturas e modelos) guardam as mesmas imagens reduzidas para 512 px, para a versão de celular.

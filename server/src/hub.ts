@@ -56,7 +56,7 @@ type Row = Record<string, SqlStorageValue>;
 /** Jogos que vêm com o servidor (arquivos em /games/<id>/, publicados junto com a versão web). */
 const BUILTIN_GAMES = [
   { id: 'linha-de-fogo', name: 'Bala City', about: 'Tiro em primeira pessoa, 5 contra 5. Quem está na sala joga a mesma partida.', url: '/games/linha-de-fogo/' },
-  { id: 'sinuca', name: 'Sinuca do Boteco', about: 'Sinuca em primeira pessoa num boteco, com ficha, cerveja e aposta. Dois jogam e o resto da sala assiste. Para computador, com mouse.', url: '/games/sinuca/' },
+  { id: 'sinuca', name: 'Sinuca do Boteco', about: 'Sinuca em primeira pessoa num boteco, com ficha, cerveja e aposta. Dois jogam e o resto da sala assiste. No computador, com mouse; no celular, com botões na tela.', url: '/games/sinuca/' },
 ];
 const GAME_CHUNK_BYTES = 1_500_000; // cada pedaço cabe com folga no limite de 2 MB por linha do banco
 const MAX_GAME_BYTES = 60 * 1024 * 1024;

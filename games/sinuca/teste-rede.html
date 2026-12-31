@@ -8,5 +8,5 @@ addEventListener('message', (e) => { const i = fr.findIndex((f) => f.contentWind
   if (m.t === 'send') { const l = JSON.stringify(m.d).length; log.n++; log.max = Math.max(log.max, l); if (l > 2000) return console.error('grande demais'); dentro.forEach((k) => { if (k !== i && (!m.to || gente[k].id === m.to)) setTimeout(() => post(k, { t: 'msg', from: gente[i].id, d: JSON.parse(JSON.stringify(m.d)) }), 60); }); }
   if (m.t === 'salvar') log.salvo[gente[i].id] = m.d; });
 window.sair = (i) => { fr[i].remove(); dentro = dentro.filter((k) => k !== i); const ps = dentro.map((k) => gente[k]); dentro.forEach((k) => post(k, { t: 'players', hostId: ps[0].id, players: ps })); };
-onload = () => { for (const i of [0, 1]) { const f = document.createElement('iframe'); if (caixa) f.sandbox = 'allow-scripts allow-pointer-lock'; f.src = 'index.html#teste'; fr.push(f); document.body.append(f); } window.fr = fr; };
+onload = () => { for (const i of [0, 1]) { const f = document.createElement('iframe'); if (caixa) f.sandbox = 'allow-scripts allow-pointer-lock'; f.src = `index.html${i && location.search.includes('cel') ? '?celular' : ''}#teste`; /* ?cel: a segunda tela é um celular */ fr.push(f); document.body.append(f); } window.fr = fr; };
 </script>

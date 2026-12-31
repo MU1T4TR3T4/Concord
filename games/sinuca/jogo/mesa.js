@@ -1,14 +1,16 @@
 // A mesa de ficha: pano, tabelas, madeira, caçapas, bolas e taco.
 import * as THREE from 'three';
 import { A, B, CACAPAS, R, TABELAS } from './fisica.js';
+import { celular } from './perfil.js';
 
 export const H = 0.8;   // altura do pano
-const CW = 0.05, MAD = 0.12;
+const CW = 0.05, MAD = 0.12, VOLTA = celular ? 720 : 1440;
 const CORES = ['#f6f1e2', '#f2bd0c', '#1546b5', '#cf1f28', '#58287f', '#ee7414', '#0c7040', '#7a1c28', '#141414'];
 
+/** Imagem desenhada na hora. No celular sai com metade do tamanho. */
 export function tela(w, h, f) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h; f(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+  const c = document.createElement('canvas'), k = celular ? 0.5 : 1; c.width = w * k; c.height = h * k; const g = c.getContext('2d'); g.scale(k, k); f(g, w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = celular ? 4 : 8; return t;
 }
 
 function texturaBola(n) {
@@ -29,8 +31,8 @@ function texturaBola(n) {
 /** Contorno visto do centro: `dentro` escolhe a borda de dentro das bocas (pano) ou a de fora (madeira). */
 function contorno(a, b, dentro, folga) {
   const p = [];
-  for (let i = 0; i < 1440; i++) {
-    const t = (i / 1440) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
+  for (let i = 0; i < VOLTA; i++) {
+    const t = (i / VOLTA) * Math.PI * 2, c = Math.cos(t), s = Math.sin(t);
     let r = Math.min(a / Math.abs(c || 1e-9), b / Math.abs(s || 1e-9));
     for (const [px, py, pr] of CACAPAS) {
       const k = px * c + py * s, d2 = px * px + py * py - k * k, q = (pr + folga) ** 2 - d2;
@@ -73,7 +75,7 @@ export function criarMesa(mat) {
     c.putImageData(d, 0, 0);
   });
   fio.wrapS = fio.wrapT = THREE.RepeatWrapping; fio.repeat.set(3, 3);
-  const pano = new THREE.MeshStandardMaterial({ map: fio, roughness: 1, envMapIntensity: 0.15 });
+  const pano = new THREE.MeshStandardMaterial({ map: fio, color: celular ? '#cfd8d2' : '#fff', roughness: 1, envMapIntensity: 0.15 });
   add(semNula(avesso(deitar(new THREE.ShapeGeometry(new THREE.Shape(contorno(A + CW + 0.01, B + CW + 0.01, true, -0.004))))), true), pano, 0, H); pano.shadowSide = THREE.DoubleSide;
   // Marcas de giz e de uso: linha da saída e pontos.
   const marcas = tela(1024, 512, (c, w, h) => {
@@ -153,7 +155,7 @@ export function criarMesa(mat) {
   ficha.visible = false;
 
   // Bolas.
-  const esfera = new THREE.SphereGeometry(R, 48, 32);
+  const esfera = new THREE.SphereGeometry(R, celular ? 28 : 48, celular ? 18 : 32);
   const bolas = Array.from({ length: 16 }, (_, n) => {
     const o = add(esfera, new THREE.MeshPhysicalMaterial({ map: texturaBola(n), roughness: 0.16, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 1.1 }), 0, -1, 0);
     o.quaternion.setFromEuler(new THREE.Euler(n * 1.7, n * 2.9, 0));

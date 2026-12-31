@@ -2,13 +2,21 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { tela } from './mesa.js';
+import { celular } from './perfil.js';
 
 export const SALA = { x0: -4.2, x1: 6.2, z0: -3.9, z1: 3.9, alt: 3.1 };
 export const BALCAO = { x0: 3.7, x1: 4.3, z0: -2.7, z1: 2.3, alt: 1.08 };
 const TIT = '"Shrikhand", "Arial Black", sans-serif', TXT = '"Barlow Condensed", "Arial Narrow", sans-serif';
 
+/** Imagem de um ponto, no lugar das texturas que o celular não usa. */
+const PONTO = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const carregarTex = new THREE.TextureLoader();
 function pbr(nome, extra = {}) {
+  // Celular: só a cor, em 512 px (o piso leva também o relevo, que é o que mais aparece).
+  if (celular) {
+    const relevo = nome.startsWith('terracotta'), t = (n) => { const x = carregarTex.load(`assets/texturas/leve/${nome}_${n}.jpg`); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = 4; return x; }, map = t('cor'); map.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.MeshStandardMaterial({ map, normalMap: relevo ? t('normal') : null, metalness: 0, ...extra }); m.userData.relevo = relevo; return m;
+  }
   const t = (n, cor) => { const x = carregarTex.load(`assets/texturas/${nome}_${n}.jpg`); x.wrapS = x.wrapT = THREE.RepeatWrapping; x.anisotropy = 8; if (cor) x.colorSpace = THREE.SRGBColorSpace; return x; };
   const arm = t('arm');
   return new THREE.MeshStandardMaterial({ map: t('cor', 1), normalMap: t('normal'), roughnessMap: arm, metalnessMap: arm, metalness: 0, ...extra });
@@ -23,7 +31,7 @@ export function materiais() {
 
 function garrafaGeo(alt = 0.27, r = 0.036, gargalo = 0.013) {
   const p = [[0, 0], [r * 0.9, 0], [r, 0.008], [r, alt * 0.56], [r * 0.82, alt * 0.66], [gargalo * 1.1, alt * 0.8], [gargalo, alt * 0.97], [gargalo * 1.15, alt * 0.975], [gargalo * 1.15, alt], [0, alt]];
-  return new THREE.LatheGeometry(p.map(([x, y]) => new THREE.Vector2(x, y)), 20);
+  return new THREE.LatheGeometry(p.map(([x, y]) => new THREE.Vector2(x, y)), celular ? 12 : 20);
 }
 const rotulo = (nome, sub, fundo, cor) => tela(512, 256, (c, w, h) => {
   c.fillStyle = fundo; c.fillRect(0, 0, w, h); c.strokeStyle = cor; c.lineWidth = 8; c.strokeRect(12, 12, w - 24, h - 24);
@@ -168,7 +176,9 @@ export async function criarBar(cena, mat) {
   dog.position.set(-3.1, 0, 2.05); dog.rotation.y = -0.7; dog.castShadow = dog.receiveShadow = true; g.add(dog);
 
   // Modelos do Poly Haven.
-  const ld = new GLTFLoader(), pegar = async (n) => { const s = (await ld.loadAsync(`assets/modelos/${n}/${n}.gltf`)).scene; s.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } }); return s; };
+  const mg = new THREE.LoadingManager(), ld = new GLTFLoader(mg);
+  if (celular) mg.setURLModifier((u) => (!u.includes('/textures/') ? u : u.includes('diff') ? u.replace('/textures/', '/leve/') : PONTO));
+  const pegar = async (n) => { const s = (await ld.loadAsync(`assets/modelos/${n}/${n}.gltf`)).scene; s.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; } }); return s; };
   const [cadeira, vent, engradado, tv, banqueta, porta] = await Promise.all(['plastic_monobloc_chair_01', 'ceiling_fan', 'plastic_crate_02', 'television_02', 'metal_stool_01', 'rollershutter_door'].map(pegar));
   const pas = [];
   for (const x of [-2.4, 2.45]) { const v = vent.clone(); v.position.set(x, S.alt, x < 0 ? 1.2 : -1.4); v.scale.setScalar(0.95); g.add(v); pas.push(v.getObjectByName('ceiling_fan_blades')); }
@@ -180,8 +190,8 @@ export async function criarBar(cena, mat) {
 
   // Luzes.
   const luz = (cor, i, x, y, z, d = 9) => { const l = new THREE.PointLight(cor, i, d, 1.8); l.position.set(x, y, z); g.add(l); return l; };
-  g.add(new THREE.HemisphereLight('#fff0d8', '#6b5140', 0.85));
-  luz('#ffc37a', 5, -2.6, 2.75, -2.3); luz('#ffc37a', 5, 1.9, 2.75, 2.5); luz('#e9f3ff', 6, 5.1, 2.8, 0.2, 7); luz('#ff4a2a', 2.2, 5.6, 2.5, -0.6, 4);
+  g.add(new THREE.HemisphereLight('#fff0d8', celular ? '#8a7262' : '#6b5140', celular ? 1.15 : 0.85));
+  luz('#ffc37a', 5, -2.6, 2.75, -2.3); luz('#ffc37a', 5, 1.9, 2.75, 2.5); luz('#e9f3ff', 6, 5.1, 2.8, 0.2, 7); if (!celular) luz('#ff4a2a', 2.2, 5.6, 2.5, -0.6, 4);
   const bulbo = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 2.3, 1.4) }), bg = new THREE.SphereGeometry(0.035, 16, 12);
   for (const [x, z] of [[-2.6, -2.3], [1.9, 2.5]]) { add(bg, bulbo, x, 2.72, z).castShadow = false; add(new THREE.CylinderGeometry(0.004, 0.004, 0.36), std('#111'), x, 2.93, z); }
   caixa(0.06, 0.05, 1.5, new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.4, 2.6) }), 5.1, S.alt - 0.2, 0.2).castShadow = false;
@@ -191,8 +201,8 @@ export async function criarBar(cena, mat) {
     add(cup, std('#0d4a33', 0.25, { side: THREE.FrontSide }), x, 1.93, 0).castShadow = false; add(cup, new THREE.MeshBasicMaterial({ color: new THREE.Color(1.5, 1.25, 0.85), side: THREE.BackSide }), x, 1.93, 0).castShadow = false;
     add(new THREE.SphereGeometry(0.05, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.1, 2.8) }), x, 1.99, 0).castShadow = false; add(new THREE.CylinderGeometry(0.005, 0.005, 1), std('#111'), x, 2.6, 0).castShadow = false;
   }
-  const foco = new THREE.SpotLight('#ffe6c0', 13, 7, 1.08, 0.55, 1.7); foco.position.set(0, 2.06, 0); foco.target.position.set(0, 0, 0); foco.castShadow = true; foco.shadow.mapSize.set(2048, 2048); foco.shadow.camera.near = 0.3; foco.shadow.camera.far = 5; foco.shadow.bias = -0.0004; foco.shadow.normalBias = 0.004; foco.shadow.radius = 5; g.add(foco, foco.target);
-  const geral = new THREE.SpotLight('#ffdcb0', 30, 12, 1.32, 0.8, 1.5); geral.position.set(0.8, S.alt - 0.22, 0.3); geral.target.position.set(0.8, 0, 0.3); geral.castShadow = true; geral.shadow.mapSize.set(2048, 2048); geral.shadow.camera.near = 0.25; geral.shadow.bias = -0.0008; geral.shadow.normalBias = 0.02; geral.shadow.radius = 6; g.add(geral, geral.target);
+  const foco = new THREE.SpotLight('#ffe6c0', 13, 7, 1.08, 0.55, 1.7); foco.position.set(0, 2.06, 0); foco.target.position.set(0, 0, 0); foco.castShadow = true; foco.shadow.mapSize.setScalar(celular ? 1024 : 2048); foco.shadow.camera.near = 0.3; foco.shadow.camera.far = 5; foco.shadow.bias = -0.0004; foco.shadow.normalBias = 0.004; foco.shadow.radius = 5; g.add(foco, foco.target);
+  const geral = new THREE.SpotLight('#ffdcb0', 30, 12, 1.32, 0.8, 1.5); geral.position.set(0.8, S.alt - 0.22, 0.3); geral.target.position.set(0.8, 0, 0.3); geral.castShadow = !celular; geral.shadow.mapSize.set(2048, 2048); geral.shadow.camera.near = 0.25; geral.shadow.bias = -0.0008; geral.shadow.normalBias = 0.02; geral.shadow.radius = 6; g.add(geral, geral.target);
 
   // Mesas de lata dobráveis: tampo pintado e pés em X. As cadeiras ficam soltas (objetos.js).
   const lata = std('#c9a227', 0.4, { metalness: 0.35, map: tela(512, 512, (c, w, h) => { c.fillStyle = '#fff'; c.fillRect(0, 0, w, h); c.strokeStyle = '#b3201a'; c.lineWidth = 16; c.strokeRect(20, 20, w - 40, h - 40); texto(c, 'Trincada', w / 2, h / 2 + 30, `96px ${TIT}`, '#b3201a'); }) });
@@ -201,12 +211,12 @@ export async function criarBar(cena, mat) {
 
   let frame = 0;
   return {
-    dog, mesinhas, modelos: { cadeira, engradado, banqueta }, foco,
+    grupo: g, soltos: [dog, ...pas.filter(Boolean)], dog, mesinhas, modelos: { cadeira, engradado, banqueta }, foco,
     atualizar(dt, t) {
       for (const p of pas) if (p) p.rotation.y -= dt * 7;
       dog.scale.y = 1 + Math.sin(t * 1.7) * 0.02;
       nm.color.setScalar(Math.sin(t * 31) > 0.985 || Math.sin(t * 0.7) > 0.997 ? 0.5 : 1.7);
-      if (++frame % 8) return;
+      if (++frame % (celular ? 24 : 8)) return;
       ct.fillStyle = '#2f8a3c'; ct.fillRect(0, 0, 192, 144); ct.fillStyle = '#37993f'; for (let i = 0; i < 8; i += 2) ct.fillRect(((i * 24 - t * 12) % 192 + 192) % 192, 0, 24, 144);
       ct.strokeStyle = '#dff5df'; ct.beginPath(); ct.arc(96 - Math.sin(t / 5) * 60, 72, 24, 0, 7); ct.moveTo(96 - Math.sin(t / 5) * 60, 0); ct.lineTo(96 - Math.sin(t / 5) * 60, 144); ct.stroke();
       for (let i = 0; i < 14; i++) { ct.fillStyle = i % 2 ? '#ffd83a' : '#e33'; ct.fillRect(96 + Math.sin(t * 0.6 + i * 2.1) * 84, 72 + Math.cos(t * 0.5 + i * 1.7) * 52, 4, 7); }

@@ -11,6 +11,8 @@ function tom(f, v, d, { tipo = 'sine', f2 = f, t = 0, a = 0.002, dest = geral } 
 function chiado(v, d, f, { q = 1, tipo = 'bandpass', t = 0, a = 0.001, f2 = f, dest = geral } = {}) { const s = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain(), k = N() + t; s.buffer = ruido; s.loop = true; b.type = tipo; b.Q.value = q; b.frequency.setValueAtTime(f, k); b.frequency.exponentialRampToValueAtTime(f2, k + a + d); env(g, k, a, v, d); s.connect(b).connect(g).connect(dest); s.start(k, Math.random()); s.stop(k + a + d + 0.02); }
 
 const S = {
+  /** Celular com a tela apagada ou em outro aplicativo: silêncio. */
+  dormir(sim) { if (ctx) (sim ? ctx.suspend() : ctx.resume()).catch(() => 0); },
   ligar() {
     if (ctx) return void ctx.resume();
     ctx = new AudioContext(); geral = ctx.createDynamicsCompressor(); geral.connect(ctx.destination);
