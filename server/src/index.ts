@@ -16,6 +16,9 @@ export interface Env {
   ADMIN_KEY?: string;
   /** Nome de usuário do admin geral (dá selos, remove e adiciona pessoas). */
   ADMIN_USER?: string;
+  /** Envio de e-mail da Cloudflare e o endereço que assina. Sem MAIL_FROM, o cadastro não pede e-mail. */
+  EMAIL?: { send(m: { from: { email: string; name: string }; to: string; subject: string; text: string; html: string }): Promise<unknown> };
+  MAIL_FROM?: string;
   /** Cloudflare Realtime SFU (voz e tela). */
   SFU_APP_ID?: string;
   SFU_APP_SECRET?: string;

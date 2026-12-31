@@ -4,7 +4,7 @@ const H = `http://127.0.0.1:${P}`;
 let ok = 0, bad = 0;
 const t = (n, c, x = '') => { if (c) ok++; else { bad++; console.log('FALHOU:', n, x); } };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const TERMOS = process.env.TERMOS ?? '2026-12-30';
+const TERMOS = process.env.TERMOS ?? '2026-12-31';
 let ipn = 1;
 
 async function conta(username, code) {

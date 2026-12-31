@@ -232,6 +232,10 @@ export interface State {
   termsOk?: boolean;
   /** Já gerou um código de recuperação de senha. */
   hasRecovery?: boolean;
+  /** O servidor confirma contas por e-mail. */
+  mailOn?: boolean;
+  /** Meu e-mail, coberto (an•••@exemplo.com), ou null se ainda não cadastrei. */
+  email?: string | null;
   /** Sons dos meus grupos e os meus sons pessoais. */
   sounds: Sound[];
   /** Jogos disponíveis no servidor. */
@@ -565,6 +569,8 @@ function applySnapshot(snap: any): void {
     blocked: snap.blocked ?? [],
     termsOk: snap.termsOk ?? true,
     hasRecovery: Boolean(snap.hasRecovery),
+    mailOn: Boolean(snap.mailOn),
+    email: snap.email ?? null,
     warnings: snap.warnings ?? [],
     authError: null,
     messages: {},
@@ -739,7 +745,7 @@ function handleEvent(ev: string, d: any): void {
 
 // ------------------------------------------------------------------ ações
 
-async function authCall(path: string, body: Record<string, unknown>): Promise<any> {
+async function postJson(path: string, body: Record<string, unknown>): Promise<any> {
   let res: Response;
   try {
     res = await fetch(SERVER_URL + path, {
@@ -752,6 +758,13 @@ async function authCall(path: string, body: Record<string, unknown>): Promise<an
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? 'Erro');
+  return data;
+}
+
+/** Chamada que termina com a pessoa dentro da conta. No cadastro com e-mail, antes vem o código (`confirmar`). */
+async function authCall(path: string, body: Record<string, unknown>): Promise<any> {
+  const data = await postJson(path, body);
+  if (!data.token) return data;
   localStorage.setItem(TOKEN_KEY, data.token);
   set({ status: 'connecting', authError: null });
   connect();
@@ -759,8 +772,19 @@ async function authCall(path: string, body: Record<string, unknown>): Promise<an
 }
 
 export const login = (username: string, password: string) => authCall('/api/login', { username, password });
-export const register = (b: { username: string; displayName: string; password: string; code: string; adulto: boolean; termos: string }) =>
-  authCall('/api/register', b);
+export const register = (b: { username: string; displayName: string; password: string; code: string; email: string; adulto: boolean; termos: string }) =>
+  authCall('/api/register', b) as Promise<{ confirmar?: string; email?: string }>;
+export const confirmRegister = (id: string, codigo: string) => authCall('/api/register/confirm', { id, codigo });
+export const resendRegister = (id: string) => postJson('/api/register/resend', { id });
+/** "Esqueci a senha": manda um código para o e-mail da conta, se ela existir. */
+export const forgotPassword = (email: string) => postJson('/api/recover/email', { email });
+export const resetByEmail = (email: string, codigo: string, nova: string) => authCall('/api/recover/email/confirm', { email, codigo, nova });
+/** O que o cadastro pede neste servidor. */
+export async function serverConfig(): Promise<{ email: boolean; convite: boolean }> {
+  const res = await fetch(`${SERVER_URL}/api/config`);
+  if (!res.ok) throw new Error('Sem resposta');
+  return res.json();
+}
 /** Troca a senha com o código de recuperação (ou o que o admin gerou) e já entra na conta. */
 export const recoverPassword = (username: string, codigo: string, nova: string) =>
   authCall('/api/recover', { username, codigo, nova }) as Promise<{ recoveryUsed: boolean }>;

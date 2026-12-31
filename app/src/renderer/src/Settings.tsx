@@ -1,3 +1,4 @@
+import { EmailForm } from './Email';
 import { useEffect, useRef, useState } from 'react';
 import { avatarUrl, logout, patch, request, updateSettings, uploadAvatar, type State } from './store';
 import { onMicLevel, startMicPreview, stopMicPreview } from './voice';
@@ -304,6 +305,7 @@ function AccountSafety({ s }: { s: State }) {
   const [delTexto, setDelTexto] = useState('');
   const [delNote, setDelNote] = useState('');
   const [expNote, setExpNote] = useState('');
+  const [mudarEmail, setMudarEmail] = useState(false);
 
   const trocar = async () => {
     setPwNote('');
@@ -363,9 +365,19 @@ function AccountSafety({ s }: { s: State }) {
         {pwNote && <span className="muted small">{pwNote}</span>}
       </div>
 
+      {s.mailOn && (
+        <>
+          <h3>E-mail</h3>
+          <p className="muted small">{s.email ? <>Seu e-mail: <b>{s.email}</b>. Ninguém mais vê.</> : 'Você ainda não cadastrou. Com ele, você recupera a conta se esquecer a senha.'}</p>
+          {mudarEmail || !s.email
+            ? <EmailForm onDone={() => setMudarEmail(false)} />
+            : <div className="modal-actions left"><button className="btn ghost small" onClick={() => setMudarEmail(true)}>Trocar o e-mail</button></div>}
+        </>
+      )}
+
       <h3>Código de recuperação</h3>
       <p className="muted small">
-        O Concord não pede e-mail. Se você esquecer a senha, este código deixa trocar por uma nova. Guarde num lugar seguro (anote ou tire foto).
+        Se você esquecer a senha, este código deixa trocar por uma nova. Guarde num lugar seguro (anote ou tire foto).
         {s.hasRecovery ? ' Você já gerou um: gerar outro faz o antigo parar de valer.' : ' Você ainda não gerou o seu.'}
       </p>
       {codigo ? (

@@ -6,12 +6,12 @@ import { request, patch, type State } from './store';
  * RASCUNHO para revisão de advogado antes de abrir o cadastro (ver a etapa 5 do plano).
  * Mudou o texto? Troque TERMS_VERSION aqui e no servidor (hub.ts): todo mundo aceita de novo.
  */
-export const TERMS_VERSION = '2026-12-30';
+export const TERMS_VERSION = '2026-12-31';
 
 export function RegrasTexto() {
   return (
     <div className="legal">
-      <p className="muted small">Versão de 30/12/2026.</p>
+      <p className="muted small">Versão de 31/12/2026.</p>
       <h3>1. O que é o Concord</h3>
       <p>Um aplicativo grátis para conversar, falar por voz, transmitir a tela e jogar jogos feitos pela própria comunidade. É feito por um grupo de amigos, sem venda de nada por enquanto.</p>
       <h3>2. Quem pode usar</h3>
@@ -56,23 +56,27 @@ export function RegrasTexto() {
 export function PrivacidadeTexto() {
   return (
     <div className="legal">
-      <p className="muted small">Versão de 30/12/2026.</p>
+      <p className="muted small">Versão de 31/12/2026.</p>
       <h3>O que guardamos</h3>
       <ul>
         <li>Seu usuário, o nome que os amigos veem e a senha (guardada embaralhada: ninguém consegue ler).</li>
         <li>A foto, os sons, os jogos e os mapas que você envia.</li>
         <li>Suas mensagens, amigos, grupos, bloqueios e denúncias.</li>
+        <li>A conversa por texto dos servidores de jogo, só enquanto o servidor está aberto. Se alguém denunciar, o que a pessoa denunciada escreveu fica guardado com a denúncia.</li>
         <li>A data em que você confirmou ter 18 anos ou mais e aceitou as regras.</li>
-        <li>O endereço de internet de quem tenta entrar ou se cadastrar, por até 1 hora, só para barrar tentativas em excesso.</li>
+        <li>O endereço de internet de quem tenta entrar ou se cadastrar, por pouco tempo, só para barrar tentativas em excesso.</li>
       </ul>
-      <p>Não pedimos e-mail, telefone nem documento.</p>
+      <p>Não pedimos telefone nem documento.</p>
+      <h3>Seu e-mail</h3>
+      <p>Quando a confirmação por e-mail está ligada, guardamos o seu e-mail para confirmar a conta, trocar a senha e avisar sobre mudanças na conta. Ele não aparece para outras pessoas, não vai para os jogos e não é usado para propaganda. Um cadastro que não foi confirmado é apagado em pouco tempo.</p>
       <h3>Voz e tela</h3>
       <p>Passam pelo serviço de tempo real da Cloudflare e não são gravadas. No controle remoto, a ligação direta pode mostrar o seu endereço de internet para a pessoa a quem você deu o controle.</p>
       <h3>Onde ficam os dados</h3>
       <p>Nos servidores da Cloudflare, que podem ficar fora do Brasil.</p>
       <h3>Quem vê</h3>
       <ul>
-        <li>Suas mensagens: só quem está na conversa ou no grupo.</li>
+        <li>Suas mensagens: só quem está na conversa, no grupo ou no mesmo servidor de jogo.</li>
+        <li>Em um servidor de jogo, quem está na partida vê o seu nome, foto e personagem.</li>
         <li>O admin não vê conversas privadas. Uma mensagem só chega a ele se alguém a denunciar.</li>
         <li>O admin vê o que você publicou (jogos e mapas), as denúncias e as punições.</li>
         <li>Os jogos rodam isolados e não enxergam a sua conta. Os jogos enviados desde estas regras também não conseguem falar com sites de fora.</li>

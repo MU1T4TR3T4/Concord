@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
 import { hashPassword, inviteCode, randomHex, safeEqual, sha256Hex } from './auth';
+import { cleanEmail, emailKey, mailOn, maskEmail, sendMail, sixDigits } from './mail';
 import { ROOM_MAX_PLAYERS, type RoomStatus } from './room';
 import { gameCsp, gameMime, serveRows, type GameReport } from './store';
 import { conferirMapa, type Ficha } from '../../games/concord/mapa.js';
@@ -69,7 +70,12 @@ type Row = Record<string, SqlStorageValue>;
 // ---- jogos
 /** Jogos que vêm com o servidor (arquivos em /games/<id>/, publicados junto com a versão web). */
 /** Versão das regras de uso e da política de privacidade. Mudou o texto, muda aqui: todos aceitam de novo. */
-const TERMS_VERSION = '2026-12-30';
+const TERMS_VERSION = '2026-12-31';
+/** Código de e-mail: vale 15 minutos e aceita poucas tentativas. */
+const MAIL_CODE_MS = 900_000;
+const MAIL_TRIES = 5;
+/** Teto de e-mails por dia: segura gasto e abuso, mesmo que os outros limites falhem. */
+const MAIL_PER_DAY = 600;
 /** Letras do código de recuperação: sem 0/O e 1/I, para não confundir ao copiar. */
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -306,6 +312,7 @@ export class Hub extends DurableObject<Env> {
       ['users', 'ban INTEGER NOT NULL DEFAULT 0'], ['users', 'suspended_until INTEGER NOT NULL DEFAULT 0'],
       ['users', 'no_upload INTEGER NOT NULL DEFAULT 0'],
       ['users', 'terms_version TEXT'], ['users', 'adult_at INTEGER'], ['users', 'recovery_hash TEXT'],
+      ['users', 'email TEXT'], ['users', 'email_key TEXT'],
       ['games', 'hidden INTEGER NOT NULL DEFAULT 0'], ['games', 'hide_reason TEXT'], ['games', 'reject_ver INTEGER NOT NULL DEFAULT 0'],
       ['games', 'reject_reason TEXT'], ['games', "stored TEXT NOT NULL DEFAULT 'hub'"],
       ['game_versions', 'strict INTEGER NOT NULL DEFAULT 0'], ['game_versions', 'report TEXT'],
@@ -317,6 +324,13 @@ export class Hub extends DurableObject<Env> {
       }
     }
     this.sql.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email_key) WHERE email_key IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS pending_users (
+        id TEXT PRIMARY KEY, email TEXT NOT NULL, username TEXT NOT NULL, display_name TEXT NOT NULL, pass_hash TEXT NOT NULL,
+        salt TEXT NOT NULL, code_hash TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS email_codes (
+        user_id TEXT NOT NULL, kind TEXT NOT NULL, email TEXT NOT NULL, code_hash TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
+        expires INTEGER NOT NULL, PRIMARY KEY (user_id, kind));
       CREATE TABLE IF NOT EXISTS rooms (
         id TEXT PRIMARY KEY, game_id TEXT NOT NULL, ver INTEGER NOT NULL, name TEXT NOT NULL, owner_id TEXT NOT NULL,
         vis TEXT NOT NULL, code TEXT NOT NULL, max INTEGER NOT NULL, players TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL);
@@ -371,6 +385,10 @@ export class Hub extends DurableObject<Env> {
       if (!key || !given || !safeEqual(given, key)) return Response.json({ error: 'Não autorizado' }, { status: 401 });
       return Response.json(this.all('SELECT username, display_name AS displayName, created_at AS createdAt FROM users ORDER BY created_at'));
     }
+    // O que a tela de entrada precisa pedir.
+    if (req.method === 'GET' && url.pathname === '/api/config') {
+      return json({ email: mailOn(this.env), convite: this.inviteOn() });
+    }
     // Prévia pública de um convite: quem recebe o link vê o nome do grupo antes de entrar.
     if (req.method === 'GET' && url.pathname.startsWith('/api/invite/')) {
       const code = decodeURIComponent(url.pathname.slice('/api/invite/'.length)).trim().toUpperCase();
@@ -410,6 +428,10 @@ export class Hub extends DurableObject<Env> {
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
       const body = await readJson(req);
       const ip = req.headers.get('CF-Connecting-IP') ?? 'local';
+      if (url.pathname === '/api/register/confirm') return json(await this.confirmRegister(body, ip));
+      if (url.pathname === '/api/register/resend') return json(await this.resendRegister(body));
+      if (url.pathname === '/api/recover/email') return json(await this.forgot(body, ip));
+      if (url.pathname === '/api/recover/email/confirm') return json(await this.recoverByEmail(body, ip));
       if (url.pathname === '/api/register') return json(await this.register(body, ip));
       if (url.pathname === '/api/login') return json(await this.login(body, ip));
       if (url.pathname === '/api/recover') return json(await this.recover(body, ip));
@@ -1015,7 +1037,17 @@ export class Hub extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    if (await this.migrateSome()) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    if (await this.migrateSome()) return void (await this.ctx.storage.setAlarm(Date.now() + 1000));
+    // Faxina: tentativas vencidas (guardam endereço de internet), cadastros não confirmados e códigos velhos.
+    const now = Date.now();
+    this.sql.exec('DELETE FROM attempts WHERE reset_at < ?', now);
+    this.sql.exec('DELETE FROM pending_users WHERE expires < ?', now - 3_600_000);
+    this.sql.exec('DELETE FROM email_codes WHERE expires < ?', now);
+    if (this.one('SELECT 1 AS x FROM attempts UNION ALL SELECT 1 FROM pending_users LIMIT 1')) await this.ctx.storage.setAlarm(now + 3_600_000);
+  }
+
+  private async planCleanup(): Promise<void> {
+    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 3_600_000);
   }
 
   // ---------------------------------------------------------------- mapas da comunidade
@@ -1093,7 +1125,10 @@ export class Hub extends DurableObject<Env> {
     const now = Date.now();
     const r = this.one('SELECT n, reset_at FROM attempts WHERE k = ?', key);
     if (!r || Number(r.reset_at) < now) {
-      if (count) this.sql.exec('INSERT OR REPLACE INTO attempts (k, n, reset_at) VALUES (?, 1, ?)', key, now + windowMs);
+      if (count) {
+        this.sql.exec('INSERT OR REPLACE INTO attempts (k, n, reset_at) VALUES (?, 1, ?)', key, now + windowMs);
+        this.ctx.waitUntil(this.planCleanup());
+      }
       return false;
     }
     if (Number(r.n) >= max) return true;
@@ -1360,7 +1395,7 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('DELETE FROM attempts WHERE reset_at < ?', Date.now());
     if (this.tooMany(`reg:${ip}`, 5, 3_600_000)) throw new Fail('Muitos cadastros daqui em pouco tempo. Tente de novo em 1 hora.');
     // Compara sem diferenciar maiúsculas e ignorando espaços/quebras de linha nas pontas.
-    const required = this.env.REGISTRATION_CODE?.trim().toUpperCase();
+    const required = this.inviteOn() ? this.env.REGISTRATION_CODE!.trim().toUpperCase() : '';
     // O nome do admin dá poder sobre tudo: só o dono do servidor cria essa conta, pondo a ADMIN_KEY no campo do código.
     const adminKey = this.env.ADMIN_KEY?.trim();
     const isOwner = Boolean(adminKey) && safeEqual(String(body.code ?? '').trim(), adminKey!);
@@ -1380,6 +1415,8 @@ export class Hub extends DurableObject<Env> {
 
     if (this.one('SELECT id FROM users WHERE username = ?', username)) throw new Fail('Esse usuário já existe');
 
+    if (mailOn(this.env) && !isOwner) return this.startRegister({ username, displayName, password }, body.email);
+
     const id = crypto.randomUUID();
     const salt = randomHex(16);
     const hash = await hashPassword(password, salt);
@@ -1388,6 +1425,148 @@ export class Hub extends DurableObject<Env> {
       id, username, displayName, hash, salt, Date.now(), TERMS_VERSION, Date.now(),
     );
     return { token: await this.newSession(id), user: this.user(id)! };
+  }
+
+  // ---------------------------------------------------------------- e-mail da conta
+  //
+  // Com o e-mail ligado, a conta só passa a existir depois do código. As respostas nunca contam se um e-mail já tem
+  // conta: quem descobre isso é só o dono da caixa de entrada, pelo próprio e-mail.
+
+  /** O código de convite está sendo pedido? O admin liga e desliga. */
+  private inviteOn(): boolean {
+    return Boolean(this.env.REGISTRATION_CODE?.trim()) && this.one("SELECT v FROM hub_kv WHERE k = 'convite'")?.v !== 'off';
+  }
+
+  private userByEmail(email: string): Row | null {
+    return this.one('SELECT * FROM users WHERE email_key = ?', emailKey(email));
+  }
+
+  private codeHash(scope: string, code: unknown): Promise<string> {
+    return sha256Hex(`mail:${scope}:${String(code ?? '').replace(/\D/g, '')}`);
+  }
+
+  /** Cada caixa de entrada recebe no máximo 5 e-mails por hora e 10 por dia, venha o pedido de onde vier. */
+  private async mail(to: string, subject: string, lines: string[], code?: string): Promise<void> {
+    const k = emailKey(to);
+    if (this.tooMany(`mail:h:${k}`, 5, 3_600_000) || this.tooMany(`mail:d:${k}`, 10, 86_400_000)) {
+      throw new Fail('Já mandamos vários e-mails para esse endereço. Veja também a caixa de spam ou espere 1 hora.');
+    }
+    if (this.tooMany('mail:total', MAIL_PER_DAY, 86_400_000)) throw new Fail('Muitos pedidos hoje. Tente de novo amanhã.');
+    try {
+      await sendMail(this.env, to, subject, lines, code);
+    } catch (e) {
+      console.error('e-mail', (e as { code?: string }).code ?? (e as Error).message);
+      throw new Fail('Não consegui mandar o e-mail. Confira o endereço e tente de novo em alguns minutos.');
+    }
+  }
+
+  private async startRegister(u: { username: string; displayName: string; password: string }, rawEmail: unknown) {
+    const email = cleanEmail(rawEmail);
+    if (!email) throw new Fail('Escreva um e-mail válido');
+    this.sql.exec('DELETE FROM pending_users WHERE expires < ?', Date.now() - 3_600_000);
+    const id = crypto.randomUUID();
+    const code = sixDigits();
+    const salt = randomHex(16);
+    const taken = this.userByEmail(email);
+    const [pass, hash] = [await hashPassword(u.password, salt), await this.codeHash(id, code)];
+    await this.registerMail(email, code);
+    this.sql.exec('INSERT INTO pending_users (id, email, username, display_name, pass_hash, salt, code_hash, expires) VALUES (?,?,?,?,?,?,?,?)',
+      id, email, u.username, u.displayName, pass, salt, taken ? '' : hash, Date.now() + MAIL_CODE_MS);
+    return { confirmar: id, email: maskEmail(email) };
+  }
+
+  /** E-mail que já tem conta: a resposta para quem pediu é igual, mas o código não vale e o aviso vai para o dono da caixa. */
+  private registerMail(email: string, code: string): Promise<void> {
+    const taken = this.userByEmail(email);
+    return taken
+      ? this.mail(email, 'Você já tem conta no Concord', [`Alguém tentou criar uma conta com este e-mail, mas ele já é da conta @${taken.username}.`, 'Se foi você, entre com ela ou use "Esqueci a senha".'])
+      : this.mail(email, 'Seu código do Concord', ['Use este código para terminar de criar a sua conta:', 'Ele vale por 15 minutos.'], code);
+  }
+
+  private async resendRegister(body: Record<string, unknown>) {
+    const p = this.one('SELECT * FROM pending_users WHERE id = ?', String(body.id ?? ''));
+    if (!p) throw new Fail('Esse cadastro venceu. Comece de novo.');
+    if (this.tooMany(`resend:${p.id}`, 1, 60_000)) throw new Fail('Espere 1 minuto para pedir outro código.');
+    const code = sixDigits();
+    const hash = await this.codeHash(String(p.id), code);
+    await this.registerMail(String(p.email), code);
+    this.sql.exec('UPDATE pending_users SET code_hash = ?, tries = 0, expires = ? WHERE id = ?', p.code_hash ? hash : '', Date.now() + MAIL_CODE_MS, p.id);
+    return { ok: true };
+  }
+
+  private async confirmRegister(body: Record<string, unknown>, ip: string) {
+    if (this.tooMany(`conf:${ip}`, 30, 3_600_000)) throw new Fail('Muitas tentativas. Espere 1 hora.');
+    const id = String(body.id ?? '');
+    const hash = await this.codeHash(id, body.codigo);
+    const p = this.one('SELECT * FROM pending_users WHERE id = ?', id);
+    if (!p || Number(p.expires) < Date.now()) throw new Fail('O código venceu. Peça outro.');
+    if (Number(p.tries) >= MAIL_TRIES) throw new Fail('Muitas tentativas erradas. Peça outro código.');
+    this.sql.exec('UPDATE pending_users SET tries = tries + 1 WHERE id = ?', id);
+    if (!p.code_hash || !safeEqual(hash, String(p.code_hash))) throw new Fail('Código errado. Confira no e-mail.');
+    // Sem espera entre conferir e gravar: dois cadastros ao mesmo tempo não ficam com o mesmo nome nem o mesmo e-mail.
+    if (this.one('SELECT id FROM users WHERE username = ?', p.username)) throw new Fail('Esse usuário acabou de ser escolhido por outra pessoa. Comece de novo com outro.');
+    if (this.userByEmail(String(p.email))) throw new Fail('Esse e-mail já tem conta. Use "Esqueci a senha".');
+    const now = Date.now();
+    this.sql.exec(
+      'INSERT INTO users (id, username, display_name, pass_hash, salt, created_at, terms_version, adult_at, email, email_key) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      id, p.username, p.display_name, p.pass_hash, p.salt, now, TERMS_VERSION, now, p.email, emailKey(String(p.email)),
+    );
+    this.sql.exec('DELETE FROM pending_users WHERE id = ? OR email = ?', id, p.email);
+    return { token: await this.newSession(id), user: this.user(id)! };
+  }
+
+  /** "Esqueci a senha": manda o código. A resposta é sempre a mesma, exista a conta ou não. */
+  private async forgot(body: Record<string, unknown>, ip: string) {
+    if (!mailOn(this.env)) throw new Fail('A troca por e-mail ainda não está ligada. Use o código de recuperação.');
+    if (this.tooMany(`forgot:${ip}`, 10, 3_600_000)) throw new Fail('Muitos pedidos. Espere 1 hora.');
+    const email = cleanEmail(body.email);
+    if (!email) throw new Fail('Escreva um e-mail válido');
+    const u = this.userByEmail(email);
+    if (u && !this.accountBlock(String(u.id))) this.ctx.waitUntil(this.sendUserCode(String(u.id), 'senha', String(u.email)).catch(() => undefined));
+    return { ok: true };
+  }
+
+  private async sendUserCode(uid: string, kind: 'senha' | 'email', email: string): Promise<void> {
+    const code = sixDigits();
+    const hash = await this.codeHash(`${uid}:${kind}`, code);
+    await this.mail(email, 'Seu código do Concord', [kind === 'senha' ? 'Use este código para trocar a senha da sua conta:' : 'Use este código para confirmar o e-mail da sua conta:', 'Ele vale por 15 minutos.'], code);
+    this.sql.exec('INSERT OR REPLACE INTO email_codes (user_id, kind, email, code_hash, tries, expires) VALUES (?,?,?,?,0,?)', uid, kind, email, hash, Date.now() + MAIL_CODE_MS);
+  }
+
+  /** Confere (e gasta) um código. Devolve o e-mail para onde ele foi, ou null. */
+  private async takeUserCode(uid: string, kind: 'senha' | 'email', code: unknown): Promise<string | null> {
+    const hash = await this.codeHash(`${uid}:${kind}`, code);
+    const c = this.one('SELECT * FROM email_codes WHERE user_id = ? AND kind = ?', uid, kind);
+    if (!c || Number(c.expires) < Date.now() || Number(c.tries) >= MAIL_TRIES) return null;
+    this.sql.exec('UPDATE email_codes SET tries = tries + 1 WHERE user_id = ? AND kind = ?', uid, kind);
+    if (!c.code_hash || !safeEqual(hash, String(c.code_hash))) return null;
+    this.sql.exec('DELETE FROM email_codes WHERE user_id = ? AND kind = ?', uid, kind);
+    return String(c.email);
+  }
+
+  private async recoverByEmail(body: Record<string, unknown>, ip: string) {
+    if (this.tooMany(`rec:ip:${ip}`, 15, 3_600_000)) throw new Fail('Muitas tentativas. Espere 1 hora e tente de novo.');
+    const password = typeof body.nova === 'string' ? body.nova : '';
+    if (password.length < 6 || password.length > 100) throw new Fail('A senha nova deve ter pelo menos 6 caracteres');
+    const email = cleanEmail(body.email);
+    const u = email ? this.userByEmail(email) : null;
+    if (!u || !(await this.takeUserCode(String(u.id), 'senha', body.codigo))) throw new Fail('Código errado ou vencido. Confira no e-mail ou peça outro.');
+    const id = String(u.id);
+    const blocked = this.accountBlock(id);
+    if (blocked) throw new Fail(blocked);
+    await this.resetPassword(id, password);
+    this.sql.exec('DELETE FROM attempts WHERE k = ?', `login:u:${u.username}`);
+    return { token: await this.newSession(id), user: this.user(id)! };
+  }
+
+  /** Senha nova por recuperação: nada de antes continua valendo (sessões e códigos). */
+  private async resetPassword(id: string, password: string): Promise<void> {
+    const salt = randomHex(16);
+    this.sql.exec('UPDATE users SET pass_hash = ?, salt = ?, recovery_hash = NULL WHERE id = ?', await hashPassword(password, salt), salt, id);
+    this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', id);
+    this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', id);
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ?', id);
+    for (const sk of this.sockets()) if (sk.att.uid === id) this.closeSocket(sk.ws, 'Sua senha foi trocada. Entre de novo.');
   }
 
   /** Troca a senha com o código de recuperação (que a pessoa guardou) ou com um código que o admin gerou. */
@@ -1413,14 +1592,8 @@ export class Hub extends DurableObject<Env> {
     const id = String(row.id);
     const blocked = this.accountBlock(id);
     if (blocked) throw new Fail(blocked);
-    const salt = randomHex(16);
-    this.sql.exec('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?', await hashPassword(password, salt), salt, id);
-    // Código usado não vale de novo. Todas as sessões antigas caem.
-    // O código de recuperação cai junto, mesmo quando a troca foi com o código do admin: pode estar com outra pessoa.
-    this.sql.exec('UPDATE users SET recovery_hash = NULL WHERE id = ?', id);
-    this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', id);
-    this.sql.exec('DELETE FROM sessions WHERE user_id = ?', id);
-    for (const sk of this.sockets()) if (sk.att.uid === id) this.closeSocket(sk.ws, 'Sua senha foi trocada. Entre de novo.');
+    // Código usado não vale de novo. O de recuperação cai junto, mesmo quando a troca foi com o código do admin.
+    await this.resetPassword(id, password);
     this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', keys[0], `login:u:${username}`);
     return { token: await this.newSession(id), user: this.user(id)!, recoveryUsed: byRecovery };
   }
@@ -1495,6 +1668,9 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('DELETE FROM bonecos WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM warnings WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', uid);
+    this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', uid);
+    const mailbox = this.one('SELECT email_key FROM users WHERE id = ?', uid)?.email_key;
+    if (mailbox) this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', `mail:h:${mailbox}`, `mail:d:${mailbox}`);
     const username = this.one('SELECT username FROM users WHERE id = ?', uid)?.username;
     this.sql.exec('DELETE FROM attempts WHERE k LIKE ? OR k LIKE ?', `login:u:${username}`, `rec:u:${username}`);
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', uid);
@@ -1653,10 +1829,49 @@ export class Hub extends DurableObject<Env> {
         const hadCode = Boolean(this.one('SELECT recovery_hash FROM users WHERE id = ?', uid)?.recovery_hash);
         this.sql.exec('UPDATE users SET recovery_hash = NULL WHERE id = ?', uid);
         this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', uid);
+        this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', uid);
         // Os outros aparelhos saem; este continua.
         this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', uid, att.th ?? '');
         for (const sk of this.sockets(ws)) if (sk.att.uid === uid && sk.att.th !== att.th) this.closeSocket(sk.ws, 'Sua senha foi trocada. Entre de novo.');
         return { codigoApagado: hadCode };
+      }
+      case 'account.email.set': {
+        // Conta antiga sem e-mail, ou troca de e-mail. Só vale depois do código que chega na caixa nova.
+        if (!mailOn(this.env)) throw new Fail('O e-mail ainda não está ligado neste servidor.');
+        await this.checkPassword(uid, d.senha);
+        const email = cleanEmail(d.email);
+        if (!email) throw new Fail('Escreva um e-mail válido');
+        const owner = this.userByEmail(email);
+        if (owner && owner.id !== uid) {
+          // Já é de outra conta: avisa só o dono da caixa, sem contar aqui.
+          await this.mail(email, 'Você já tem conta no Concord', [`Alguém tentou usar este e-mail em outra conta, mas ele já é da conta @${owner.username}.`]);
+          this.sql.exec("DELETE FROM email_codes WHERE user_id = ? AND kind = 'email'", uid);
+        } else await this.sendUserCode(uid, 'email', email);
+        return { email: maskEmail(email) };
+      }
+      case 'account.email.confirm': {
+        const email = await this.takeUserCode(uid, 'email', d.codigo);
+        if (!email) throw new Fail('Código errado ou vencido. Confira no e-mail ou peça outro.');
+        const owner = this.userByEmail(email);
+        if (owner && owner.id !== uid) throw new Fail('Esse e-mail já é de outra conta.');
+        const old = this.one('SELECT email FROM users WHERE id = ?', uid)?.email;
+        this.sql.exec('UPDATE users SET email = ?, email_key = ? WHERE id = ?', email, emailKey(email), uid);
+        this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', uid);
+        if (old && emailKey(String(old)) !== emailKey(email)) {
+          this.ctx.waitUntil(this.mail(String(old), 'O e-mail da sua conta mudou', ['O e-mail da sua conta no Concord foi trocado por outro.', 'Se não foi você, fale com o admin agora.']).catch(() => undefined));
+        }
+        return { email: maskEmail(email) };
+      }
+      case 'admin.convite': {
+        // Abre ou fecha a porta do cadastro.
+        this.requireAdmin(uid);
+        if (typeof d.pedir === 'boolean') {
+          if (!d.pedir && !mailOn(this.env)) throw new Fail('Para abrir o cadastro sem código, ligue antes a confirmação por e-mail.');
+          if (d.pedir && !this.env.REGISTRATION_CODE?.trim()) throw new Fail('O servidor não tem um código de convite configurado (REGISTRATION_CODE).');
+          this.sql.exec("INSERT OR REPLACE INTO hub_kv (k, v) VALUES ('convite', ?)", d.pedir ? 'on' : 'off');
+          this.logAdmin(uid, d.pedir ? 'passou a pedir código no cadastro' : 'abriu o cadastro sem código', '');
+        }
+        return { pedir: this.inviteOn(), email: mailOn(this.env), temCodigo: Boolean(this.env.REGISTRATION_CODE?.trim()) };
       }
       case 'account.recovery': {
         // Código de recuperação: aparece uma vez só; o servidor guarda só a marca dele.
@@ -1667,7 +1882,7 @@ export class Hub extends DurableObject<Env> {
       }
       case 'account.export': {
         // LGPD: a pessoa baixa os próprios dados.
-        const u = this.one('SELECT username, display_name, created_at, terms_version, adult_at FROM users WHERE id = ?', uid)!;
+        const u = this.one('SELECT username, display_name, created_at, terms_version, adult_at, email FROM users WHERE id = ?', uid)!;
         const name = (id: unknown) => String(this.one('SELECT username FROM users WHERE id = ?', String(id))?.username ?? 'conta apagada');
         const channel = (id: string) => {
           if (id.startsWith('dm:')) return `conversa com @${name(id.split(':').find((x, i) => i > 0 && x !== uid))}`;
@@ -1676,7 +1891,7 @@ export class Hub extends DurableObject<Env> {
         };
         return {
           geradoEm: new Date().toISOString(),
-          conta: { usuario: u.username, nome: u.display_name, criadaEm: new Date(Number(u.created_at)).toISOString(), regrasAceitas: u.terms_version, maiorDe18ConfirmadoEm: u.adult_at ? new Date(Number(u.adult_at)).toISOString() : null },
+          conta: { usuario: u.username, email: u.email ?? null, nome: u.display_name, criadaEm: new Date(Number(u.created_at)).toISOString(), regrasAceitas: u.terms_version, maiorDe18ConfirmadoEm: u.adult_at ? new Date(Number(u.adult_at)).toISOString() : null },
           amigos: this.friendRows(uid).filter((f) => f.status === 'accepted').map((f) => name(f.a === uid ? f.b : f.a)),
           bloqueados: this.blockedBy(uid).map(name),
           grupos: this.all('SELECT g.name, g.owner_id FROM group_members m JOIN groups g ON g.id = m.group_id WHERE m.user_id = ?', uid).map((g) => ({ nome: g.name, dono: g.owner_id === uid })),
@@ -3119,6 +3334,8 @@ export class Hub extends DurableObject<Env> {
       blocked: this.blockedBy(uid),
       termsOk: this.one('SELECT terms_version FROM users WHERE id = ?', uid)?.terms_version === TERMS_VERSION,
       termsVersion: TERMS_VERSION,
+      mailOn: mailOn(this.env),
+      email: ((e) => (e ? maskEmail(String(e)) : null))(this.one('SELECT email FROM users WHERE id = ?', uid)?.email),
       hasRecovery: Boolean(this.one('SELECT recovery_hash FROM users WHERE id = ?', uid)?.recovery_hash),
       warnings: this.all('SELECT text, at FROM warnings WHERE user_id = ? AND read = 0 ORDER BY at', uid),
     };

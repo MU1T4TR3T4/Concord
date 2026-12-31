@@ -476,11 +476,31 @@ function Meter({ label, value, max, text }: { label: string; value: number; max:
   );
 }
 
+/** Abre ou fecha a porta: pedir (ou não) o código de convite no cadastro. */
+function Porta() {
+  const [p, setP] = useState<{ pedir: boolean; email: boolean; temCodigo: boolean } | null>(null);
+  const [error, setError] = useState('');
+  const call = (d: Record<string, unknown>) => { setError(''); request<NonNullable<typeof p>>('admin.convite', d).then(setP).catch((e: Error) => setError(e.message)); };
+  useEffect(() => call({}), []);
+  if (!p) return error ? <div className="error">{error}</div> : null;
+  return (
+    <div className="admin-row static porta">
+      <span className="grow">
+        <b>{p.pedir ? 'Cadastro só com código de convite' : p.temCodigo || p.email ? 'Cadastro aberto para todos' : 'Cadastro aberto: o servidor não tem código de convite'}</b>
+        <span className="muted small"> · confirmação por e-mail {p.email ? 'ligada' : 'desligada'}</span>
+        {error && <div className="error small">{error}</div>}
+      </span>
+      {p.temCodigo && <button className="btn ghost small" onClick={() => { if (!p.pedir || window.confirm('Abrir o cadastro para qualquer pessoa, sem código de convite?')) call({ pedir: !p.pedir }); }}>{p.pedir ? 'Abrir para todos' : 'Pedir código'}</button>}
+    </div>
+  );
+}
+
 function UsageTab({ rev, setError }: { rev: number; setError: (e: string) => void }) {
   const u = useAdmin<Usage>('admin.usage', rev, setError);
   if (!u) return <div className="muted">Carregando…</div>;
   return (
     <div className="admin-list">
+      <Porta />
       <Meter label="Pedidos hoje" value={u.requests} max={u.requestLimit} text={`${u.requests.toLocaleString('pt-BR')} de ${u.requestLimit.toLocaleString('pt-BR')}`} />
       <Meter label="Espaço guardado" value={u.bytes} max={u.byteLimit} text={`${mb(u.bytes)} de ${(u.byteLimit / 1024 ** 3).toFixed(0)} GB`} />
       <div className="muted small">

@@ -8,7 +8,7 @@ import {
   parseGameLink,
   openGameLink,
   activeTextChannel, clearUnread, dmChannelId, joinVoice, leaveVoice, loadHistory, login, logout, openGroup,
-  recoverPassword, register, request, setView, setVoiceFlags, useStore, type Friend, type Group, type State, type User,
+  confirmRegister, forgotPassword, recoverPassword, register, request, resendRegister, resetByEmail, serverConfig, setView, setVoiceFlags, useStore, type Friend, type Group, type State, type User,
 } from './store';
 import { Avatar, Back, FormModal, Icon, IconButton, type FormSpec } from './ui';
 import { SettingsModal } from './Settings';
@@ -18,6 +18,7 @@ import { Badges } from './Badges';
 import { GamePlayer, GamesView } from './Games';
 import { AdminView } from './Admin';
 import { ReportModal, WarningsModal } from './Safety';
+import { CodeField, EmailGate } from './Email';
 import { AceiteCheck, TERMS_VERSION, TermsGate } from './Legal';
 
 export function App() {
@@ -86,6 +87,7 @@ export function App() {
       {s.pendingInvite && s.status === 'ready' && <InviteModal code={s.pendingInvite} s={s} />}
       <WarningsModal s={s} />
       <TermsGate s={s} />
+      <EmailGate s={s} />
       {gate}
     </div>
   );
@@ -143,7 +145,15 @@ function UpdateGate({ s }: { s: State }) {
 
 function AuthScreen() {
   const st = useStore();
-  const [mode, setMode] = useState<'login' | 'register' | 'recover'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'confirm' | 'forgot' | 'reset' | 'recover'>('login');
+  const [config, setConfig] = useState({ email: false, convite: true });
+  const [email, setEmail] = useState('');
+  const [mailCode, setMailCode] = useState('');
+  /** Cadastro esperando o código: o id dele e o e-mail coberto. */
+  const [pending, setPending] = useState({ id: '', email: '' });
+  const [note, setNote] = useState('');
+  useEffect(() => { void serverConfig().then(setConfig).catch(() => undefined); }, []);
+  const go = (m: typeof mode) => { setMode(m); setError(''); setNote(''); setMailCode(''); };
   const [aceite, setAceite] = useState(false);
   const [recCode, setRecCode] = useState('');
   const [username, setUsername] = useState('');
@@ -159,11 +169,28 @@ function AuthScreen() {
     setError('');
     try {
       if (mode === 'login') await login(username, password);
+      else if (mode === 'confirm') await confirmRegister(pending.id, mailCode);
+      else if (mode === 'forgot') {
+        await forgotPassword(email);
+        go('reset');
+        setPassword('');
+        setBusy(false);
+      } else if (mode === 'reset') {
+        await resetByEmail(email, mailCode, password);
+        patch({ notice: 'Senha trocada. Os outros aparelhos saíram da conta.' });
+      }
       else if (mode === 'recover') {
         await recoverPassword(username, recCode, password);
         patch({ notice: 'Senha trocada. O código de recuperação antigo parou de valer: gere outro em Configurações → Conta.' });
       }
-      else await register({ username, displayName, password, code, adulto: aceite, termos: TERMS_VERSION });
+      else {
+        const r = await register({ username, displayName, password, code, email, adulto: aceite, termos: TERMS_VERSION });
+        if (r.confirmar) {
+          setPending({ id: r.confirmar, email: r.email ?? email });
+          go('confirm');
+          setBusy(false);
+        }
+      }
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -175,13 +202,25 @@ function AuthScreen() {
       <form className="auth-card" onSubmit={submit}>
         <img className="logo-img" src="./icon-192.png" alt="" />
         <div className="logo center">Concord</div>
-        <p className="muted">{mode === 'login' ? 'Entre para falar com seus amigos.' : mode === 'recover' ? 'Troque a senha com o seu código de recuperação.' : 'Crie sua conta em segundos.'}</p>
+        <p className="muted">{{
+          login: 'Entre para falar com seus amigos.', register: 'Crie sua conta em segundos.', recover: 'Troque a senha com o seu código de recuperação.',
+          confirm: `Mandamos um código para ${pending.email}. Ele vale por 15 minutos. Veja também a caixa de spam.`,
+          forgot: 'Escreva o e-mail da sua conta. Vamos mandar um código para trocar a senha.',
+          reset: `Se ${email} tiver uma conta, o código chega em instantes. Veja também a caixa de spam.`,
+        }[mode]}</p>
         <InviteBanner />
         {st.authError && <div className="error">{st.authError}</div>}
-        <label>
+        {(mode === 'confirm' || mode === 'reset') && <CodeField value={mailCode} onChange={setMailCode} />}
+        {(mode === 'forgot' || (mode === 'register' && config.email)) && (
+          <label>
+            <span>E-mail (só você vê)</span>
+            <input type="email" autoFocus={mode === 'forgot'} value={email} onChange={(e) => setEmail(e.target.value)} maxLength={254} autoComplete="email" />
+          </label>
+        )}
+        {(mode === 'login' || mode === 'register' || mode === 'recover') && <label>
           <span>Usuário</span>
           <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} maxLength={20} autoComplete="username" />
-        </label>
+        </label>}
         {mode === 'register' && (
           <label>
             <span>Nome que os amigos vão ver</span>
@@ -194,14 +233,14 @@ function AuthScreen() {
             <input value={recCode} onChange={(e) => setRecCode(e.target.value)} maxLength={24} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" />
           </label>
         )}
-        <label>
-          <span>{mode === 'recover' ? 'Senha nova' : 'Senha'}</span>
+        {mode !== 'confirm' && mode !== 'forgot' && <label>
+          <span>{mode === 'recover' || mode === 'reset' ? 'Senha nova' : 'Senha'}</span>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={100}
             autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
-        </label>
-        {mode === 'register' && (
+        </label>}
+        {mode === 'register' && config.convite && (
           <label>
-            <span>Código de convite (se o dono do servidor pediu)</span>
+            <span>Código de convite</span>
             <input value={code} onChange={(e) => setCode(e.target.value)} maxLength={200} />
           </label>
         )}
@@ -210,13 +249,22 @@ function AuthScreen() {
           <p className="muted small">Não tem o código? Peça ao admin: ele confere que é você e gera um código que vale por 24 horas.</p>
         )}
         {error && <div className="error">{error}</div>}
-        <button className="btn primary wide" disabled={busy || (mode === 'register' && !aceite)}>
-          {mode === 'login' ? 'Entrar' : mode === 'recover' ? 'Trocar a senha e entrar' : 'Criar conta'}
+        {note && <div className="success">{note}</div>}
+        <button className="btn primary wide" disabled={busy || (mode === 'register' && !aceite) || ((mode === 'confirm' || mode === 'reset') && mailCode.length !== 6)}>
+          {{ login: 'Entrar', register: 'Criar conta', confirm: 'Confirmar e entrar', forgot: 'Mandar o código', reset: 'Trocar a senha e entrar', recover: 'Trocar a senha e entrar' }[mode]}
         </button>
-        <button type="button" className="link" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); }}>
+        {mode === 'confirm' && (
+          <button type="button" className="link" onClick={() => {
+            setError('');
+            setNote('');
+            resendRegister(pending.id).then(() => setNote('Mandamos outro código. O anterior não vale mais.')).catch((e: Error) => setError(e.message));
+          }}>Mandar outro código</button>
+        )}
+        <button type="button" className="link" onClick={() => go(mode === 'login' ? 'register' : 'login')}>
           {mode === 'login' ? 'Ainda não tenho conta' : 'Já tenho conta'}
         </button>
-        {mode === 'login' && <button type="button" className="link" onClick={() => { setMode('recover'); setError(''); }}>Esqueci a senha</button>}
+        {mode === 'login' && <button type="button" className="link" onClick={() => go(config.email ? 'forgot' : 'recover')}>Esqueci a senha</button>}
+        {(mode === 'forgot' || mode === 'reset') && <button type="button" className="link" onClick={() => go('recover')}>Tenho um código de recuperação</button>}
       </form>
     </div>
   );
