@@ -79,7 +79,7 @@ export function App() {
         {s.view.kind === 'admin' ? <AdminView s={s} /> : s.view.kind === 'games' ? <GamesView s={s} /> : group ? <GroupMain s={s} group={group} /> : <HomeMain s={s} ask={setForm} />}
       </main>
       {group && <Members s={s} group={group} />}
-      {s.play && <GamePlayer key={`${s.play.gameId}${s.play.solo}${s.play.teste ? `${s.play.teste.mapId}~${s.play.teste.v}` : ''}`} s={s} />}
+      {s.play && <GamePlayer key={`${s.play.gameId}${s.play.solo}${s.play.roomId ?? ''}${s.play.teste ? `${s.play.teste.mapId}~${s.play.teste.v}` : ''}`} s={s} />}
       {form && <FormModal spec={form} onClose={() => setForm(null)} />}
       {settings && <SettingsModal s={s} onClose={() => setSettings(false)} />}
       {s.profileUserId && <ProfileModal key={s.profileUserId} s={s} userId={s.profileUserId} />}

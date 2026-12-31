@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
 import { hashPassword, inviteCode, randomHex, safeEqual, sha256Hex } from './auth';
+import { ROOM_MAX_PLAYERS, type RoomStatus } from './room';
 import { gameCsp, gameMime, serveRows, type GameReport } from './store';
 import { conferirMapa, type Ficha } from '../../games/concord/mapa.js';
 import fichaBalaCity from '../../games/concord/guias/linha-de-fogo.json';
@@ -86,6 +87,10 @@ const MAX_GAME_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_GAME_FILES = 600;
 const MAX_GAMES = 30;
 const MAX_GAMES_PER_USER = 8;
+// ---- servidores de jogo
+const ROOM_VIS = ['aberto', 'amigos', 'privado'];
+const MAX_ROOMS = 300;
+const MAX_ROOMS_PER_USER = 3;
 /** Capa e fotos (imagens) e vídeo da página do jogo. */
 const MAX_GAME_IMAGE_BYTES = 1_500_000;
 const MAX_GAME_VIDEO_BYTES = 15 * 1024 * 1024;
@@ -312,6 +317,9 @@ export class Hub extends DurableObject<Env> {
       }
     }
     this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS rooms (
+        id TEXT PRIMARY KEY, game_id TEXT NOT NULL, ver INTEGER NOT NULL, name TEXT NOT NULL, owner_id TEXT NOT NULL,
+        vis TEXT NOT NULL, code TEXT NOT NULL, max INTEGER NOT NULL, players TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS hub_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS blocks (blocker TEXT NOT NULL, blocked TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (blocker, blocked));
       CREATE TABLE IF NOT EXISTS reports (
@@ -656,6 +664,9 @@ export class Hub extends DurableObject<Env> {
       }
     }
     // Quem perdeu o acesso a um jogo que estava jogando sai da partida na hora.
+    for (const r of this.all("SELECT * FROM rooms WHERE players != '[]'")) {
+      for (const p of this.roomPlayers(r)) if (!this.gameVisible(p, String(r.game_id))) this.leaveRooms(p, 'Este jogo não está mais disponível para você', String(r.id));
+    }
     for (const s of this.sockets()) {
       if (!s.att.gm || this.gameVisible(s.att.uid, s.att.gm)) continue;
       this.setAtt(s.ws, { ...s.att, gm: null, gj: 0 });
@@ -1170,6 +1181,7 @@ export class Hub extends DurableObject<Env> {
   private kickUser(target: string): void {
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', target);
     const reason = this.accountBlock(target) ?? 'Sessão encerrada';
+    this.leaveRooms(target, reason);
     for (const s of this.sockets()) {
       if (s.att.uid !== target) continue;
       try {
@@ -1229,6 +1241,93 @@ export class Hub extends DurableObject<Env> {
       pendingMoves: Number(this.one("SELECT COUNT(*) AS n FROM games WHERE stored = 'hub' AND ready = 1")!.n),
       history: this.all('SELECT day, http, ws FROM usage ORDER BY day DESC LIMIT 14'),
     };
+  }
+
+  // ---------------------------------------------------------------- servidores de jogo
+  //
+  // O Hub guarda só a lista e decide quem entra. A partida roda na peça da sala (room.ts), fora daqui.
+
+  private roomPlayers(r: Row): string[] {
+    return JSON.parse(String(r.players)) as string[];
+  }
+
+  private room(id: string) {
+    return this.env.ROOMS.get(this.env.ROOMS.idFromString(id));
+  }
+
+  /** Versão e vagas de um jogo. Todos em um servidor jogam a mesma versão. */
+  private roomGame(uid: string, gameId: string): { ver: number; max: number } {
+    if (!this.gameVisible(uid, gameId)) throw new Fail('Jogo não encontrado');
+    if (BUILTIN_GAMES.some((g) => g.id === gameId)) return { ver: 1, max: 10 };
+    const g = this.one('SELECT * FROM games WHERE id = ?', gameId)!;
+    const max = Math.min(ROOM_MAX_PLAYERS, this.gameMeta(g).maxPlayers ?? 1);
+    if (max < 2) throw new Fail('Este jogo é para uma pessoa só');
+    return { ver: this.shareVer(g), max };
+  }
+
+  /** Pode entrar? O servidor privado só abre com o código. Quem o dono bloqueou (ou bloqueou o dono) fica de fora. */
+  private canEnterRoom(uid: string, r: Row, code = ''): boolean {
+    const owner = String(r.owner_id);
+    if (owner === uid) return true;
+    if (this.blockedEither(uid, owner)) return false;
+    if (r.vis === 'aberto') return true;
+    return (r.vis === 'amigos' && this.isFriend(uid, owner)) || (code !== '' && safeEqual(code, String(r.code)));
+  }
+
+  private roomObj(uid: string, r: Row) {
+    const mine = r.owner_id === uid;
+    return {
+      id: r.id, gameId: r.game_id, name: r.name, owner: this.user(String(r.owner_id))?.displayName ?? 'Alguém', mine,
+      vis: r.vis, count: this.roomPlayers(r).length, max: r.max, code: mine ? r.code : null,
+      friends: this.roomPlayers(r).filter((p) => p !== uid && this.isFriend(uid, p)).length,
+    };
+  }
+
+  /** Servidores deste jogo que a pessoa pode ver, na versão atual, dos mais cheios aos mais vazios. */
+  private roomsFor(uid: string, gameId: string, ver: number): Row[] {
+    // Sobra de um servidor que fechou sem conseguir avisar.
+    this.sql.exec("DELETE FROM rooms WHERE players = '[]' AND at < ?", Date.now() - 300_000);
+    return this.all('SELECT * FROM rooms WHERE game_id = ? AND ver = ?', gameId, ver)
+      .filter((r) => this.canEnterRoom(uid, r))
+      .sort((a, b) => this.roomPlayers(b).length - this.roomPlayers(a).length || Number(a.at) - Number(b.at));
+  }
+
+  private async createRoom(uid: string, gameId: string, name: string, vis: string, max: number, ver: number): Promise<Row> {
+    if (Number(this.one('SELECT COUNT(*) AS n FROM rooms WHERE owner_id = ?', uid)!.n) >= MAX_ROOMS_PER_USER) {
+      throw new Fail(`Você já tem ${MAX_ROOMS_PER_USER} servidores abertos. Eles fecham sozinhos quando ficam vazios.`);
+    }
+    if (Number(this.one('SELECT COUNT(*) AS n FROM rooms')!.n) >= MAX_ROOMS) throw new Fail('Muitos servidores abertos agora. Entre em um que já existe.');
+    if (this.tooMany(`room:${uid}`, 20, 3_600_000)) throw new Fail('Você criou muitos servidores. Espere um pouco.');
+    const id = this.env.ROOMS.newUniqueId().toString();
+    this.sql.exec('INSERT INTO rooms (id, game_id, ver, name, owner_id, vis, code, max, at) VALUES (?,?,?,?,?,?,?,?,?)',
+      id, gameId, ver, name, uid, vis, inviteCode(), max, Date.now());
+    await this.room(id).open({ id, gameId, ver, owner: uid, max });
+    return this.one('SELECT * FROM rooms WHERE id = ?', id)!;
+  }
+
+  /** Reserva a vaga e devolve o bilhete. A pessoa joga em um servidor por vez: sai dos outros. */
+  private async enterRoom(uid: string, r: Row): Promise<{ erro: string } | Record<string, unknown>> {
+    const u = this.user(uid)!;
+    const res = await this.room(String(r.id)).admit({ id: uid, name: u.displayName, ...(u.boneco ? { boneco: u.boneco } : {}) });
+    if ('erro' in res) return res;
+    for (const o of this.all('SELECT id, players FROM rooms WHERE id != ?', r.id)) {
+      if (this.roomPlayers(o).includes(uid)) this.leaveRooms(uid, 'Você entrou em outro servidor', String(o.id));
+    }
+    return { room: this.roomObj(uid, r), bilhete: res.bilhete };
+  }
+
+  /** Tira a pessoa das partidas em servidores (de todas, ou só de uma). */
+  private leaveRooms(uid: string, reason: string, only?: string): void {
+    for (const r of this.all('SELECT id FROM rooms')) {
+      if (only && r.id !== only) continue;
+      this.ctx.waitUntil(this.room(String(r.id)).remove(uid, reason).catch((e) => console.error('sair do servidor', e)));
+    }
+  }
+
+  /** Chamado só pela peça da sala: quem está jogando agora, ou que ela fechou. */
+  async roomStatus(s: RoomStatus): Promise<void> {
+    if (s.closed) this.sql.exec('DELETE FROM rooms WHERE id = ?', s.id);
+    else this.sql.exec('UPDATE rooms SET players = ?, at = ? WHERE id = ?', JSON.stringify(s.players), Date.now(), s.id);
   }
 
   /** Quem joga o mesmo jogo na mesma sala de voz. */
@@ -1340,6 +1439,10 @@ export class Hub extends DurableObject<Env> {
    * Grupos de que ela era dona passam para o membro mais antigo (ou são apagados, se ficarem vazios).
    */
   private async deleteAccount(uid: string, current?: WebSocket): Promise<void> {
+    this.leaveRooms(uid, 'Sua conta foi apagada.');
+    for (const r of this.all('SELECT id FROM rooms WHERE owner_id = ?', uid)) {
+      this.ctx.waitUntil(this.room(String(r.id)).close('Quem criou este servidor apagou a conta').catch(() => undefined));
+    }
     // grupos
     for (const g of this.all('SELECT group_id FROM group_members WHERE user_id = ?', uid)) {
       const gid = String(g.group_id);
@@ -1404,6 +1507,8 @@ export class Hub extends DurableObject<Env> {
 
   /** Fecha uma conexão avisando o motivo (o app volta para a tela de entrada). */
   private closeSocket(ws: WebSocket, reason: string): void {
+    const uid = (ws.deserializeAttachment() as Att | null)?.uid;
+    if (uid) this.leaveRooms(uid, reason);
     try {
       ws.send(JSON.stringify({ ev: 'account.blocked', d: { reason } }));
     } catch {
@@ -2003,6 +2108,48 @@ export class Hub extends DurableObject<Env> {
       }
 
       // ---- jogos: quem está na mesma sala de voz joga a mesma partida
+      case 'room.list': {
+        const gameId = String(d.gameId ?? '');
+        const { ver, max } = this.roomGame(uid, gameId);
+        return { max, rooms: this.roomsFor(uid, gameId, ver).filter((r) => r.players !== '[]').slice(0, 100).map((r) => this.roomObj(uid, r)) };
+      }
+      case 'room.quick': {
+        // "Jogar agora": o servidor aberto mais cheio que ainda tem vaga e onde não há ninguém bloqueado. Sem nenhum, cria.
+        const gameId = String(d.gameId ?? '');
+        const { ver, max } = this.roomGame(uid, gameId);
+        for (const r of this.roomsFor(uid, gameId, ver)) {
+          const ps = this.roomPlayers(r);
+          if (r.vis !== 'aberto' || ps.length >= Number(r.max) || ps.some((p) => this.blockedEither(uid, p))) continue;
+          const res = await this.enterRoom(uid, r);
+          if (!('erro' in res)) return res;
+        }
+        const res = await this.enterRoom(uid, await this.createRoom(uid, gameId, `Servidor de ${this.user(uid)!.displayName}`.slice(0, 40), 'aberto', max, ver));
+        if ('erro' in res) throw new Fail(String(res.erro));
+        return res;
+      }
+      case 'room.create': {
+        const gameId = String(d.gameId ?? '');
+        const { ver, max } = this.roomGame(uid, gameId);
+        const name = str(d.name, 'Nome do servidor', 2, 40);
+        const vis = String(d.vis ?? '');
+        if (!ROOM_VIS.includes(vis)) throw new Fail('Escolha quem pode entrar');
+        const seats = d.max === undefined ? max : Number(d.max);
+        if (!Number.isInteger(seats) || seats < 2 || seats > max) throw new Fail(`Vagas: de 2 a ${max}`);
+        const res = await this.enterRoom(uid, await this.createRoom(uid, gameId, name, vis, seats, ver));
+        if ('erro' in res) throw new Fail(String(res.erro));
+        return res;
+      }
+      case 'room.join': {
+        // Pelo id (da lista) ou pelo código (que abre até o servidor privado).
+        const code = String(d.code ?? '').trim().toUpperCase();
+        if (code && this.tooMany(`roomcode:${uid}`, 30, 600_000)) throw new Fail('Muitas tentativas. Espere 10 minutos.');
+        const r = code ? this.one('SELECT * FROM rooms WHERE code = ?', code) : this.one('SELECT * FROM rooms WHERE id = ?', String(d.roomId ?? ''));
+        if (!r || !this.canEnterRoom(uid, r, code)) throw new Fail(code ? 'Código não encontrado. O servidor pode ter fechado.' : 'Este servidor não está disponível');
+        if (this.roomGame(uid, String(r.game_id)).ver !== Number(r.ver)) throw new Fail('O jogo foi atualizado. Entre em um servidor novo.');
+        const res = await this.enterRoom(uid, r);
+        if ('erro' in res) throw new Fail(String(res.erro));
+        return res;
+      }
       case 'game.play': {
         if (!att.vc) throw new Fail('Entre em uma sala de voz para jogar com a sala');
         const gameId = String(d.gameId ?? '');
@@ -2392,6 +2539,13 @@ export class Hub extends DurableObject<Env> {
           if (!u) throw new Fail('Usuário não encontrado');
           if (target === uid) throw new Fail('Você não pode denunciar a si mesmo');
           snapshot = { username: u.username, displayName: u.displayName };
+          // Denúncia feita dentro de um servidor de jogo: guarda o que a pessoa escreveu na conversa da partida.
+          const r = d.roomId ? this.one('SELECT * FROM rooms WHERE id = ?', String(d.roomId)) : null;
+          if (r && this.roomPlayers(r).includes(uid)) {
+            const chat = await this.room(String(r.id)).chat().catch(() => []);
+            snapshot.conversa = chat.filter((c) => c.from === target).slice(-15).map((c) => c.texto);
+            snapshot.servidor = r.name;
+          }
         } else {
           const m = this.one('SELECT * FROM messages WHERE id = ?', target);
           if (!m) throw new Fail('Mensagem não encontrada');

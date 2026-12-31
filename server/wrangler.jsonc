@@ -10,11 +10,14 @@
     "bindings": [
       { "name": "HUB", "class_name": "Hub" },
       // Arquivos dos jogos enviados: uma peça por jogo, fora do Hub.
-      { "name": "GAMES", "class_name": "GameStore" }
+      { "name": "GAMES", "class_name": "GameStore" },
+      // Servidores de jogo: uma peça por partida, fora do Hub.
+      { "name": "ROOMS", "class_name": "GameRoom" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Hub"] },
-    { "tag": "v2", "new_sqlite_classes": ["GameStore"] }
+    { "tag": "v2", "new_sqlite_classes": ["GameStore"] },
+    { "tag": "v3", "new_sqlite_classes": ["GameRoom"] }
   ]
 }

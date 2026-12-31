@@ -445,6 +445,9 @@ function ReportsTab({ rev, askThen, setError }: Ctx) {
           </div>
           {r.kind === 'message' && <blockquote className="admin-quote">{String(r.snapshot.content ?? '')}</blockquote>}
           {(r.kind === 'game' || r.kind === 'appeal') && <div className="small">Jogo: <b>{String(r.snapshot.name ?? '')}</b></div>}
+          {Array.isArray(r.snapshot.conversa) && r.snapshot.conversa.length > 0 && (
+            <blockquote className="admin-quote">Escreveu na partida ({String(r.snapshot.servidor ?? '')}): {r.snapshot.conversa.map(String).join(' / ')}</blockquote>
+          )}
           {r.details && <p className="small">"{r.details}"</p>}
           {r.decision && <div className="muted small">Decisão: {r.decision}</div>}
           <div className="game-actions">

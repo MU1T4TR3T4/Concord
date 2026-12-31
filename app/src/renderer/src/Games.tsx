@@ -7,6 +7,8 @@ import {
 } from './store';
 import { Back, Icon } from './ui';
 import { ReportModal } from './Safety';
+import { QuickPlay, RoomPanel, ServersSection } from './Rooms';
+import { leaveRoom, roomHooks, roomSend, type RoomPlayer } from './partida';
 import { MapsSection } from './Maps';
 
 /**
@@ -34,7 +36,8 @@ import { MapsSection } from './Maps';
  *                 { concord: 1, t: 'mapa.erro', id, versao, motivo }
  *   jogo -> app   { concord: 1, t: 'mapa.testado', id, versao, ok, erros? }   o mapa de teste montou (ou não, e por quê)
  *
- * Os jogadores são quem está na mesma sala de voz com o mesmo jogo aberto; o anfitrião é o mais antigo.
+ * Os jogadores são quem está na mesma sala de voz com o mesmo jogo aberto, ou no mesmo servidor de jogo (partida.ts);
+ * o anfitrião é o mais antigo. Para o jogo, os dois são iguais.
  */
 
 interface Player {
@@ -60,6 +63,13 @@ function player(s: State, id: string, gameId: string, wants = false): Player {
   const u = userOf(s, id);
   const p: Player = { id, name: u?.displayName ?? 'Jogador' };
   if (u?.boneco && (gameId === SHOOTER || (wants && u.boneco.tipo === 'glb'))) p.boneco = { ...u.boneco, url: SERVER_URL + u.boneco.url };
+  return p;
+}
+
+/** Quem está no mesmo servidor de jogo pode ser um desconhecido: nome e boneco vêm da sala. */
+function roomPlayer(r: RoomPlayer, gameId: string, wants: boolean): Player {
+  const p: Player = { id: r.id, name: r.name };
+  if (r.boneco && (gameId === SHOOTER || (wants && r.boneco.tipo === 'glb'))) p.boneco = { ...r.boneco, url: SERVER_URL + r.boneco.url };
   return p;
 }
 
@@ -122,11 +132,18 @@ export function GamePlayer({ s }: { s: State }) {
 
   const me = s.me!;
   const channelId = s.myVoice?.channelId ?? '';
-  const list = play.solo ? [player(s, me.id, play.gameId, wants)] : gamePlayers(s, channelId, play.gameId, wants);
+  // Em um servidor de jogo, quem está na partida vem da própria sala, não da chamada de voz.
+  const room = play.roomId && s.room?.info.id === play.roomId ? s.room : null;
+  const solo = play.solo && !play.roomId;
+  const [panel, setPanel] = useState(false);
+  const [seen, setSeen] = useState(0);
+  const heard = room?.chat.filter((c) => c.from !== s.me!.id && !s.blocked.includes(c.from)).at(-1)?.em ?? 0;
+  useEffect(() => { if (panel) setSeen(heard); }, [panel, heard]);
+  const list = room ? room.players.map((p) => roomPlayer(p, play.gameId, wants)) : solo ? [player(s, me.id, play.gameId, wants)] : gamePlayers(s, channelId, play.gameId, wants);
   const key = list.map((p) => `${p.id}:${p.name}:${p.boneco?.v ?? ''}`).join('|');
   const players = useMemo(() => list, [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const latest = useRef({ players, solo: play.solo, me });
-  latest.current = { players, solo: play.solo, me };
+  const latest = useRef({ players, solo, me });
+  latest.current = { players, solo, me };
 
   const post = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ concord: 1, ...m }, '*');
 
@@ -160,7 +177,8 @@ export function GamePlayer({ s }: { s: State }) {
           setWants(true);
         } else tryInit();
       } else if (m.t === 'send') {
-        if (!latest.current.solo) sendNow('game.msg', typeof m.to === 'string' ? { d: m.d, to: m.to } : { d: m.d });
+        if (play.roomId) roomSend(m.d, typeof m.to === 'string' ? m.to : undefined);
+        else if (!latest.current.solo) sendNow('game.msg', typeof m.to === 'string' ? { d: m.d, to: m.to } : { d: m.d });
       } else if (m.t === 'salvar') {
         writeSave(play.gameId, latest.current.me.id, m.d);
       } else if (m.t === 'close') {
@@ -190,12 +208,18 @@ export function GamePlayer({ s }: { s: State }) {
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
     window.addEventListener('message', onMessage);
-    gameHooks.msg = (from, d) => post({ t: 'msg', from, d });
+    const hear = (from: string, d: unknown) => post({ t: 'msg', from, d });
+    if (play.roomId) roomHooks.msg = hear;
+    else gameHooks.msg = hear;
     return () => {
       window.removeEventListener('message', onMessage);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
       gameHooks.msg = () => undefined;
+      if (play.roomId) {
+        roomHooks.msg = () => undefined;
+        leaveRoom(play.roomId);
+      }
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -275,13 +299,20 @@ export function GamePlayer({ s }: { s: State }) {
         <Icon name="game" />
         <strong className="ellipsis">{game.name}</strong>
         <span className="game-who ellipsis">
-          {play.solo ? 'Teste sozinho: os outros não entram nesta partida' : `Na partida: ${players.map((p) => p.name).join(', ') || 'entrando…'}`}
+          {room ? `${room.info.name}: ${room.status === 'voltando' ? 'a conexão caiu, voltando…' : room.status === 'entrando' ? 'entrando…' : players.map((p) => p.name).join(', ')}`
+            : solo ? 'Sozinho: os outros não entram nesta partida' : `Na partida: ${players.map((p) => p.name).join(', ') || 'entrando…'}`}
         </span>
         <span className="grow" />
+        {room && (
+          <button className={`btn ${heard > seen && !panel ? 'primary' : 'ghost'} small`} onClick={() => setPanel(!panel)} title="Conversa e pessoas da partida">
+            <Icon name="chat" size={16} /> {room.players.length}
+          </button>
+        )}
         {canFullscreen && <button className="btn ghost small" onClick={fullscreen} title="Tela cheia"><Icon name="expand" size={16} /></button>}
         <button className="btn danger small" onClick={quitGame}>Sair do jogo</button>
       </header>
-      <iframe ref={frame} title={game.name} src={gameUrl(game, play.solo)} sandbox="allow-scripts allow-pointer-lock"
+      {room && panel && <RoomPanel s={s} room={room} onClose={() => setPanel(false)} />}
+      <iframe ref={frame} title={game.name} src={gameUrl(game, solo)} sandbox="allow-scripts allow-pointer-lock"
         allow="autoplay; gamepad" referrerPolicy="no-referrer" />
     </div>
   );
@@ -371,7 +402,7 @@ export function GamesView({ s }: { s: State }) {
         <p className="muted">
           {room
             ? <>Você está na sala <strong>{room.name}</strong>. Ao jogar com a sala, todo mundo que entrar no jogo cai na mesma partida.</>
-            : <>Entre em uma sala de voz para jogar com os outros. Sem sala, dá para testar qualquer jogo sozinho.</>}
+            : <>Toque em <strong>Jogar agora</strong> para cair em uma partida com outras pessoas. Para jogar só com o seu grupo, entre em uma sala de voz.</>}
         </p>
         {error && <div className="error">{error}</div>}
         <section className="my-character">
@@ -418,10 +449,12 @@ export function GamesView({ s }: { s: State }) {
                 </div>
                 {here && <div className="game-live">Rolando na sua sala: {active!.players.map((p) => p.name).join(', ')}</div>}
                 <div className="game-actions">
-                  <button className="btn primary small" disabled={!room || busy} onClick={() => start(g, false)}
-                    title={!room ? 'Entre em uma sala de voz primeiro' : busy ? 'Já tem outro jogo ativo na sala' : ''}>
-                    <Icon name="play" size={14} /> {here ? 'Entrar na partida' : 'Jogar com a sala'}
-                  </button>
+                  {(g.maxPlayers ?? 1) > 1
+                    ? <QuickPlay game={g} className="btn primary small" onError={setError} />
+                    : <button className="btn primary small" onClick={() => start(g, true)}><Icon name="play" size={14} /> Jogar</button>}
+                  {room && !busy && (g.maxPlayers ?? 1) > 1 && (
+                    <button className="btn ghost small" onClick={() => start(g, false)}>{here ? 'Entrar na partida' : 'Jogar com a sala'}</button>
+                  )}
                   <button className="btn ghost small" onClick={open}>Ver página</button>
                 </div>
               </div>
@@ -496,6 +529,7 @@ function GamePage({ s, gameId }: { s: State; gameId: string }) {
   const active = room ? roomGame(s, room.id) : null;
   const here = active?.game.id === game.id;
   const busy = Boolean(active && !here);
+  const multi = (game.maxPlayers ?? 1) > 1;
   const run = (p: Promise<unknown>, ok?: string) => {
     setError('');
     setNote('');
@@ -530,15 +564,15 @@ function GamePage({ s, gameId }: { s: State; gameId: string }) {
         {error && <div className="error">{error}</div>}
         {note && <div className="success">{note}</div>}
         <div className="game-actions">
-          <button className="btn primary" disabled={!room || busy} onClick={() => run(playGame(game.id, false))}
-            title={!room ? 'Entre em uma sala de voz primeiro' : busy ? 'Já tem outro jogo ativo na sala' : ''}>
-            <Icon name="play" size={14} /> {here ? 'Entrar na partida' : 'Jogar com a sala'}
-          </button>
-          <button className="btn ghost" onClick={() => run(playGame(game.id, true))}>
-            {game.testUrl ? `Testar sozinho a versão nova (${game.latest})` : 'Testar sozinho'}
+          {multi && <QuickPlay game={game} onError={setError} />}
+          {multi && room && !busy && (
+            <button className="btn ghost" onClick={() => run(playGame(game.id, false))}>{here ? 'Entrar na partida da sala' : 'Jogar com a sala de voz'}</button>
+          )}
+          <button className={`btn ${multi ? 'ghost' : 'primary'}`} onClick={() => run(playGame(game.id, true))}>
+            {game.testUrl ? `Testar sozinho a versão nova (${game.latest})` : 'Jogar sozinho'}
           </button>
         </div>
-        {!room && <div className="muted small">Para jogar com os amigos, entre primeiro em uma sala de voz.</div>}
+        {multi && <ServersSection s={s} game={game} />}
 
         <section className="game-info">
           {game.short && <p className="game-short">{game.short}</p>}

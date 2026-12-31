@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { shakeAndRing } from './nudge';
+import type { RoomPlay } from './partida';
 
 // No app de computador a URL vem do build; na versão web o servidor é a própria origem da página.
 export const SERVER_URL: string =
@@ -236,7 +237,9 @@ export interface State {
   /** Jogos disponíveis no servidor. */
   games: Game[];
   /** Jogo aberto agora: com a sala de voz (todos na mesma partida) ou sozinho, para testar. */
-  play: { gameId: string; solo: boolean; teste?: { mapId: string; v: number } } | null;
+  play: { gameId: string; solo: boolean; teste?: { mapId: string; v: number }; roomId?: string } | null;
+  /** Servidor de jogo em que estou (com `play.roomId`). Não depende da sala de voz. */
+  room: RoomPlay | null;
   /** Resultado do último teste de mapa no jogo (o editor mostra). */
   mapTest: { mapId: string; v: number; ok: boolean; erros: string[] } | null;
   /** Pessoa cujo cartão de perfil está aberto. */
@@ -393,6 +396,7 @@ const initial: State = {
   sounds: [],
   games: [],
   play: null,
+  room: null,
   profileUserId: null,
   notice: null,
   updatePrompt: null,
@@ -1039,8 +1043,8 @@ export const REPORT_REASONS: [string, string][] = [
   ['violencia', 'Violência real'], ['golpe', 'Golpe, vírus ou roubo de conta'], ['direitos', 'Cópia de obra de outra pessoa'],
   ['spam', 'Propaganda ou spam'], ['outro', 'Outro motivo'],
 ];
-export const reportContent = (kind: ReportKind, targetId: string, reason: string, details: string) =>
-  request<{ number: number; grave: boolean }>('report.create', { kind, targetId, reason, details });
+export const reportContent = (kind: ReportKind, targetId: string, reason: string, details: string, roomId?: string) =>
+  request<{ number: number; grave: boolean }>('report.create', { kind, targetId, reason, details, ...(roomId ? { roomId } : {}) });
 export const myReports = () =>
   request<{ number: number; at: number; kind: string; reason: string; status: string; decision: string | null }[]>('report.mine');
 export const blockUser = (userId: string) => request('block.add', { userId });

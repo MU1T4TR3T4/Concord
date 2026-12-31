@@ -5,7 +5,7 @@ import {
 import { findUser } from './Badges';
 
 /** Janela de denúncia: motivo, detalhes e o número para acompanhar. */
-export function ReportModal({ kind, targetId, label, onClose }: { kind: ReportKind; targetId: string; label: string; onClose: () => void }) {
+export function ReportModal({ kind, targetId, label, roomId, onClose }: { kind: ReportKind; targetId: string; label: string; roomId?: string; onClose: () => void }) {
   const [reason, setReason] = useState('');
   const [details, setDetails] = useState('');
   const [busy, setBusy] = useState(false);
@@ -16,7 +16,7 @@ export function ReportModal({ kind, targetId, label, onClose }: { kind: ReportKi
     setBusy(true);
     setError('');
     try {
-      setDone(await reportContent(kind, targetId, reason, details.trim()));
+      setDone(await reportContent(kind, targetId, reason, details.trim(), roomId));
     } catch (e) {
       setError((e as Error).message);
     }

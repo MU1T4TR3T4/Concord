@@ -1,12 +1,15 @@
 import { Hub } from './hub';
+import { GameRoom } from './room';
 import { FALLBACK_HEADER, GameStore } from './store';
 
-export { Hub, GameStore };
+export { Hub, GameStore, GameRoom };
 
 export interface Env {
   HUB: DurableObjectNamespace;
   /** Arquivos dos jogos enviados: uma peça por jogo, fora do Hub. */
   GAMES: DurableObjectNamespace<GameStore>;
+  /** Servidores de jogo: uma peça por partida, fora do Hub. */
+  ROOMS: DurableObjectNamespace<GameRoom>;
   /** Se definido, o cadastro exige este código (mantém estranhos fora). */
   REGISTRATION_CODE?: string;
   /** Se definido, libera a lista de contas em /api/admin/users para quem tiver esta chave. */
@@ -52,6 +55,17 @@ export default {
     if (game) {
       const res = await env.GAMES.get(env.GAMES.idFromName(game[1])).fetch(req);
       if (!res.headers.has(FALLBACK_HEADER)) return withCors(res);
+    }
+
+    // Partida em um servidor de jogo. O id é sorteado pela Cloudflare: um endereço inventado nem abre uma peça.
+    if (url.pathname.startsWith('/ws/room/')) {
+      let id: DurableObjectId;
+      try {
+        id = env.ROOMS.idFromString(url.pathname.slice('/ws/room/'.length));
+      } catch {
+        return new Response('Not found', { status: 404, headers: CORS });
+      }
+      return env.ROOMS.get(id).fetch(req);
     }
 
     if (url.pathname === '/ws' || url.pathname.startsWith('/api/')) {
