@@ -1,9 +1,12 @@
 import { Hub } from './hub';
+import { FALLBACK_HEADER, GameStore } from './store';
 
-export { Hub };
+export { Hub, GameStore };
 
 export interface Env {
   HUB: DurableObjectNamespace;
+  /** Arquivos dos jogos enviados: uma peça por jogo, fora do Hub. */
+  GAMES: DurableObjectNamespace<GameStore>;
   /** Se definido, o cadastro exige este código (mantém estranhos fora). */
   REGISTRATION_CODE?: string;
   /** Se definido, libera a lista de contas em /api/admin/users para quem tiver esta chave. */
@@ -18,9 +21,19 @@ export interface Env {
 const CORS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Range',
+  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges',
   'Access-Control-Max-Age': '86400',
 };
+
+const withCors = (res: Response) => {
+  const out = new Response(res.body, res);
+  for (const [k, v] of Object.entries(CORS)) out.headers.set(k, v);
+  return out;
+};
+
+/** Id do jogo no endereço de um arquivo de jogo (/api/game/<id>… ou /api/gamemedia/<id>-…). */
+const GAME_FILE_RE = /^\/api\/(?:game|gamemedia)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/;
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
@@ -33,14 +46,20 @@ export default {
       });
     }
 
+    // Arquivos de jogo vão direto para a peça do jogo, sem passar pelo Hub.
+    // Se o jogo ainda não mudou para lá, ela devolve um aviso e quem atende é o Hub.
+    const game = req.method === 'GET' ? GAME_FILE_RE.exec(url.pathname) : null;
+    if (game) {
+      const res = await env.GAMES.get(env.GAMES.idFromName(game[1])).fetch(req);
+      if (!res.headers.has(FALLBACK_HEADER)) return withCors(res);
+    }
+
     if (url.pathname === '/ws' || url.pathname.startsWith('/api/')) {
-      // Um único Hub guarda tudo: é um app privado para um grupo pequeno de amigos.
+      // Um único Hub guarda contas, conversas, voz e as regras dos jogos.
       const stub = env.HUB.get(env.HUB.idFromName('hub'));
       const res = await stub.fetch(req);
       if (res.status === 101) return res;
-      const out = new Response(res.body, res);
-      for (const [k, v] of Object.entries(CORS)) out.headers.set(k, v);
-      return out;
+      return withCors(res);
     }
 
     return new Response('Not found', { status: 404, headers: CORS });

@@ -3,7 +3,8 @@
  * envia enquanto assiste à transmissão. Só roda no computador de quem cedeu o controle.
  *
  * Regras de segurança aplicadas aqui (e não só na tela):
- *  - janela compartilhada: os comandos só valem enquanto ELA está em primeiro plano;
+ *  - janela compartilhada: cada comando só vale enquanto ELA está em primeiro plano, e clique e roda só
+ *    quando é ela que está debaixo do cursor;
  *  - tecla Windows, Alt+Tab, Alt+Esc, Ctrl+Esc, Alt+F4 e Ctrl+Alt+Del nunca são enviadas;
  *  - ao parar, toda tecla e botão ainda apertados são soltos.
  */
@@ -50,6 +51,10 @@ interface Api {
   isWindow(hwnd: number): boolean;
   windowRect(hwnd: number): Rect | null;
   virtualScreen(): Rect;
+  cursor(): { x: number; y: number };
+  setCursor(x: number, y: number): void;
+  /** O que está debaixo do ponto é a janela `hwnd`, ou um menu ou aviso dela? */
+  belongsAt(x: number, y: number, hwnd: number): boolean;
 }
 
 let api: Api | null | undefined;
@@ -86,6 +91,14 @@ function load(): Api | null {
     const DwmGetWindowAttribute = dwm.func('__stdcall', 'DwmGetWindowAttribute', 'int32',
       ['uintptr_t', 'uint32', koffi.out(koffi.pointer(RECT)), 'uint32']);
 
+    const POINT = koffi.struct('ConcordPoint', { x: 'int32', y: 'int32' });
+    const GetCursorPos = user32.func('__stdcall', 'GetCursorPos', 'int', [koffi.out(koffi.pointer(POINT))]);
+    const SetCursorPos = user32.func('__stdcall', 'SetCursorPos', 'int', ['int', 'int']);
+    const WindowFromPoint = user32.func('__stdcall', 'WindowFromPoint', 'uintptr_t', [POINT]);
+    const GetAncestor = user32.func('__stdcall', 'GetAncestor', 'uintptr_t', ['uintptr_t', 'uint32']);
+    const GetClassLongW = user32.func('__stdcall', 'GetClassLongW', 'uint32', ['uintptr_t', 'int']);
+    const GetWindowThreadProcessId = user32.func('__stdcall', 'GetWindowThreadProcessId', 'uint32', ['uintptr_t', 'uintptr_t']);
+
     const toRect = (r: { left: number; top: number; right: number; bottom: number }): Rect | null =>
       r.right > r.left && r.bottom > r.top ? { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top } : null;
 
@@ -107,6 +120,21 @@ function load(): Api | null {
         const r = { left: 0, top: 0, right: 0, bottom: 0 };
         if (DwmGetWindowAttribute(hwnd, 9, r, 16) === 0) return toRect(r);
         return GetWindowRect(hwnd, r) ? toRect(r) : null;
+      },
+      cursor: () => {
+        const p = { x: 0, y: 0 };
+        GetCursorPos(p);
+        return p;
+      },
+      setCursor: (x, y) => {
+        SetCursorPos(Math.round(x), Math.round(y));
+      },
+      belongsAt: (x, y, hwnd) => {
+        const at = Number(WindowFromPoint({ x: Math.round(x), y: Math.round(y) }));
+        if (!at) return false;
+        if (at === hwnd || Number(GetAncestor(at, 2)) === hwnd || Number(GetAncestor(at, 3)) === hwnd) return true;
+        // Menu aberto pela janela: classe de menu do Windows (átomo 32768), na mesma linha de execução.
+        return GetClassLongW(at, -32) === 32768 && GetWindowThreadProcessId(at, 0) === GetWindowThreadProcessId(hwnd, 0);
       },
       virtualScreen: () => ({ x: GetSystemMetrics(76), y: GetSystemMetrics(77), w: GetSystemMetrics(78), h: GetSystemMetrics(79) }),
     };
@@ -142,14 +170,22 @@ export function startControl(t: Target): { ok: boolean; error?: string } {
 }
 
 export function stopControl(): void {
+  // Corta primeiro e solta depois: nada que dê errado ao soltar pode manter o controle ligado.
+  const was = target;
+  target = null;
+  if (was) releaseAll();
+}
+
+/** Solta toda tecla e botão ainda apertados. */
+function releaseAll(): void {
   const a = load();
-  if (a && target) {
-    for (const code of keysDown) sendKey(a, code, false);
-    for (const b of buttonsDown) a.mouse(0, 0, BUTTONS[b][2], BUTTONS[b][1]);
-  }
+  const codes = [...keysDown];
+  const buttons = [...buttonsDown];
   keysDown.clear();
   buttonsDown.clear();
-  target = null;
+  if (!a) return;
+  for (const code of codes) sendKey(a, code, false);
+  for (const b of buttons) a.mouse(0, 0, BUTTONS[b][2], BUTTONS[b][1]);
 }
 
 export const controlActive = (): boolean => target !== null;
@@ -179,6 +215,14 @@ const num = (v: unknown, min: number, max: number): number => {
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : 0;
 };
 
+/** Clique e roda agem no que está debaixo do cursor, que pode ser outra janela por cima da cedida. */
+function pointerInside(a: Api, t: Target): boolean {
+  const p = a.cursor();
+  if (t.kind === 'window') return a.belongsAt(p.x, p.y, t.hwnd);
+  const r = t.rect;
+  return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
+}
+
 /**
  * Aplica um lote de comandos. Devolve 'unfocused' quando a janela cedida não está em primeiro
  * plano (nada é aplicado), 'gone' quando ela foi fechada e 'ok' no resto.
@@ -193,11 +237,7 @@ export function applyInput(events: InputEvent[]): 'ok' | 'unfocused' | 'gone' | 
     if (!a.isWindow(t.hwnd)) return 'gone';
     if (a.foreground() !== t.hwnd) {
       // Soltar o que ficou apertado evita tecla "presa" em outra janela.
-      if (keysDown.size || buttonsDown.size) {
-        const keep = target;
-        stopControl();
-        target = keep;
-      }
+      releaseAll();
       return 'unfocused';
     }
     rect = a.windowRect(t.hwnd);
@@ -207,6 +247,11 @@ export function applyInput(events: InputEvent[]): 'ok' | 'unfocused' | 'gone' | 
 
   for (const ev of events.slice(0, 200)) {
     if (!Array.isArray(ev)) continue;
+    // Um clique ou atalho deste mesmo lote pode ter trazido outra janela para a frente: confere a cada comando.
+    if (t.kind === 'window' && a.foreground() !== t.hwnd) {
+      releaseAll();
+      return 'unfocused';
+    }
     switch (ev[0]) {
       case 'm': {
         if (!rect) break;
@@ -220,6 +265,13 @@ export function applyInput(events: InputEvent[]): 'ok' | 'unfocused' | 'gone' | 
       }
       case 'r':
         a.mouse(Math.round(num(ev[1], -600, 600)), Math.round(num(ev[2], -600, 600)), 0, MOUSE.MOVE);
+        // Jogo lê o movimento, mas o cursor não sai da área cedida.
+        if (rect) {
+          const p = a.cursor();
+          const x = Math.min(rect.x + rect.w - 1, Math.max(rect.x, p.x));
+          const y = Math.min(rect.y + rect.h - 1, Math.max(rect.y, p.y));
+          if (x !== p.x || y !== p.y) a.setCursor(x, y);
+        }
         break;
       case 'd':
       case 'u': {
@@ -227,6 +279,7 @@ export function applyInput(events: InputEvent[]): 'ok' | 'unfocused' | 'gone' | 
         const def = BUTTONS[b];
         if (!def) break;
         if (ev[0] === 'd') {
+          if (!pointerInside(a, t)) break;
           buttonsDown.add(b);
           a.mouse(0, 0, def[2], def[0]);
         } else if (buttonsDown.delete(b)) {
@@ -235,6 +288,7 @@ export function applyInput(events: InputEvent[]): 'ok' | 'unfocused' | 'gone' | 
         break;
       }
       case 'w': {
+        if (!pointerInside(a, t)) break;
         // Navegador: 100 por "clique" da roda, positivo para baixo. Windows: 120, positivo para cima.
         const dy = Math.round(num(ev[2], -2000, 2000) * -1.2);
         const dx = Math.round(num(ev[1], -2000, 2000) * 1.2);

@@ -79,17 +79,47 @@ export interface Participant {
   gameSince?: number;
 }
 
+export type GameVisibility = 'private' | 'friends' | 'public';
+
 export interface Game {
   id: string;
   name: string;
   about: string;
-  /** Endereço da página do jogo, relativo ao servidor. */
+  /** Endereço da página do jogo, relativo ao servidor: a versão que todos jogam. */
   url: string;
+  /** Só para quem enviou (e o admin): a versão nova que ainda espera a liberação. */
+  testUrl?: string | null;
   builtin: boolean;
   ownerId: string | null;
   owner: string;
   size: number;
   createdAt: number;
+  updatedAt?: number;
+  /** Quem vê: só o criador, os amigos dele ou todos (depois da liberação do admin). */
+  visibility?: GameVisibility;
+  /** Jogo público com versão (ou o próprio jogo) esperando o admin liberar. */
+  pending?: boolean;
+  version?: number;
+  latest?: number;
+  short?: string;
+  long?: string;
+  controls?: string;
+  minPlayers?: number;
+  maxPlayers?: number;
+  /** Funciona no celular? null = o criador não disse. */
+  mobile?: boolean | null;
+  /** Só para quem enviou e o admin: motivo da recusa da versão mais nova, se foi recusada. */
+  rejected?: string | null;
+  /** Só para quem enviou e o admin: motivo de o admin ter tirado o jogo do ar. */
+  hidden?: string | null;
+  credits?: string;
+  /** O criador declarou que pode usar tudo o que está no jogo. */
+  declared?: boolean;
+  /** Aceita mapas da comunidade (tem ficha de mapa). */
+  mapas?: boolean;
+  cover?: string | null;
+  photos?: string[];
+  video?: string | null;
 }
 
 export interface PttKey {
@@ -147,7 +177,8 @@ function loadSettings(): Settings {
 
 export type View =
   | { kind: 'home'; dmUserId?: string }
-  | { kind: 'games' }
+  | { kind: 'games'; gameId?: string }
+  | { kind: 'admin' }
   | { kind: 'group'; groupId: string; channelId?: string };
 
 export interface State {
@@ -186,12 +217,28 @@ export interface State {
   mobileMain: boolean;
   /** Código de um link de convite aberto, esperando a pessoa aceitar ou recusar. */
   pendingInvite: string | null;
+  /** Link de um jogo aberto antes de entrar na conta: a página dele abre logo depois. */
+  pendingGame: string | null;
+  /** Pessoas que eu bloqueei: as mensagens delas ficam escondidas e a voz, muda. */
+  blocked: string[];
+  /** Avisos do admin que eu ainda não li. */
+  warnings: { text: string; at: number }[];
+  /** Coisas novas para o admin olhar (fila, denúncias). Só conta para a conta do admin. */
+  adminAlerts: number;
+  /** Motivo de a conta ter sido fechada (suspensa ou banida), mostrado na tela de entrada. */
+  authError: string | null;
+  /** Aceitou as regras da versão atual? undefined até a conta carregar. */
+  termsOk?: boolean;
+  /** Já gerou um código de recuperação de senha. */
+  hasRecovery?: boolean;
   /** Sons dos meus grupos e os meus sons pessoais. */
   sounds: Sound[];
   /** Jogos disponíveis no servidor. */
   games: Game[];
   /** Jogo aberto agora: com a sala de voz (todos na mesma partida) ou sozinho, para testar. */
-  play: { gameId: string; solo: boolean } | null;
+  play: { gameId: string; solo: boolean; teste?: { mapId: string; v: number } } | null;
+  /** Resultado do último teste de mapa no jogo (o editor mostra). */
+  mapTest: { mapId: string; v: number; ok: boolean; erros: string[] } | null;
   /** Pessoa cujo cartão de perfil está aberto. */
   profileUserId: string | null;
   /** Aviso passageiro no topo (ex.: "você foi removido do grupo"). */
@@ -240,6 +287,36 @@ function inviteFromUrl(): string | null {
     sessionStorage.setItem(INVITE_KEY, raw);
   }
   return parseInvite(sessionStorage.getItem(INVITE_KEY));
+}
+
+// ---- link direto para a página de um jogo: /?jogo=<id> (web) ou concord://jogo/<id> (computador)
+
+const GAME_LINK_KEY = 'concord.jogo';
+
+/** Acha o id de jogo em um link (ou null se não for link de jogo). */
+export function parseGameLink(text: string | null | undefined): string | null {
+  const m = /jogo[=/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-z0-9-]{2,40})\/?$/i.exec((text ?? '').trim());
+  return m ? m[1].toLowerCase() : null;
+}
+
+export function gameLink(gameId: string): string {
+  return `${SERVER_URL}/?jogo=${encodeURIComponent(gameId)}`;
+}
+
+function gameFromUrl(): string | null {
+  const raw = new URLSearchParams(location.search).get('jogo');
+  if (raw) {
+    history.replaceState(null, '', location.pathname);
+    sessionStorage.setItem(GAME_LINK_KEY, raw);
+  }
+  return parseGameLink(`jogo=${sessionStorage.getItem(GAME_LINK_KEY) ?? ''}`);
+}
+
+/** Abre a página de um jogo (vinda de um link). Se a conta ainda não carregou, espera. */
+export function openGameLink(gameId: string): void {
+  sessionStorage.removeItem(GAME_LINK_KEY);
+  if (state.status !== 'ready') return set({ pendingGame: gameId });
+  set({ pendingGame: null, view: { kind: 'games', gameId }, mobileMain: true });
 }
 
 export function clearInvite(): void {
@@ -307,6 +384,12 @@ const initial: State = {
   appVersion: '',
   mobileMain: false,
   pendingInvite: inviteFromUrl(),
+  pendingGame: gameFromUrl(),
+  blocked: [],
+  warnings: [],
+  adminAlerts: 0,
+  mapTest: null,
+  authError: null,
   sounds: [],
   games: [],
   play: null,
@@ -411,7 +494,10 @@ function connect(): void {
       retry = 0;
       applySnapshot(snap);
     } catch (e) {
-      if ((e as Error).message === 'Sessão expirada') signOutLocal();
+      const msg = (e as Error).message;
+      if (msg === 'Sessão expirada') signOutLocal();
+      // Conta suspensa ou banida: volta para a tela de entrada com o motivo.
+      else if (msg.startsWith('Esta conta')) signOutLocal(msg);
       else sock.close();
     }
   };
@@ -472,6 +558,11 @@ function applySnapshot(snap: any): void {
     sfu: snap.sfu,
     sounds: snap.sounds ?? [],
     games: snap.games ?? [],
+    blocked: snap.blocked ?? [],
+    termsOk: snap.termsOk ?? true,
+    hasRecovery: Boolean(snap.hasRecovery),
+    warnings: snap.warnings ?? [],
+    authError: null,
     messages: {},
     historyEnd: {},
     myVoice: null,
@@ -480,6 +571,8 @@ function applySnapshot(snap: any): void {
   // Depois de uma queda, volta para a sala de voz em que estava.
   if (wasIn) void joinVoice(wasIn.channelId, wasIn).catch(() => undefined);
   else if (state.play && !state.play.solo) set({ play: null });
+  // Link de jogo aberto antes de entrar na conta: abre a página dele agora.
+  if (state.pendingGame) openGameLink(state.pendingGame);
 }
 
 function onEvent(ev: string, d: any): void {
@@ -565,6 +658,28 @@ function handleEvent(ev: string, d: any): void {
       });
       break;
     }
+    case 'msg.update': {
+      // Mensagem retirada por denúncia grave.
+      const loaded = state.messages[d.channelId];
+      if (loaded) set({ messages: { ...state.messages, [d.channelId]: loaded.map((m) => (m.id === d.id ? { ...m, content: d.content } : m)) } });
+      break;
+    }
+    case 'notice':
+      set({ notice: d.text });
+      break;
+    case 'admin.warning':
+      set({ warnings: [...state.warnings, d] });
+      break;
+    case 'admin.alert':
+      set({ adminAlerts: state.adminAlerts + 1, notice: `🛡️ ${d.text}` });
+      break;
+    case 'blocks.update':
+      set({ blocked: d });
+      voiceHooks.flags();
+      break;
+    case 'account.blocked':
+      signOutLocal(d.reason);
+      break;
     case 'msg.new': {
       const m = d as Message;
       const patch: Partial<State> = {};
@@ -620,7 +735,7 @@ function handleEvent(ev: string, d: any): void {
 
 // ------------------------------------------------------------------ ações
 
-async function authCall(path: string, body: Record<string, unknown>): Promise<void> {
+async function authCall(path: string, body: Record<string, unknown>): Promise<any> {
   let res: Response;
   try {
     res = await fetch(SERVER_URL + path, {
@@ -634,21 +749,25 @@ async function authCall(path: string, body: Record<string, unknown>): Promise<vo
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error ?? 'Erro');
   localStorage.setItem(TOKEN_KEY, data.token);
-  set({ status: 'connecting' });
+  set({ status: 'connecting', authError: null });
   connect();
+  return data;
 }
 
 export const login = (username: string, password: string) => authCall('/api/login', { username, password });
-export const register = (b: { username: string; displayName: string; password: string; code: string }) =>
+export const register = (b: { username: string; displayName: string; password: string; code: string; adulto: boolean; termos: string }) =>
   authCall('/api/register', b);
+/** Troca a senha com o código de recuperação (ou o que o admin gerou) e já entra na conta. */
+export const recoverPassword = (username: string, codigo: string, nova: string) =>
+  authCall('/api/recover', { username, codigo, nova }) as Promise<{ recoveryUsed: boolean }>;
 
-function signOutLocal(): void {
+function signOutLocal(reason: string | null = null): void {
   localStorage.removeItem(TOKEN_KEY);
   clearTimeout(retryTimer);
   const old = ws;
   ws = null;
   old?.close();
-  state = { ...initial, status: 'signed-out', settings: state.settings, volumes: state.volumes, update: state.update, appVersion: state.appVersion, pendingInvite: state.pendingInvite };
+  state = { ...initial, status: 'signed-out', settings: state.settings, volumes: state.volumes, update: state.update, appVersion: state.appVersion, pendingInvite: state.pendingInvite, pendingGame: state.pendingGame, authError: reason };
   for (const l of listeners) l();
 }
 
@@ -783,11 +902,54 @@ export async function setVoiceFlags(flags: { muted?: boolean; deafened?: boolean
 
 // ------------------------------------------------------------------ jogos
 
-export function gameUrl(g: Game): string {
-  return SERVER_URL + g.url;
+/**
+ * Endereço do jogo. Com a sala, todos abrem a mesma versão (a liberada). Sozinho, quem enviou
+ * testa a versão nova que ainda espera a liberação.
+ */
+export function gameUrl(g: Game, solo = false): string {
+  return SERVER_URL + (solo && g.testUrl ? g.testUrl : g.url);
 }
 
 /** Abre um jogo: com a sala de voz em que estou (todos na mesma partida) ou sozinho, só para testar. */
+// ------------------------------------------------------------------ mapas da comunidade
+
+export interface GameMap {
+  id: string;
+  gameId: string;
+  name: string;
+  cidade: string;
+  estado: string;
+  ownerId: string;
+  owner: string;
+  /** Versão que esta pessoa vê: a mais nova para quem fez (e o admin), a aprovada para os outros. */
+  version: number;
+  publicVersion: number;
+  updatedAt: number;
+  pieces: number;
+  size: number;
+  // só para quem fez e o admin
+  status?: 'aprovado' | 'enviado' | 'recusado' | 'rascunho';
+  erros?: string[];
+  tested?: boolean;
+  testNote?: string | null;
+  rejected?: string | null;
+  hidden?: string | null;
+  username?: string;
+  reports?: number;
+}
+
+export const listMaps = (gameId: string) => request<{ accepts: boolean; public: GameMap[]; mine: GameMap[] }>('map.list', { gameId });
+export const getMap = (mapId: string, v?: number) => request<{ id: string; v: number; data: string }>('map.get', v === undefined ? { mapId } : { mapId, v });
+export const saveMap = (gameId: string, data: string, mapId?: string) => request<GameMap>('map.save', mapId ? { gameId, data, mapId } : { gameId, data });
+export const submitMap = (mapId: string) => request<GameMap>('map.submit', { mapId });
+export const deleteMap = (mapId: string) => request('map.delete', { mapId });
+
+/** Abre o jogo sozinho com um mapa, para testar. O jogo avisa se conseguiu montar (e o servidor guarda). */
+export async function testMap(gameId: string, mapId: string, v: number): Promise<void> {
+  if (state.play && !state.play.solo) await request('game.quit').catch(() => undefined);
+  set({ play: { gameId, solo: true, teste: { mapId, v } }, mapTest: null });
+}
+
 export async function playGame(gameId: string, solo: boolean): Promise<void> {
   if (!solo) {
     if (!state.myVoice) throw new Error('Entre em uma sala de voz para jogar com a sala');
@@ -812,22 +974,81 @@ export const MAX_GAME_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_GAME_FILES = 600;
 const GAME_CHUNK_BYTES = 1_500_000;
 
-/** Envia os arquivos de um jogo, em pedaços. Ele só aparece para todos quando o envio termina. */
+export const MAX_GAME_IMAGE_BYTES = 1_500_000;
+export const MAX_GAME_VIDEO_BYTES = 15 * 1024 * 1024;
+export const MAX_GAME_VIDEO_SECONDS = 30;
+
+/**
+ * Envia os arquivos de um jogo, em pedaços. Sem `gameId`, cria um jogo novo (nasce privado).
+ * Com `gameId`, manda uma versão nova do mesmo jogo: o id e o link continuam os mesmos.
+ * Devolve o id do jogo.
+ */
 export async function uploadGame(
-  name: string, entry: string, files: { path: string; data: Blob }[], onProgress: (sent: number, total: number) => void,
-): Promise<void> {
+  name: string, entry: string, files: { path: string; data: Blob }[], onProgress: (sent: number, total: number) => void, gameId?: string,
+): Promise<string> {
   const total = files.reduce((n, f) => n + f.data.size, 0);
-  const { id } = await upload(`/api/games?${new URLSearchParams({ name })}`, new Blob([]), 'application/octet-stream');
+  const empty = new Blob([]);
+  const { id, v } = gameId
+    ? await upload(`/api/games/${gameId}/version`, empty, 'application/octet-stream')
+    : await upload(`/api/games?${new URLSearchParams({ name })}`, empty, 'application/octet-stream');
   let sent = 0;
   for (const f of files) {
     for (let i = 0, at = 0; at < f.data.size || i === 0; i++, at += GAME_CHUNK_BYTES) {
       const part = f.data.slice(at, at + GAME_CHUNK_BYTES);
-      await upload(`/api/games/${id}/file?${new URLSearchParams({ path: f.path, i: String(i) })}`, part, 'application/octet-stream');
+      await upload(`/api/games/${id}/file?${new URLSearchParams({ path: f.path, i: String(i), v: String(v) })}`, part, 'application/octet-stream');
       sent += part.size;
       onProgress(sent, total);
     }
   }
-  await upload(`/api/games/${id}/done?${new URLSearchParams({ entry })}`, new Blob([]), 'application/octet-stream');
+  await upload(`/api/games/${id}/done?${new URLSearchParams({ entry, v: String(v) })}`, empty, 'application/octet-stream');
+  return id;
 }
+
+/** Capa (`cover`), fotos (`photo1`…`photo5`) ou vídeo (`video`) da página do jogo. */
+export async function uploadGameMedia(gameId: string, name: string, file: Blob, onProgress?: (part: number) => void): Promise<void> {
+  const mime = file.type.toLowerCase();
+  let rev = '';
+  const parts = Math.max(1, Math.ceil(file.size / GAME_CHUNK_BYTES));
+  for (let i = 0; i < parts; i++) {
+    const q = new URLSearchParams({ i: String(i), mime });
+    if (rev) q.set('rev', rev);
+    if (i === parts - 1) q.set('last', '1');
+    const res = await upload(`/api/games/${gameId}/media/${name}?${q}`, file.slice(i * GAME_CHUNK_BYTES, (i + 1) * GAME_CHUNK_BYTES), 'application/octet-stream');
+    rev = res.rev;
+    onProgress?.((i + 1) / parts);
+  }
+}
+
+export const setGameMeta = (gameId: string, meta: Partial<Pick<Game, 'name' | 'short' | 'long' | 'controls' | 'minPlayers' | 'maxPlayers' | 'mobile' | 'credits' | 'declared'>>) =>
+  request('game.meta', { gameId, ...meta });
+export const setGameVisibility = (gameId: string, visibility: GameVisibility) => request('game.visibility', { gameId, visibility });
+export const removeGameMedia = (gameId: string, name: string) => request('game.media.remove', { gameId, name });
+/** `v` é a versão que o admin analisou: o servidor recusa se o criador já enviou outra. */
+export const approveGame = (gameId: string, v: number | undefined) => request('admin.game.approve', { gameId, v });
+export const unpublishGame = (gameId: string) => request('admin.game.unpublish', { gameId });
+export const rejectGame = (gameId: string, reason: string) => request('admin.game.reject', { gameId, reason });
+export const hideGame = (gameId: string, reason: string) => request('admin.game.hide', { gameId, reason });
+export const unhideGame = (gameId: string) => request('admin.game.unhide', { gameId });
+export const appealGame = (gameId: string, text: string) => request<{ number: number }>('game.appeal', { gameId, text });
+
+// ------------------------------------------------------------------ denúncia, bloqueio e avisos
+
+export type ReportKind = 'game' | 'user' | 'message' | 'map';
+export const REPORT_REASONS: [string, string][] = [
+  ['crianca', 'Envolve criança ou adolescente'], ['sexual', 'Conteúdo sexual'], ['odio', 'Ódio ou ameaça'],
+  ['violencia', 'Violência real'], ['golpe', 'Golpe, vírus ou roubo de conta'], ['direitos', 'Cópia de obra de outra pessoa'],
+  ['spam', 'Propaganda ou spam'], ['outro', 'Outro motivo'],
+];
+export const reportContent = (kind: ReportKind, targetId: string, reason: string, details: string) =>
+  request<{ number: number; grave: boolean }>('report.create', { kind, targetId, reason, details });
+export const myReports = () =>
+  request<{ number: number; at: number; kind: string; reason: string; status: string; decision: string | null }[]>('report.mine');
+export const blockUser = (userId: string) => request('block.add', { userId });
+export const unblockUser = (userId: string) => request('block.remove', { userId });
+export function ackWarnings(): void {
+  set({ warnings: [] });
+  void request('warning.ack').catch(() => undefined);
+}
+export const clearAdminAlerts = () => set({ adminAlerts: 0 });
 
 if (localStorage.getItem(TOKEN_KEY)) connect();

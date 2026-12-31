@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { patch, request, setView, uploadSound, type State, type User } from './store';
+import { blockUser, patch, request, setView, unblockUser, uploadSound, type State, type User } from './store';
+import { ReportModal } from './Safety';
 import { validate } from './Sounds';
 import { Avatar, Icon } from './ui';
 import { BADGE_GROUPS, badgesOf, findUser } from './Badges';
@@ -11,6 +12,7 @@ const close = () => patch({ profileUserId: null });
 export function ProfileModal({ s, userId }: { s: State; userId: string }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reporting, setReporting] = useState(false);
   const user = findUser(s, userId);
 
   useEffect(() => {
@@ -95,6 +97,17 @@ export function ProfileModal({ s, userId }: { s: State; userId: string }) {
         )}
 
         <EntrySound s={s} user={user} mine={mine} busy={busy} run={run} />
+        {!mine && (
+          <div className="profile-safety">
+            <button className="btn ghost small" disabled={busy}
+              onClick={() => void (s.blocked.includes(user.id) ? unblockUser(user.id) : blockUser(user.id)).catch((e: Error) => setError(e.message))}>
+              {s.blocked.includes(user.id) ? 'Desbloquear' : 'Bloquear'}
+            </button>
+            <button className="btn ghost small danger-text" onClick={() => setReporting(true)}>Denunciar</button>
+          </div>
+        )}
+        {s.blocked.includes(user.id) && <div className="muted small">Você bloqueou esta pessoa: ela não te manda pedido nem mensagem privada, e a voz dela fica muda para você.</div>}
+        {reporting && <ReportModal kind="user" targetId={user.id} label={user.displayName} onClose={() => setReporting(false)} />}
         {s.me!.admin && <AdminTools s={s} user={user} inCall={Boolean(room)} busy={busy} run={run} />}
         <button className="btn ghost" onClick={close}>Fechar</button>
       </div>
@@ -138,6 +151,7 @@ function AdminTools({ s, user, inCall, busy, run }: {
           Tirar da chamada
         </button>
       )}
+      {canKick && confirmKick && <div className="muted small">O convite do grupo também muda, para a pessoa não voltar pelo link antigo.</div>}
       {canKick && (
         <button className="btn danger wide" disabled={busy} onClick={() => {
           if (!confirmKick) return setConfirmKick(true);

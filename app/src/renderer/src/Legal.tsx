@@ -1,0 +1,155 @@
+import { useState } from 'react';
+import { request, patch, type State } from './store';
+
+/**
+ * Regras de uso e política de privacidade, em linguagem simples.
+ * RASCUNHO para revisão de advogado antes de abrir o cadastro (ver a etapa 5 do plano).
+ * Mudou o texto? Troque TERMS_VERSION aqui e no servidor (hub.ts): todo mundo aceita de novo.
+ */
+export const TERMS_VERSION = '2026-12-30';
+
+export function RegrasTexto() {
+  return (
+    <div className="legal">
+      <p className="muted small">Versão de 30/12/2026.</p>
+      <h3>1. O que é o Concord</h3>
+      <p>Um aplicativo grátis para conversar, falar por voz, transmitir a tela e jogar jogos feitos pela própria comunidade. É feito por um grupo de amigos, sem venda de nada por enquanto.</p>
+      <h3>2. Quem pode usar</h3>
+      <p>Só maiores de 18 anos. A conta é pessoal: não empreste nem venda. Você cuida da sua senha e do seu código de recuperação.</p>
+      <h3>3. O que não pode</h3>
+      <ul>
+        <li>Qualquer conteúdo sexual com criança ou adolescente. É crime: sai do ar na hora e pode ir para a polícia.</li>
+        <li>Conteúdo adulto, ódio, ameaça, perseguição ou humilhação de alguém.</li>
+        <li>Golpe, vírus, tentar entrar na conta dos outros ou derrubar o serviço.</li>
+        <li>Se passar por outra pessoa ou espalhar dados dos outros (telefone, endereço, documento, fotos).</li>
+        <li>Propaganda e mensagens repetidas (spam).</li>
+        <li>Enviar obra de outra pessoa sem permissão (jogo, música, imagem, modelo 3D).</li>
+      </ul>
+      <h3>4. Jogos e mapas que você envia</h3>
+      <ul>
+        <li>Você declara que fez ou tem permissão para usar tudo o que está neles.</li>
+        <li>Você continua dono do que fez. Ao enviar, você deixa o Concord guardar, mostrar e distribuir de graça dentro do aplicativo.</li>
+        <li>Para ficar visível para todos, o jogo ou mapa passa pela aprovação do admin. Cada versão nova também.</li>
+        <li>Mapa aprovado fica no jogo sem prazo, mesmo que você apague a conta. Nesse caso, o autor passa a aparecer como "Conta apagada".</li>
+        <li>O admin pode tirar qualquer jogo ou mapa do ar quando achar necessário.</li>
+        <li>É proibido caixa-surpresa paga, conteúdo adulto e jogo que tente pegar dados de quem joga ou falar com sites de fora.</li>
+      </ul>
+      <h3>5. Denúncia e punição</h3>
+      <ul>
+        <li>Use o botão Denunciar em jogos, mapas, mensagens e perfis. A denúncia não é anônima: o admin vê quem denunciou.</li>
+        <li>Conteúdo grave, principalmente envolvendo criança, sai do ar na hora e é analisado depois.</li>
+        <li>O admin pode avisar, impedir novos envios, suspender ou banir uma conta. Quem enviou um jogo pode pedir revisão.</li>
+        <li>Você pode bloquear qualquer pessoa.</li>
+      </ul>
+      <h3>6. Direitos autorais</h3>
+      <p>Se o seu trabalho foi usado sem permissão, denuncie com o motivo "Cópia de obra de outra pessoa" ou fale com o admin. Quem repetir perde o direito de enviar.</p>
+      <h3>7. Sem garantia</h3>
+      <p>O serviço é grátis e feito por amigos. Ele pode sair do ar, mudar ou perder dados. Não guarde só aqui nada que seja importante para você.</p>
+      <h3>8. Mudanças</h3>
+      <p>Quando estas regras mudarem, o aplicativo mostra a versão nova e pede o seu aceite de novo.</p>
+      <h3>9. Contato</h3>
+      <p>Fale com o admin pelo próprio aplicativo (a conta marcada com o escudo 🛡️).</p>
+    </div>
+  );
+}
+
+export function PrivacidadeTexto() {
+  return (
+    <div className="legal">
+      <p className="muted small">Versão de 30/12/2026.</p>
+      <h3>O que guardamos</h3>
+      <ul>
+        <li>Seu usuário, o nome que os amigos veem e a senha (guardada embaralhada: ninguém consegue ler).</li>
+        <li>A foto, os sons, os jogos e os mapas que você envia.</li>
+        <li>Suas mensagens, amigos, grupos, bloqueios e denúncias.</li>
+        <li>A data em que você confirmou ter 18 anos ou mais e aceitou as regras.</li>
+        <li>O endereço de internet de quem tenta entrar ou se cadastrar, por até 1 hora, só para barrar tentativas em excesso.</li>
+      </ul>
+      <p>Não pedimos e-mail, telefone nem documento.</p>
+      <h3>Voz e tela</h3>
+      <p>Passam pelo serviço de tempo real da Cloudflare e não são gravadas. No controle remoto, a ligação direta pode mostrar o seu endereço de internet para a pessoa a quem você deu o controle.</p>
+      <h3>Onde ficam os dados</h3>
+      <p>Nos servidores da Cloudflare, que podem ficar fora do Brasil.</p>
+      <h3>Quem vê</h3>
+      <ul>
+        <li>Suas mensagens: só quem está na conversa ou no grupo.</li>
+        <li>O admin não vê conversas privadas. Uma mensagem só chega a ele se alguém a denunciar.</li>
+        <li>O admin vê o que você publicou (jogos e mapas), as denúncias e as punições.</li>
+        <li>Os jogos rodam isolados e não enxergam a sua conta. Os jogos enviados desde estas regras também não conseguem falar com sites de fora.</li>
+      </ul>
+      <h3>Seus direitos (LGPD)</h3>
+      <p>Em Configurações → Conta você baixa os seus dados e apaga a sua conta. Para corrigir algo, fale com o admin.</p>
+      <h3>Por quanto tempo</h3>
+      <p>Enquanto a conta existir. Ao apagar a conta, apagamos os seus dados, menos:</p>
+      <ul>
+        <li>Denúncias e decisões do admin, que ficam como registro, sem o seu nome.</li>
+        <li>Mapas aprovados, que ficam no jogo com o autor "Conta apagada".</li>
+        <li>Sons que você enviou para um grupo, que continuam do grupo.</li>
+      </ul>
+      <h3>O que não fazemos</h3>
+      <p>Não mostramos propaganda e não vendemos nem passamos seus dados para ninguém.</p>
+      <h3>No seu aparelho</h3>
+      <p>O aplicativo guarda só o necessário para você continuar dentro da conta e as suas preferências (volume, microfone e parecidos).</p>
+      <h3>Menores de idade</h3>
+      <p>O Concord não é para menores de 18 anos. Se souber de alguém menor usando, avise o admin.</p>
+    </div>
+  );
+}
+
+/** Janela com as regras ou a privacidade. */
+export function LegalModal({ kind, onClose }: { kind: 'regras' | 'privacidade'; onClose: () => void }) {
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal big legal-modal">
+        <h2>{kind === 'regras' ? 'Regras de uso' : 'Política de privacidade'}</h2>
+        {kind === 'regras' ? <RegrasTexto /> : <PrivacidadeTexto />}
+        <div className="modal-actions"><button className="btn primary" onClick={onClose}>Fechar</button></div>
+      </div>
+    </div>
+  );
+}
+
+/** Caixinha de confirmação de idade e aceite, usada no cadastro e no aviso para quem já tem conta. */
+export function AceiteCheck({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
+  const [ver, setVer] = useState<'regras' | 'privacidade' | null>(null);
+  return (
+    <>
+      <label className="check aceite">
+        <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <span>
+          Tenho 18 anos ou mais e aceito as{' '}
+          <button type="button" className="link inline" onClick={() => setVer('regras')}>regras de uso</button> e a{' '}
+          <button type="button" className="link inline" onClick={() => setVer('privacidade')}>política de privacidade</button>.
+        </span>
+      </label>
+      {ver && <LegalModal kind={ver} onClose={() => setVer(null)} />}
+    </>
+  );
+}
+
+/** Quem já tinha conta: aceita as regras desta versão antes de continuar. */
+export function TermsGate({ s }: { s: State }) {
+  const [ok, setOk] = useState(false);
+  const [error, setError] = useState('');
+  if (s.termsOk !== false) return null;
+  const aceitar = async () => {
+    try {
+      await request('account.terms', { adulto: true, versao: TERMS_VERSION });
+      patch({ termsOk: true });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <div className="overlay">
+      <div className="modal">
+        <h2>Regras novas do Concord</h2>
+        <p>O Concord agora tem regras de uso e uma política de privacidade. Leia e aceite para continuar usando.</p>
+        <p className="muted small">Por enquanto, o Concord é só para maiores de 18 anos.</p>
+        <AceiteCheck checked={ok} onChange={setOk} />
+        {error && <div className="error">{error}</div>}
+        <div className="modal-actions"><button className="btn primary" disabled={!ok} onClick={() => void aceitar()}>Aceitar e continuar</button></div>
+      </div>
+    </div>
+  );
+}

@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  MAX_GAME_BYTES, MAX_GAME_FILE_BYTES, MAX_GAME_FILES, SERVER_URL, deleteGame, gameHooks, gameUrl, playGame, quitGame, removeBoneco, sendNow,
-  setView, uploadBoneco, uploadGame, type Boneco, type Game, type State, type User,
+  MAX_GAME_BYTES, MAX_GAME_FILE_BYTES, MAX_GAME_FILES, MAX_GAME_IMAGE_BYTES, MAX_GAME_VIDEO_BYTES, MAX_GAME_VIDEO_SECONDS, SERVER_URL,
+  appealGame, approveGame, deleteGame, getMap, listMaps, patch, request, gameHooks, gameLink, gameUrl, hideGame, playGame, quitGame, rejectGame, removeBoneco,
+  removeGameMedia, sendNow, setGameMeta, setGameVisibility, setView, unhideGame, unpublishGame, uploadBoneco, uploadGame, uploadGameMedia,
+  type Boneco, type Game, type GameVisibility, type State, type User,
 } from './store';
 import { Back, Icon } from './ui';
+import { ReportModal } from './Safety';
+import { MapsSection } from './Maps';
 
 /**
  * Jogos dentro do Concord.
@@ -20,6 +24,15 @@ import { Back, Icon } from './ui';
  *                 { concord: 1, t: 'players', hostId, players } alguém entrou ou saiu
  *                 { concord: 1, t: 'msg', from, d }             mensagem de outro jogador
  *                 { concord: 1, t: 'insets', top, right, bottom, left }  margens seguras da tela (entalhe), em px
+ *
+ * Mapas da comunidade (só nos jogos que têm ficha de mapa):
+ *   app -> jogo   no `init`: mapas: [{ id, nome, cidade, estado, autor, versao }]   os mapas aprovados
+ *                 no `init`: teste: { id, versao, dados }                          abrir este mapa para testar (sozinho)
+ *   jogo -> app   { concord: 1, t: 'mapa.pedir', id, versao }    pede o arquivo (o anfitrião escolhe e manda id e versao
+ *                                                                 aos outros; cada um pede a mesma versão)
+ *   app -> jogo   { concord: 1, t: 'mapa', id, versao, dados }    o arquivo (texto JSON, formato 1)
+ *                 { concord: 1, t: 'mapa.erro', id, versao, motivo }
+ *   jogo -> app   { concord: 1, t: 'mapa.testado', id, versao, ok, erros? }   o mapa de teste montou (ou não, e por quê)
  *
  * Os jogadores são quem está na mesma sala de voz com o mesmo jogo aberto; o anfitrião é o mais antigo.
  */
@@ -102,6 +115,10 @@ export function GamePlayer({ s }: { s: State }) {
   const asked = useRef(false);
   /** O jogo aceita o boneco 3D de cada pessoa. */
   const [wants, setWants] = useState(false);
+  /** Mapas da comunidade e o mapa de teste: o `init` só sai depois que chegarem. */
+  const maps = useRef<{ ready: boolean; list: unknown[]; teste: { id: string; versao: number; dados: string } | null }>({
+    ready: !game?.mapas && !play.teste, list: [], teste: null,
+  });
 
   const me = s.me!;
   const channelId = s.myVoice?.channelId ?? '';
@@ -123,10 +140,11 @@ export function GamePlayer({ s }: { s: State }) {
   /** Manda o `init` quando o jogo pediu e o servidor já me pôs na lista de jogadores. */
   const tryInit = () => {
     const { players: ps, solo, me: self } = latest.current;
-    if (!waiting.current || !ps.some((p) => p.id === self.id)) return;
+    if (!waiting.current || !maps.current.ready || !ps.some((p) => p.id === self.id)) return;
     waiting.current = false;
     started.current = true;
-    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id) });
+    const extra = game?.mapas || play.teste ? { mapas: maps.current.list, ...(maps.current.teste ? { teste: maps.current.teste } : {}) } : {};
+    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id), ...extra });
   };
 
   useEffect(() => {
@@ -147,6 +165,21 @@ export function GamePlayer({ s }: { s: State }) {
         writeSave(play.gameId, latest.current.me.id, m.d);
       } else if (m.t === 'close') {
         quitGame();
+      } else if (m.t === 'mapa.pedir') {
+        const q = m as unknown as { id?: unknown; versao?: unknown };
+        const id = String(q.id ?? '');
+        const versao = typeof q.versao === 'number' ? q.versao : undefined;
+        getMap(id, versao)
+          .then((r) => post({ t: 'mapa', id, versao: r.v, dados: r.data }))
+          .catch((err: Error) => post({ t: 'mapa.erro', id, versao, motivo: err.message }));
+      } else if (m.t === 'mapa.testado' && play.teste) {
+        const q = m as unknown as { id?: unknown; versao?: unknown; ok?: unknown; erros?: unknown };
+        const erros = Array.isArray(q.erros) ? q.erros.filter((x): x is string => typeof x === 'string').slice(0, 5) : [];
+        const ok = q.ok === true;
+        if (q.id === play.teste.mapId && q.versao === play.teste.v) {
+          patch({ mapTest: { mapId: play.teste.mapId, v: play.teste.v, ok, erros } });
+          void request('map.tested', { mapId: play.teste.mapId, v: play.teste.v, ok, erros }).catch(() => undefined);
+        }
       }
     };
     // Girar o telefone troca o lado do entalhe: avisa de novo (o valor do sistema chega um instante depois do giro).
@@ -164,6 +197,21 @@ export function GamePlayer({ s }: { s: State }) {
       window.removeEventListener('orientationchange', onResize);
       gameHooks.msg = () => undefined;
     };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Busca os mapas aprovados (e o de teste) antes do `init`.
+  useEffect(() => {
+    if (maps.current.ready) return;
+    const teste = play.teste;
+    void Promise.all([
+      game?.mapas ? listMaps(play.gameId).catch(() => null) : Promise.resolve(null),
+      teste ? getMap(teste.mapId, teste.v).catch(() => null) : Promise.resolve(null),
+    ]).then(([lista, t]) => {
+      maps.current.list = (lista?.public ?? []).map((x) => ({ id: x.id, nome: x.name, cidade: x.cidade, estado: x.estado, autor: x.owner, versao: x.publicVersion }));
+      if (teste && t) maps.current.teste = { id: teste.mapId, versao: t.v, dados: t.data };
+      maps.current.ready = true;
+      tryInit();
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Alguém entrou ou saiu (ou o anfitrião mudou): avisa o jogo.
@@ -233,7 +281,7 @@ export function GamePlayer({ s }: { s: State }) {
         {canFullscreen && <button className="btn ghost small" onClick={fullscreen} title="Tela cheia"><Icon name="expand" size={16} /></button>}
         <button className="btn danger small" onClick={quitGame}>Sair do jogo</button>
       </header>
-      <iframe ref={frame} title={game.name} src={gameUrl(game)} sandbox="allow-scripts allow-pointer-lock"
+      <iframe ref={frame} title={game.name} src={gameUrl(game, play.solo)} sandbox="allow-scripts allow-pointer-lock"
         allow="autoplay; gamepad" referrerPolicy="no-referrer" />
     </div>
   );
@@ -278,20 +326,40 @@ export function RoomGame({ s, channelId, inRoom }: { s: State; channelId: string
   );
 }
 
-// ------------------------------------------------------------------ seção Jogos
+// ------------------------------------------------------------------ seção Jogos: vitrine
+
+const VISIBILITY_LABEL: Record<GameVisibility, string> = { private: 'Só você', friends: 'Amigos', public: 'Público' };
+
+/** Sem acento e em minúsculas, para a busca achar "acao" em "Ação". */
+const plain = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function visibilityTag(g: Game, mine: boolean): string | null {
+  if (g.builtin || !g.visibility) return null;
+  if (g.hidden) return 'Tirado do ar';
+  if (g.rejected) return 'Recusado';
+  if (g.visibility === 'public' && g.pending) return mine ? 'Esperando liberação' : 'Versão nova esperando';
+  return mine ? VISIBILITY_LABEL[g.visibility] : null;
+}
 
 export function GamesView({ s }: { s: State }) {
   const [error, setError] = useState('');
   const [upload, setUpload] = useState(false);
-  const [confirm, setConfirm] = useState<Game | null>(null);
   const [character, setCharacter] = useState(false);
+  const [query, setQuery] = useState('');
+  const [onlyMine, setOnlyMine] = useState(false);
   const room = s.myVoice ? s.groups.flatMap((g) => g.channels).find((c) => c.id === s.myVoice!.channelId) : undefined;
   const active = room ? roomGame(s, room.id) : null;
+  const openId = s.view.kind === 'games' ? s.view.gameId : undefined;
+
+  if (openId) return <GamePage s={s} gameId={openId} />;
 
   const start = (g: Game, solo: boolean) => {
     setError('');
     playGame(g.id, solo).catch((e: Error) => setError(e.message));
   };
+  const q = plain(query.trim());
+  const list = s.games.filter((g) => (!onlyMine || g.ownerId === s.me?.id) && (!q || plain(`${g.name} ${g.short ?? g.about} ${g.owner}`).includes(q)));
+  const mineCount = s.games.filter((g) => g.ownerId === s.me?.id).length;
 
   return (
     <>
@@ -318,16 +386,35 @@ export function GamesView({ s }: { s: State }) {
           </div>
           <button className="btn primary small" onClick={() => setCharacter(true)}>{s.me?.boneco ? 'Trocar' : 'Enviar boneco'}</button>
         </section>
+        <div className="game-search">
+          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar jogo pelo nome, descrição ou autor" />
+          <div className="game-filters">
+            <button className={`chip${!onlyMine ? ' on' : ''}`} onClick={() => setOnlyMine(false)}>Todos ({s.games.length})</button>
+            <button className={`chip${onlyMine ? ' on' : ''}`} onClick={() => setOnlyMine(true)}>Meus jogos ({mineCount})</button>
+          </div>
+        </div>
+        {list.length === 0 && <div className="empty-hint">{q ? 'Nenhum jogo com essa busca.' : onlyMine ? 'Você ainda não enviou jogos.' : 'Nenhum jogo ainda.'}</div>}
         <div className="game-grid">
-          {s.games.map((g) => {
+          {list.map((g) => {
             const here = active?.game.id === g.id;
             const busy = Boolean(active && !here);
+            const mine = g.ownerId === s.me?.id;
+            const tag = visibilityTag(g, mine);
+            const open = () => setView({ kind: 'games', gameId: g.id });
             return (
               <div className="game-card" key={g.id}>
-                <div className="game-art"><Icon name="game" size={34} /></div>
-                <h2 className="ellipsis">{g.name}</h2>
+                <button className="game-art" onClick={open} title={`Abrir a página de ${g.name}`}>
+                  {g.cover ? <img src={SERVER_URL + g.cover} alt="" loading="lazy" /> : <Icon name="game" size={34} />}
+                  {tag && <span className={`game-tag ${g.visibility}${g.pending ? ' pending' : ''}`}>{tag}</span>}
+                </button>
+                <button className="game-title" onClick={open}><h2 className="ellipsis">{g.name}</h2></button>
                 <div className="muted game-about">
-                  {g.builtin ? g.about : `Enviado por ${g.owner} · ${(g.size / 1e6).toFixed(1)} MB`}
+                  {g.short || g.about || `Enviado por ${g.owner}`}
+                </div>
+                <div className="game-facts muted">
+                  <span>{g.builtin ? 'Concord' : g.owner}</span>
+                  {g.mobile && <span>· celular</span>}
+                  {(g.maxPlayers ?? 1) > 1 && <span>· até {g.maxPlayers} jogadores</span>}
                 </div>
                 {here && <div className="game-live">Rolando na sua sala: {active!.players.map((p) => p.name).join(', ')}</div>}
                 <div className="game-actions">
@@ -335,10 +422,7 @@ export function GamesView({ s }: { s: State }) {
                     title={!room ? 'Entre em uma sala de voz primeiro' : busy ? 'Já tem outro jogo ativo na sala' : ''}>
                     <Icon name="play" size={14} /> {here ? 'Entrar na partida' : 'Jogar com a sala'}
                   </button>
-                  <button className="btn ghost small" onClick={() => start(g, true)}>Testar sozinho</button>
-                  {!g.builtin && (g.ownerId === s.me?.id || s.me?.admin) && (
-                    <button className="btn ghost small danger-text" onClick={() => setConfirm(g)} title="Apagar este jogo"><Icon name="trash" size={15} /></button>
-                  )}
+                  <button className="btn ghost small" onClick={open}>Ver página</button>
                 </div>
               </div>
             );
@@ -377,19 +461,388 @@ if (p.boneco) {
       </div>
       {upload && <GameUpload onClose={() => setUpload(false)} />}
       {character && <Character s={s} onClose={() => setCharacter(false)} />}
+    </>
+  );
+}
+
+// ------------------------------------------------------------------ página do jogo
+
+function GamePage({ s, gameId }: { s: State; gameId: string }) {
+  const game = s.games.find((g) => g.id === gameId);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [edit, setEdit] = useState(false);
+  const [newVersion, setNewVersion] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [reporting, setReporting] = useState(false);
+  const back = () => setView({ kind: 'games' });
+
+  if (!game) {
+    return (
+      <>
+        <header className="topbar"><Back /><Icon name="game" /> <h1>Jogo</h1></header>
+        <div className="stage games">
+          <div className="empty-hint">Jogo não encontrado. Ele pode ter sido apagado, ou o criador deixou só para ele ou para os amigos dele.</div>
+          <button className="btn ghost" onClick={back}>Ver todos os jogos</button>
+        </div>
+      </>
+    );
+  }
+
+  const me = s.me!;
+  const mine = game.ownerId === me.id;
+  const room = s.myVoice ? s.groups.flatMap((g) => g.channels).find((c) => c.id === s.myVoice!.channelId) : undefined;
+  const active = room ? roomGame(s, room.id) : null;
+  const here = active?.game.id === game.id;
+  const busy = Boolean(active && !here);
+  const run = (p: Promise<unknown>, ok?: string) => {
+    setError('');
+    setNote('');
+    p.then(() => ok && setNote(ok)).catch((e: Error) => setError(e.message));
+  };
+  const copyLink = () => {
+    const link = gameLink(game.id);
+    navigator.clipboard?.writeText(link).then(() => setNote('Link copiado. Quem receber precisa poder ver o jogo.'), () => window.prompt('Copie o link do jogo:', link));
+  };
+  const players = (game.minPlayers ?? 1) === (game.maxPlayers ?? 1) ? `${game.maxPlayers ?? 1}` : `${game.minPlayers ?? 1} a ${game.maxPlayers}`;
+
+  return (
+    <>
+      <header className="topbar">
+        <button className="btn ghost small" onClick={back} title="Voltar para os jogos"><Icon name="back" size={16} /></button>
+        <Icon name="game" /> <h1 className="ellipsis">{game.name}</h1><span className="grow" />
+        <button className="btn ghost small" onClick={copyLink}><Icon name="link" size={15} /> Copiar link</button>
+      </header>
+      <div className="stage games game-page">
+        <div className="game-hero">
+          {game.video ? (
+            // Sem som ligado sozinho: a pessoa liga se quiser. playsInline evita a tela cheia forçada do iPhone.
+            <video src={SERVER_URL + game.video} poster={game.cover ? SERVER_URL + game.cover : undefined}
+              controls muted playsInline preload="metadata" />
+          ) : game.cover ? <img src={SERVER_URL + game.cover} alt="" /> : <div className="game-art big"><Icon name="game" size={48} /></div>}
+        </div>
+        {(game.photos?.length ?? 0) > 0 && (
+          <div className="game-photos">
+            {game.photos!.map((p) => <button key={p} onClick={() => setPhoto(p)}><img src={SERVER_URL + p} alt="" loading="lazy" /></button>)}
+          </div>
+        )}
+        {error && <div className="error">{error}</div>}
+        {note && <div className="success">{note}</div>}
+        <div className="game-actions">
+          <button className="btn primary" disabled={!room || busy} onClick={() => run(playGame(game.id, false))}
+            title={!room ? 'Entre em uma sala de voz primeiro' : busy ? 'Já tem outro jogo ativo na sala' : ''}>
+            <Icon name="play" size={14} /> {here ? 'Entrar na partida' : 'Jogar com a sala'}
+          </button>
+          <button className="btn ghost" onClick={() => run(playGame(game.id, true))}>
+            {game.testUrl ? `Testar sozinho a versão nova (${game.latest})` : 'Testar sozinho'}
+          </button>
+        </div>
+        {!room && <div className="muted small">Para jogar com os amigos, entre primeiro em uma sala de voz.</div>}
+
+        <section className="game-info">
+          {game.short && <p className="game-short">{game.short}</p>}
+          {game.long && <p className="game-long">{game.long}</p>}
+          <dl>
+            <dt>Feito por</dt><dd>{game.builtin ? 'Concord' : game.owner}</dd>
+            <dt>Jogadores</dt><dd>{players}</dd>
+            <dt>Funciona no celular</dt><dd>{game.mobile === true ? 'Sim' : game.mobile === false ? 'Não' : 'O criador não informou'}</dd>
+            {game.controls && <><dt>Controles</dt><dd className="game-long">{game.controls}</dd></>}
+            {game.credits && <><dt>Créditos</dt><dd className="game-long">{game.credits}</dd></>}
+            {!game.builtin && <><dt>Tamanho</dt><dd>{(game.size / 1e6).toFixed(1)} MB · versão {game.version}</dd></>}
+          </dl>
+        </section>
+
+        {game.mapas && <MapsSection s={s} game={game} />}
+
+        {mine && !game.builtin && <OwnerPanel game={game} run={run} onEdit={() => setEdit(true)} onVersion={() => setNewVersion(true)} onDelete={() => setConfirm(true)} />}
+        {me.admin && !game.builtin && <AdminPanel game={game} run={run} onDelete={() => setConfirm(true)} />}
+        {!mine && !game.builtin && (
+          <button className="btn ghost small danger-text game-report" onClick={() => setReporting(true)}>⚑ Denunciar este jogo</button>
+        )}
+      </div>
+      {reporting && <ReportModal kind="game" targetId={game.id} label={`"${game.name}"`} onClose={() => setReporting(false)} />}
+      {photo && (
+        <div className="overlay" onMouseDown={() => setPhoto(null)}>
+          <img className="photo-big" src={SERVER_URL + photo} alt="" />
+        </div>
+      )}
+      {edit && <GameEdit game={game} onClose={() => setEdit(false)} />}
+      {newVersion && <GameUpload game={game} onClose={() => setNewVersion(false)} />}
       {confirm && (
-        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setConfirm(null)}>
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setConfirm(false)}>
           <div className="modal">
-            <h2>Apagar "{confirm.name}"?</h2>
-            <p className="muted">O jogo some para todo mundo. Não dá para desfazer.</p>
+            <h2>Apagar "{game.name}"?</h2>
+            <p className="muted">O jogo, as fotos e o vídeo somem para todo mundo. Não dá para desfazer.</p>
             <div className="modal-actions">
-              <button className="btn ghost" onClick={() => setConfirm(null)}>Cancelar</button>
-              <button className="btn danger" onClick={() => { void deleteGame(confirm.id).catch((e: Error) => setError(e.message)); setConfirm(null); }}>Apagar</button>
+              <button className="btn ghost" onClick={() => setConfirm(false)}>Cancelar</button>
+              <button className="btn danger" onClick={() => { setConfirm(false); back(); void deleteGame(game.id).catch((e: Error) => setError(e.message)); }}>Apagar</button>
             </div>
           </div>
         </div>
       )}
     </>
+  );
+}
+
+/** Só quem enviou o jogo: quem pode ver, página, versão nova e apagar. */
+function OwnerPanel({ game, run, onEdit, onVersion, onDelete }: {
+  game: Game; run: (p: Promise<unknown>, ok?: string) => void; onEdit: () => void; onVersion: () => void; onDelete: () => void;
+}) {
+  const vis = game.visibility ?? 'private';
+  const status = vis === 'private' ? 'Só você vê este jogo.'
+    : vis === 'friends' ? 'Você e seus amigos no Concord veem este jogo.'
+      : game.pending
+        ? game.version === game.latest
+          ? 'Pedido enviado. Seus amigos já veem; os outros veem depois que o admin liberar.'
+          : `A versão ${game.latest} espera o admin liberar. Até lá, os outros jogam a versão ${game.version}. Seus amigos jogam a versão liberada também.`
+        : 'Liberado: todo mundo do Concord vê este jogo.';
+  const [appeal, setAppeal] = useState('');
+  return (
+    <section className="game-owner">
+      <h2>Seu jogo</h2>
+      {game.hidden && <div className="error">Tirado do ar pelo admin: {game.hidden}</div>}
+      {game.rejected && !game.hidden && <div className="error">Não liberado: {game.rejected}. Corrija e envie uma versão nova, ou peça público de novo.</div>}
+      {(game.hidden || game.rejected) && (
+        <div className="appeal">
+          <input value={appeal} maxLength={1000} onChange={(e) => setAppeal(e.target.value)} placeholder="Explique para o admin por que ele deve rever" />
+          <button className="btn ghost small" disabled={appeal.trim().length < 3}
+            onClick={() => { run(appealGame(game.id, appeal.trim()).then((r) => r), 'Pedido de revisão enviado ao admin.'); setAppeal(''); }}>Pedir revisão</button>
+        </div>
+      )}
+      <label className="field">
+        <span className="field-label">Quem pode ver</span>
+        <select value={vis} onChange={(e) => run(setGameVisibility(game.id, e.target.value as GameVisibility),
+          e.target.value === 'public' ? 'Pedido enviado ao admin.' : 'Pronto.')}>
+          <option value="private">Só eu</option>
+          <option value="friends">Eu e meus amigos</option>
+          <option value="public">Todo mundo (o admin precisa liberar)</option>
+        </select>
+      </label>
+      <div className="muted small">{status}</div>
+      <div className="muted small">Para ficar público, a página precisa de capa, 2 fotos, descrição curta, vídeo e a declaração de direitos.</div>
+      <div className="game-actions">
+        <button className="btn primary small" onClick={onEdit}><Icon name="edit" size={14} /> Editar página</button>
+        <button className="btn ghost small" onClick={onVersion}><Icon name="upload" size={14} /> Enviar versão nova</button>
+        <button className="btn ghost small danger-text" onClick={onDelete}><Icon name="trash" size={14} /> Apagar</button>
+      </div>
+    </section>
+  );
+}
+
+/** Só o admin: liberar para todos (trava do jogo público) ou tirar da vitrine. */
+function AdminPanel({ game, run, onDelete }: { game: Game; run: (p: Promise<unknown>, ok?: string) => void; onDelete: () => void }) {
+  const approved = game.visibility === 'public' && !game.pending;
+  return (
+    <section className="game-owner admin">
+      <h2>🛡️ Admin</h2>
+      <div className="muted small">
+        Quem pode ver: {VISIBILITY_LABEL[game.visibility ?? 'private']}.{' '}
+        {game.visibility === 'public' ? (game.pending ? `A versão ${game.latest} espera a sua liberação.` : `Versão ${game.version} liberada para todos.`) : 'Só dá para liberar quando o criador pedir público.'}
+      </div>
+      <div className="game-actions">
+        {game.visibility === 'public' && game.pending && (
+          <button className="btn primary small" onClick={() => run(approveGame(game.id, game.latest), 'Liberado para todos.')}>Liberar a versão {game.latest} para todos</button>
+        )}
+        {game.visibility === 'public' && game.pending && (
+          <button className="btn ghost small" onClick={() => { const r = window.prompt('Motivo da recusa (o criador vai ler):'); if (r) run(rejectGame(game.id, r), 'Recusado.'); }}>Recusar</button>
+        )}
+        {approved && <button className="btn ghost small" onClick={() => run(unpublishGame(game.id), 'Tirado da vitrine pública.')}>Tirar da vitrine pública</button>}
+        {game.hidden
+          ? <button className="btn ghost small" onClick={() => run(unhideGame(game.id), 'Voltou ao ar.')}>Mostrar de novo</button>
+          : <button className="btn ghost small" onClick={() => { const r = window.prompt('Motivo para tirar do ar (o criador vai ler):'); if (r) run(hideGame(game.id, r), 'Tirado do ar.'); }}>Tirar do ar agora</button>}
+        {game.ownerId !== null && <button className="btn ghost small danger-text" onClick={onDelete}><Icon name="trash" size={14} /> Apagar</button>}
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ editar a página do jogo
+
+/** Reduz a imagem no próprio aparelho. Com `crop`, corta no formato exato (capa 16:9). */
+async function shrinkImage(file: File, w: number, h: number, crop: boolean): Promise<Blob> {
+  if (!/^image\/(jpeg|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.type)) throw new Error('Escolha uma imagem (.jpg, .png ou .webp)');
+  const bmp = await createImageBitmap(file).catch(() => {
+    throw new Error('Não consegui abrir essa imagem. Tente .jpg ou .png.');
+  });
+  let sx = 0, sy = 0, sw = bmp.width, sh = bmp.height, tw = w, th = h;
+  if (crop) {
+    if (sw / sh > w / h) { sw = sh * (w / h); sx = (bmp.width - sw) / 2; } else { sh = sw / (w / h); sy = (bmp.height - sh) / 2; }
+  } else {
+    const k = Math.min(1, w / sw, h / sh);
+    tw = Math.round(sw * k);
+    th = Math.round(sh * k);
+  }
+  const c = document.createElement('canvas');
+  c.width = tw;
+  c.height = th;
+  c.getContext('2d')!.drawImage(bmp, sx, sy, sw, sh, 0, 0, tw, th);
+  for (const q of [0.86, 0.75, 0.6, 0.45]) {
+    const webp = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/webp', q));
+    const out = webp?.type === 'image/webp' ? webp : await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', q));
+    if (out && out.size <= MAX_GAME_IMAGE_BYTES) return out;
+  }
+  throw new Error('A imagem ficou grande demais. Tente outra.');
+}
+
+function videoSeconds(file: Blob): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const done = () => URL.revokeObjectURL(url);
+    v.preload = 'metadata';
+    v.muted = true;
+    v.onloadedmetadata = () => { done(); resolve(v.duration); };
+    v.onerror = () => { done(); reject(new Error('Não consegui abrir esse vídeo. Use .mp4 (H.264) ou .webm.')); };
+    v.src = url;
+  });
+}
+
+/** Nome do espaço da foto pelo endereço (…/photo3-abcd1234). */
+const slotOf = (url: string) => /\/(cover|photo[1-5]|video)-[0-9a-f]+$/.exec(url)?.[1] ?? '';
+
+function GameEdit({ game, onClose }: { game: Game; onClose: () => void }) {
+  const [name, setName] = useState(game.name);
+  const [short, setShort] = useState(game.short ?? '');
+  const [long, setLong] = useState(game.long ?? '');
+  const [controls, setControls] = useState(game.controls ?? '');
+  const [minP, setMinP] = useState(String(game.minPlayers ?? 1));
+  const [maxP, setMaxP] = useState(String(game.maxPlayers ?? 1));
+  const [mobile, setMobile] = useState(game.mobile === true ? 'sim' : game.mobile === false ? 'nao' : '');
+  const [credits, setCredits] = useState(game.credits ?? '');
+  const [declared, setDeclared] = useState(Boolean(game.declared));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const pickCover = useRef<HTMLInputElement>(null);
+  const pickPhoto = useRef<HTMLInputElement>(null);
+  const pickVideo = useRef<HTMLInputElement>(null);
+  const photos = game.photos ?? [];
+  const freeSlot = ['photo1', 'photo2', 'photo3', 'photo4', 'photo5'].find((p) => !photos.some((u) => slotOf(u) === p));
+
+  const media = async (label: string, job: () => Promise<void>) => {
+    setError('');
+    setBusy(label);
+    try {
+      await job();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setBusy(null);
+  };
+  const cover = (f?: File) => f && media('Enviando a capa…', async () => uploadGameMedia(game.id, 'cover', await shrinkImage(f, 1280, 720, true)));
+  const addPhotos = (list: FileList | null) => media('Enviando as fotos…', async () => {
+    const files = [...(list ?? [])];
+    const free = ['photo1', 'photo2', 'photo3', 'photo4', 'photo5'].filter((p) => !photos.some((u) => slotOf(u) === p));
+    if (files.length > free.length) throw new Error(`Cabem só mais ${free.length} foto(s) (máximo 5).`);
+    for (const [i, f] of files.entries()) await uploadGameMedia(game.id, free[i], await shrinkImage(f, 1280, 720, false));
+  });
+  const video = (f?: File) => f && media('Conferindo o vídeo…', async () => {
+    if (!/^video\/(mp4|webm)$/i.test(f.type)) throw new Error('O vídeo precisa ser .mp4 ou .webm. Vídeo do iPhone (.mov): converta para .mp4 antes.');
+    if (f.size > MAX_GAME_VIDEO_BYTES) throw new Error(`O vídeo tem ${(f.size / 1e6).toFixed(1)} MB. O máximo é 15 MB.`);
+    const secs = await videoSeconds(f);
+    if (!(secs <= MAX_GAME_VIDEO_SECONDS + 0.5)) throw new Error(`O vídeo tem ${Math.round(secs)} s. O máximo é ${MAX_GAME_VIDEO_SECONDS} s.`);
+    setBusy('Enviando o vídeo… 0%');
+    await uploadGameMedia(game.id, 'video', f, (p) => setBusy(`Enviando o vídeo… ${Math.round(p * 100)}%`));
+  });
+  const save = () => media('Salvando…', async () => {
+    await setGameMeta(game.id, {
+      name: name.trim(), short: short.trim(), long: long.trim(), controls: controls.trim(),
+      minPlayers: Number(minP), maxPlayers: Number(maxP), mobile: mobile === 'sim' ? true : mobile === 'nao' ? false : null,
+      credits: credits.trim(), declared,
+    });
+    setSaved(true);
+  });
+
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="modal big game-edit">
+        <h2>Página de "{game.name}"</h2>
+
+        <div className="field">
+          <span className="field-label">Capa (fica no formato 1280 × 720)</span>
+          <div className="media-row">
+            {game.cover ? <img className="media-thumb wide" src={SERVER_URL + game.cover} alt="" /> : <div className="media-thumb wide empty">Sem capa</div>}
+            <button className="btn ghost small" disabled={Boolean(busy)} onClick={() => pickCover.current?.click()}>{game.cover ? 'Trocar' : 'Escolher'}</button>
+          </div>
+          <input ref={pickCover} type="file" accept="image/*" hidden onChange={(e) => { void cover(e.target.files?.[0]); e.target.value = ''; }} />
+        </div>
+
+        <div className="field">
+          <span className="field-label">Fotos ({photos.length} de 5, mínimo 2 para ficar público)</span>
+          <div className="media-row wrap">
+            {photos.map((p) => (
+              <div className="media-thumb" key={p}>
+                <img src={SERVER_URL + p} alt="" />
+                <button className="media-remove" title="Tirar esta foto" disabled={Boolean(busy)}
+                  onClick={() => void media('Tirando a foto…', () => removeGameMedia(game.id, slotOf(p)).then(() => undefined))}>×</button>
+              </div>
+            ))}
+            {freeSlot && <button className="media-thumb empty add" disabled={Boolean(busy)} onClick={() => pickPhoto.current?.click()}>+ Foto</button>}
+          </div>
+          <input ref={pickPhoto} type="file" accept="image/*" multiple hidden onChange={(e) => { void addPhotos(e.target.files); e.target.value = ''; }} />
+        </div>
+
+        <div className="field">
+          <span className="field-label">Vídeo da partida (até 30 s e 15 MB, .mp4 ou .webm)</span>
+          <div className="media-row">
+            {game.video ? <video className="media-thumb wide" src={SERVER_URL + game.video} muted playsInline controls preload="metadata" /> : <div className="media-thumb wide empty">Sem vídeo</div>}
+            <button className="btn ghost small" disabled={Boolean(busy)} onClick={() => pickVideo.current?.click()}>{game.video ? 'Trocar' : 'Escolher'}</button>
+          </div>
+          <input ref={pickVideo} type="file" accept="video/mp4,video/webm" hidden onChange={(e) => { void video(e.target.files?.[0]); e.target.value = ''; }} />
+        </div>
+
+        <label className="field">
+          <span className="field-label">Nome</span>
+          <input value={name} maxLength={40} onChange={(e) => { setName(e.target.value); setSaved(false); }} />
+        </label>
+        <label className="field">
+          <span className="field-label">Descrição curta ({short.length}/120)</span>
+          <input value={short} maxLength={120} onChange={(e) => { setShort(e.target.value); setSaved(false); }} placeholder="Ex.: Corrida de carrinhos para até 4 amigos" />
+        </label>
+        <label className="field">
+          <span className="field-label">Descrição longa ({long.length}/2000)</span>
+          <textarea value={long} maxLength={2000} rows={4} onChange={(e) => { setLong(e.target.value); setSaved(false); }} />
+        </label>
+        <label className="field">
+          <span className="field-label">Controles</span>
+          <textarea value={controls} maxLength={600} rows={2} onChange={(e) => { setControls(e.target.value); setSaved(false); }} placeholder="Ex.: WASD anda, espaço pula. No celular: toque para pular." />
+        </label>
+        <div className="field-row">
+          <label className="field">
+            <span className="field-label">Mínimo de jogadores</span>
+            <input type="number" min={1} max={64} value={minP} onChange={(e) => { setMinP(e.target.value); setSaved(false); }} />
+          </label>
+          <label className="field">
+            <span className="field-label">Máximo de jogadores</span>
+            <input type="number" min={1} max={64} value={maxP} onChange={(e) => { setMaxP(e.target.value); setSaved(false); }} />
+          </label>
+          <label className="field">
+            <span className="field-label">Funciona no celular?</span>
+            <select value={mobile} onChange={(e) => { setMobile(e.target.value); setSaved(false); }}>
+              <option value="">Não sei</option>
+              <option value="sim">Sim</option>
+              <option value="nao">Não</option>
+            </select>
+          </label>
+        </div>
+        <label className="field">
+          <span className="field-label">Créditos (músicas, modelos, código ou artes de outras pessoas)</span>
+          <textarea value={credits} maxLength={1000} rows={2} onChange={(e) => { setCredits(e.target.value); setSaved(false); }} placeholder="Ex.: Música de Fulano (licença CC BY)" />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={declared} onChange={(e) => { setDeclared(e.target.checked); setSaved(false); }} />
+          <span>Declaro que fiz este jogo ou tenho permissão para usar tudo o que está nele, e que ele não tem conteúdo adulto nem caixa-surpresa paga.</span>
+        </label>
+        {busy && <div className="muted">{busy}</div>}
+        {error && <div className="error">{error}</div>}
+        {saved && !busy && !error && <div className="success">Salvo.</div>}
+        <div className="modal-actions">
+          <button className="btn ghost" disabled={Boolean(busy)} onClick={onClose}>Fechar</button>
+          <button className="btn primary" disabled={Boolean(busy) || !name.trim()} onClick={() => void save()}>Salvar textos</button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -520,9 +973,10 @@ function arrange(entries: Entry[]): { files: Entry[]; entry: string } {
   return { files, entry };
 }
 
-function GameUpload({ onClose }: { onClose: () => void }) {
+/** Envia um jogo novo ou, com `game`, uma versão nova dele (mesmo id e mesmo link). */
+function GameUpload({ onClose, game }: { onClose: () => void; game?: Game }) {
   const input = useRef<HTMLInputElement>(null);
-  const [name, setName] = useState('');
+  const [name, setName] = useState(game?.name ?? '');
   const [ready, setReady] = useState<{ files: Entry[]; entry: string } | null>(null);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState<number | null>(null);
@@ -536,7 +990,7 @@ function GameUpload({ onClose }: { onClose: () => void }) {
       const zip = /\.zip$/i.test(file.name);
       if (!zip && !/\.html?$/i.test(file.name)) throw new Error('Escolha um .zip ou uma página .html');
       setReady(arrange(zip ? await unzip(file) : [{ path: 'index.html', data: file }]));
-      if (!name) setName(file.name.replace(/\.(zip|html?)$/i, '').replace(/[-_]+/g, ' ').slice(0, 40));
+      if (!name && !game) setName(file.name.replace(/\.(zip|html?)$/i, '').replace(/[-_]+/g, ' ').slice(0, 40));
     } catch (e) {
       setError((e as Error).message);
     }
@@ -547,8 +1001,10 @@ function GameUpload({ onClose }: { onClose: () => void }) {
     setError('');
     setProgress(0);
     try {
-      await uploadGame(name.trim(), ready.entry, ready.files, (sent, total) => setProgress(total ? sent / total : 1));
+      const id = await uploadGame(name.trim(), ready.entry, ready.files, (sent, total) => setProgress(total ? sent / total : 1), game?.id);
       onClose();
+      // Jogo novo: abre a página dele para a pessoa preencher capa, fotos e vídeo.
+      if (!game) setView({ kind: 'games', gameId: id });
     } catch (e) {
       setError((e as Error).message);
       setProgress(null);
@@ -559,10 +1015,14 @@ function GameUpload({ onClose }: { onClose: () => void }) {
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && progress === null && onClose()}>
       <div className="modal big">
-        <h2>Enviar jogo</h2>
+        <h2>{game ? `Versão nova de "${game.name}"` : 'Enviar jogo'}</h2>
         <p className="muted">
-          Um <code>.zip</code> com a página <code>index.html</code> e os arquivos do jogo (até 60 MB), ou só uma página <code>.html</code>.
-          Todo mundo do servidor vai poder jogar.
+          Um <code>.zip</code> com a página <code>index.html</code> e os arquivos do jogo (até 60 MB, contando capa, fotos e vídeo), ou só uma página <code>.html</code>.
+          {game
+            ? game.visibility === 'public'
+              ? ' O link continua o mesmo. Você e seus amigos testam a versão nova na hora; para todo mundo, ela vale depois que o admin liberar.'
+              : ' O link continua o mesmo e a versão nova vale na hora para quem já vê o jogo.'
+            : ' O jogo nasce privado: só você vê. Depois você preenche a página e escolhe quem pode ver.'}
         </p>
         <input ref={input} type="file" accept=".zip,.html,.htm" hidden onChange={(e) => { void pick(e.target.files); e.target.value = ''; }} />
         <div className="drop" onClick={() => progress === null && input.current?.click()}
@@ -570,10 +1030,12 @@ function GameUpload({ onClose }: { onClose: () => void }) {
           <Icon name="upload" size={22} />
           <span>{ready ? `${ready.files.length} arquivo(s), ${(size / 1e6).toFixed(1)} MB · página inicial: ${ready.entry}` : 'Clique para escolher o arquivo, ou arraste para cá.'}</span>
         </div>
-        <label className="field">
-          <span className="field-label">Nome do jogo</span>
-          <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Corrida maluca" />
-        </label>
+        {!game && (
+          <label className="field">
+            <span className="field-label">Nome do jogo</span>
+            <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Corrida maluca" />
+          </label>
+        )}
         {progress !== null && <div className="meter"><div className="meter-bar open" style={{ width: `${Math.round(progress * 100)}%` }} /></div>}
         {error && <div className="error">{error}</div>}
         <div className="modal-actions">

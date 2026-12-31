@@ -8,3 +8,8 @@ release/
 .claude-flow/
 .swarm/
 server/public/
+
+# Ferramentas e auditoria locais: não vão para o GitHub (repositório público)
+/.agentic-qe/
+/seguranca/
+/rascunhos/

@@ -5,8 +5,10 @@ import {
   inviteInfo,
   inviteLink,
   parseInvite,
+  parseGameLink,
+  openGameLink,
   activeTextChannel, clearUnread, dmChannelId, joinVoice, leaveVoice, loadHistory, login, logout, openGroup,
-  register, request, setView, setVoiceFlags, useStore, type Friend, type Group, type State, type User,
+  recoverPassword, register, request, setView, setVoiceFlags, useStore, type Friend, type Group, type State, type User,
 } from './store';
 import { Avatar, Back, FormModal, Icon, IconButton, type FormSpec } from './ui';
 import { SettingsModal } from './Settings';
@@ -14,6 +16,9 @@ import { VoiceActions, VoiceStage } from './VoiceStage';
 import { ProfileModal, openProfile } from './Profile';
 import { Badges } from './Badges';
 import { GamePlayer, GamesView } from './Games';
+import { AdminView } from './Admin';
+import { ReportModal, WarningsModal } from './Safety';
+import { AceiteCheck, TERMS_VERSION, TermsGate } from './Legal';
 
 export function App() {
   const s = useStore();
@@ -38,6 +43,8 @@ export function App() {
     const api = window.concord?.invite;
     if (!api) return;
     const take = (url: string | null) => {
+      const gameId = parseGameLink(url);
+      if (gameId) return openGameLink(gameId);
       const code = parseInvite(url);
       if (code) patch({ pendingInvite: code });
     };
@@ -69,14 +76,16 @@ export function App() {
         <UserPanel s={s} openSettings={() => setSettings(true)} />
       </aside>
       <main className="main">
-        {s.view.kind === 'games' ? <GamesView s={s} /> : group ? <GroupMain s={s} group={group} /> : <HomeMain s={s} ask={setForm} />}
+        {s.view.kind === 'admin' ? <AdminView s={s} /> : s.view.kind === 'games' ? <GamesView s={s} /> : group ? <GroupMain s={s} group={group} /> : <HomeMain s={s} ask={setForm} />}
       </main>
       {group && <Members s={s} group={group} />}
-      {s.play && <GamePlayer key={s.play.gameId + s.play.solo} s={s} />}
+      {s.play && <GamePlayer key={`${s.play.gameId}${s.play.solo}${s.play.teste ? `${s.play.teste.mapId}~${s.play.teste.v}` : ''}`} s={s} />}
       {form && <FormModal spec={form} onClose={() => setForm(null)} />}
       {settings && <SettingsModal s={s} onClose={() => setSettings(false)} />}
       {s.profileUserId && <ProfileModal key={s.profileUserId} s={s} userId={s.profileUserId} />}
       {s.pendingInvite && s.status === 'ready' && <InviteModal code={s.pendingInvite} s={s} />}
+      <WarningsModal s={s} />
+      <TermsGate s={s} />
       {gate}
     </div>
   );
@@ -133,7 +142,10 @@ function UpdateGate({ s }: { s: State }) {
 // ------------------------------------------------------------------ entrada
 
 function AuthScreen() {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const st = useStore();
+  const [mode, setMode] = useState<'login' | 'register' | 'recover'>('login');
+  const [aceite, setAceite] = useState(false);
+  const [recCode, setRecCode] = useState('');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
@@ -147,7 +159,11 @@ function AuthScreen() {
     setError('');
     try {
       if (mode === 'login') await login(username, password);
-      else await register({ username, displayName, password, code });
+      else if (mode === 'recover') {
+        await recoverPassword(username, recCode, password);
+        patch({ notice: 'Senha trocada. O código de recuperação antigo parou de valer: gere outro em Configurações → Conta.' });
+      }
+      else await register({ username, displayName, password, code, adulto: aceite, termos: TERMS_VERSION });
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -159,8 +175,9 @@ function AuthScreen() {
       <form className="auth-card" onSubmit={submit}>
         <img className="logo-img" src="./icon-192.png" alt="" />
         <div className="logo center">Concord</div>
-        <p className="muted">{mode === 'login' ? 'Entre para falar com seus amigos.' : 'Crie sua conta em segundos.'}</p>
+        <p className="muted">{mode === 'login' ? 'Entre para falar com seus amigos.' : mode === 'recover' ? 'Troque a senha com o seu código de recuperação.' : 'Crie sua conta em segundos.'}</p>
         <InviteBanner />
+        {st.authError && <div className="error">{st.authError}</div>}
         <label>
           <span>Usuário</span>
           <input autoFocus value={username} onChange={(e) => setUsername(e.target.value)} maxLength={20} autoComplete="username" />
@@ -171,22 +188,35 @@ function AuthScreen() {
             <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} maxLength={32} />
           </label>
         )}
+        {mode === 'recover' && (
+          <label>
+            <span>Código de recuperação</span>
+            <input value={recCode} onChange={(e) => setRecCode(e.target.value)} maxLength={24} placeholder="XXXX-XXXX-XXXX-XXXX" autoComplete="off" />
+          </label>
+        )}
         <label>
-          <span>Senha</span>
+          <span>{mode === 'recover' ? 'Senha nova' : 'Senha'}</span>
           <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={100}
             autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
         </label>
         {mode === 'register' && (
           <label>
             <span>Código de convite (se o dono do servidor pediu)</span>
-            <input value={code} onChange={(e) => setCode(e.target.value)} maxLength={40} />
+            <input value={code} onChange={(e) => setCode(e.target.value)} maxLength={200} />
           </label>
         )}
+        {mode === 'register' && <AceiteCheck checked={aceite} onChange={setAceite} />}
+        {mode === 'recover' && (
+          <p className="muted small">Não tem o código? Peça ao admin: ele confere que é você e gera um código que vale por 24 horas.</p>
+        )}
         {error && <div className="error">{error}</div>}
-        <button className="btn primary wide" disabled={busy}>{mode === 'login' ? 'Entrar' : 'Criar conta'}</button>
+        <button className="btn primary wide" disabled={busy || (mode === 'register' && !aceite)}>
+          {mode === 'login' ? 'Entrar' : mode === 'recover' ? 'Trocar a senha e entrar' : 'Criar conta'}
+        </button>
         <button type="button" className="link" onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); }}>
           {mode === 'login' ? 'Ainda não tenho conta' : 'Já tenho conta'}
         </button>
+        {mode === 'login' && <button type="button" className="link" onClick={() => { setMode('recover'); setError(''); }}>Esqueci a senha</button>}
       </form>
     </div>
   );
@@ -287,6 +317,13 @@ function Rail({ s, ask }: { s: State; ask: Ask }) {
         <Icon name="game" size={22} />
         {Object.values(s.voice).some((ps) => ps.some((p) => p.game)) && <span className="badge" />}
       </button>
+      {s.me?.admin && (
+        <button className={`rail-item admin${s.view.kind === 'admin' ? ' active' : ''}`} title="Área do admin"
+          onClick={() => setView({ kind: 'admin' })}>
+          <span className="rail-shield">🛡️</span>
+          {s.adminAlerts > 0 && <span className="badge" />}
+        </button>
+      )}
       <div className="rail-sep" />
       {s.groups.map((g) => {
         const unread = g.channels.some((c) => s.unread[c.id]);
@@ -474,6 +511,7 @@ function GroupSidebar({ s, group, ask }: { s: State; group: Group; ask: Ask }) {
             <button onClick={() => copy('code')}>
               <Icon name="copy" /> {copied === 'code' ? 'Código copiado!' : `Código: ${group.inviteCode}`}
             </button>
+            <div className="menu-note muted small">O convite muda sozinho quando alguém é removido do grupo. Os links antigos param de valer.</div>
             {s.me!.admin && (
               <button onClick={() => { setMenu(false); ask({
                 title: 'Adicionar pessoa ao grupo', text: 'A pessoa entra direto, sem precisar de convite.',
@@ -577,6 +615,8 @@ function Members({ s, group }: { s: State; group: Group }) {
 
 function Chat({ s, channelId, title, icon, placeholder }: { s: State; channelId: string; title: string; icon: string; placeholder: string }) {
   const messages = s.messages[channelId];
+  const [reporting, setReporting] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<Record<string, true>>({});
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
@@ -644,13 +684,19 @@ function Chat({ s, channelId, title, icon, placeholder }: { s: State; channelId:
               {!grouped && <Avatar name={m.author} id={m.userId} size={36} />}
               <div className="msg-body">
                 {!grouped && <div className="msg-head"><b>{m.author}</b><time>{formatTime(m.createdAt)}</time></div>}
-                <div className="msg-text">{m.content}</div>
+                {s.blocked.includes(m.userId) && !revealed[m.id]
+                  ? <button className="msg-blocked" onClick={() => setRevealed({ ...revealed, [m.id]: true })}>Mensagem de pessoa que você bloqueou. Mostrar</button>
+                  : <div className="msg-text">{m.content}</div>}
               </div>
+              {m.userId !== s.me!.id && (
+                <button className="msg-report" title="Denunciar esta mensagem" onClick={() => setReporting(m.id)}>⚑</button>
+              )}
             </div>
           );
         })}
       </div>
       {error && <div className="error inline">{error}</div>}
+      {reporting && <ReportModal kind="message" targetId={reporting} label="mensagem" onClose={() => setReporting(null)} />}
       <form className="composer" onSubmit={send}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} maxLength={2000} />
         <button type="button" className="nudge-btn" onClick={() => void nudge()}

@@ -1,0 +1,23 @@
+{
+  "formato": 1,
+  "jogo": "linha-de-fogo",
+  "id": "praca-exemplo",
+  "nome": "Praça de exemplo",
+  "cidade": "Exemplo",
+  "estado": "RS",
+  "tamanho": { "x": 60, "z": 40 },
+  "pecas": [
+    { "tipo": "piso", "x0": -30, "x1": 30, "z0": -20, "z1": 20, "material": "ladrilho" },
+    { "tipo": "parede", "x": 0, "z": 0, "larg": 8, "alt": 3, "prof": 0.3, "giro": 90, "material": "tijolo" },
+    { "tipo": "parede-porta", "x": -10, "z": 8, "larg": 6, "material": "reboco" },
+    { "tipo": "banco", "x": 5, "z": 5 },
+    { "tipo": "arvore", "x": -5, "z": -8, "escala": 1.4 },
+    { "tipo": "carro", "x": 10, "z": -12, "giro": 180, "cor": 2 },
+    { "tipo": "barreira", "x": 14, "z": 10, "giro": 90 },
+    { "tipo": "caixa", "x": -14, "z": -10, "tam": 1.2 }
+  ],
+  "times": [ { "x": [22, 28], "z": [-6, 6] }, { "x": [-28, -22], "z": [-6, 6] } ],
+  "pontos": { "A": [0, 0, -14], "B": [0, 0, 14] },
+  "renascer": [ [25, 0, -4], [25, 0, 4], [-25, 0, -4], [-25, 0, 4] ],
+  "creditos": "Feito à mão, para mostrar o formato."
+}

@@ -701,7 +701,8 @@ function applyFlags(): void {
   for (const [key, el] of audioEls) {
     const item = pulled.get(key);
     el.muted = Boolean(s.myVoice?.deafened);
-    const user = item ? (s.volumes[item.userId] ?? 1) : 1;
+    // Pessoa bloqueada fica muda para mim (e só para mim).
+    const user = item ? (s.blocked.includes(item.userId) ? 0 : (s.volumes[item.userId] ?? 1)) : 1;
     el.volume = Math.min(1, Math.max(0, user * s.settings.outputVolume));
     // Escolha do aparelho de saída (não existe em todos os navegadores de celular).
     const out = el as HTMLAudioElement & { sinkId?: string; setSinkId?: (id: string) => Promise<void> };

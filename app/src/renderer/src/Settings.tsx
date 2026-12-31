@@ -3,13 +3,15 @@ import { avatarUrl, logout, patch, request, updateSettings, uploadAvatar, type S
 import { onMicLevel, startMicPreview, stopMicPreview } from './voice';
 import { Avatar, Icon } from './ui';
 import { SoundsTab } from './Sounds';
+import { SafetyTab } from './Safety';
+import { LegalModal } from './Legal';
 
 // O medidor trabalha em decibéis: -60 dB (silêncio) a 0 dB (máximo).
 const toDb = (rms: number) => (rms > 0 ? Math.max(-60, 20 * Math.log10(rms)) : -60);
 const fromDb = (db: number) => 10 ** (db / 20);
 const pct = (db: number) => ((db + 60) / 60) * 100;
 
-type Tab = 'voz' | 'sons' | 'atualizacao' | 'conta';
+type Tab = 'voz' | 'sons' | 'atualizacao' | 'seguranca' | 'conta';
 
 export function SettingsModal({ s, onClose }: { s: State; onClose: () => void }) {
   const desktop = Boolean(window.concord?.update);
@@ -36,12 +38,14 @@ export function SettingsModal({ s, onClose }: { s: State; onClose: () => void })
               Atualização{s.update.state === 'available' || s.update.state === 'ready' ? ' •' : ''}
             </button>
           )}
+          <button className={tab === 'seguranca' ? 'active' : ''} onClick={() => setTab('seguranca')}>Segurança</button>
           <button className={tab === 'conta' ? 'active' : ''} onClick={() => setTab('conta')}>Conta</button>
         </div>
         <div className="settings-body">
           {tab === 'voz' && <VoiceTab s={s} />}
           {tab === 'sons' && <SoundsTab s={s} />}
           {tab === 'atualizacao' && <UpdateTab s={s} />}
+          {tab === 'seguranca' && <SafetyTab s={s} />}
           {tab === 'conta' && <AccountTab s={s} onClose={onClose} />}
         </div>
       </div>
@@ -282,7 +286,127 @@ function AccountTab({ s, onClose }: { s: State; onClose: () => void }) {
       <div className="modal-actions left">
         <button className="btn danger" onClick={() => { onClose(); void logout(); }}>Sair da conta</button>
       </div>
+      <AccountSafety s={s} />
     </>
+  );
+}
+
+/** Senha, código de recuperação, regras, baixar dados e apagar a conta. */
+function AccountSafety({ s }: { s: State }) {
+  const [atual, setAtual] = useState('');
+  const [nova, setNova] = useState('');
+  const [pwNote, setPwNote] = useState('');
+  const [recSenha, setRecSenha] = useState('');
+  const [codigo, setCodigo] = useState('');
+  const [recNote, setRecNote] = useState('');
+  const [legal, setLegal] = useState<'regras' | 'privacidade' | null>(null);
+  const [delSenha, setDelSenha] = useState('');
+  const [delTexto, setDelTexto] = useState('');
+  const [delNote, setDelNote] = useState('');
+  const [expNote, setExpNote] = useState('');
+
+  const trocar = async () => {
+    setPwNote('');
+    try {
+      const r = await request<{ codigoApagado?: boolean } | null>('account.password', { atual, nova });
+      setAtual('');
+      setNova('');
+      setCodigo('');
+      patch({ hasRecovery: false });
+      setPwNote(`Senha trocada. Os outros aparelhos saíram da conta.${r?.codigoApagado ? ' O código de recuperação antigo parou de valer: gere outro logo abaixo.' : ''}`);
+    } catch (e) {
+      setPwNote((e as Error).message);
+    }
+  };
+  const gerar = async () => {
+    setRecNote('');
+    try {
+      const r = await request<{ codigo: string }>('account.recovery', { senha: recSenha });
+      setCodigo(r.codigo);
+      setRecSenha('');
+      patch({ hasRecovery: true });
+    } catch (e) {
+      setRecNote((e as Error).message);
+    }
+  };
+  const baixar = async () => {
+    setExpNote('Preparando…');
+    try {
+      const dados = await request('account.export');
+      const url = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `concord-meus-dados-${s.me!.username}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setExpNote('Arquivo baixado.');
+    } catch (e) {
+      setExpNote((e as Error).message);
+    }
+  };
+  const apagar = async () => {
+    setDelNote('');
+    try {
+      await request('account.delete', { senha: delSenha });
+    } catch (e) {
+      setDelNote((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="account-safety">
+      <h3>Trocar a senha</h3>
+      <input type="password" placeholder="Senha atual" value={atual} onChange={(e) => setAtual(e.target.value)} autoComplete="current-password" />
+      <input type="password" placeholder="Senha nova (pelo menos 6 letras)" value={nova} onChange={(e) => setNova(e.target.value)} autoComplete="new-password" />
+      <div className="modal-actions left">
+        <button className="btn ghost" disabled={!atual || nova.length < 6} onClick={() => void trocar()}>Trocar a senha</button>
+        {pwNote && <span className="muted small">{pwNote}</span>}
+      </div>
+
+      <h3>Código de recuperação</h3>
+      <p className="muted small">
+        O Concord não pede e-mail. Se você esquecer a senha, este código deixa trocar por uma nova. Guarde num lugar seguro (anote ou tire foto).
+        {s.hasRecovery ? ' Você já gerou um: gerar outro faz o antigo parar de valer.' : ' Você ainda não gerou o seu.'}
+      </p>
+      {codigo ? (
+        <div className="recovery-code">
+          <code>{codigo}</code>
+          <button className="btn ghost small" onClick={() => void navigator.clipboard?.writeText(codigo)}>Copiar</button>
+          <div className="muted small">Ele aparece só agora. Depois de usar uma vez, gere outro.</div>
+        </div>
+      ) : (
+        <div className="modal-actions left">
+          <input type="password" placeholder="Sua senha" value={recSenha} onChange={(e) => setRecSenha(e.target.value)} />
+          <button className="btn ghost" disabled={!recSenha} onClick={() => void gerar()}>{s.hasRecovery ? 'Gerar outro' : 'Gerar código'}</button>
+        </div>
+      )}
+      {recNote && <div className="error small">{recNote}</div>}
+
+      <h3>Regras e privacidade</h3>
+      <div className="modal-actions left">
+        <button className="btn ghost small" onClick={() => setLegal('regras')}>Regras de uso</button>
+        <button className="btn ghost small" onClick={() => setLegal('privacidade')}>Política de privacidade</button>
+        <button className="btn ghost small" onClick={() => void baixar()}>Baixar meus dados</button>
+        {expNote && <span className="muted small">{expNote}</span>}
+      </div>
+
+      <h3 className="danger-text">Apagar a conta</h3>
+      <p className="muted small">
+        Apaga de vez a sua conta, mensagens, amigos, foto, sons e jogos. Mapas aprovados ficam no jogo com o autor "Conta apagada".
+        Grupos que você criou passam para o membro mais antigo. Não dá para desfazer.
+      </p>
+      {s.me?.admin ? <div className="muted small">A conta do admin não pode ser apagada por aqui.</div> : (
+        <>
+          <input type="password" placeholder="Sua senha" value={delSenha} onChange={(e) => setDelSenha(e.target.value)} />
+          <input placeholder='Escreva APAGAR para confirmar' value={delTexto} onChange={(e) => setDelTexto(e.target.value)} />
+          <div className="modal-actions left">
+            <button className="btn danger" disabled={!delSenha || delTexto.trim().toUpperCase() !== 'APAGAR'} onClick={() => void apagar()}>Apagar minha conta</button>
+            {delNote && <span className="error small">{delNote}</span>}
+          </div>
+        </>
+      )}
+      {legal && <LegalModal kind={legal} onClose={() => setLegal(null)} />}
+    </div>
   );
 }
 

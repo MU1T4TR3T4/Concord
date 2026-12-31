@@ -1,6 +1,9 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
 import { hashPassword, inviteCode, randomHex, safeEqual, sha256Hex } from './auth';
+import { gameCsp, gameMime, serveRows, type GameReport } from './store';
+import { conferirMapa, type Ficha } from '../../games/concord/mapa.js';
+import fichaBalaCity from '../../games/concord/guias/linha-de-fogo.json';
 
 /** Erro com mensagem que pode ser mostrada ao usuário. */
 class Fail extends Error {}
@@ -25,6 +28,8 @@ interface Att {
   /** Jogo que esta pessoa está jogando com a sala (id do jogo) e desde quando: o mais antigo é o anfitrião. */
   gm?: string | null;
   gj?: number;
+  /** Marca (hash) da sessão desta conexão. */
+  th?: string;
 }
 
 interface UserRow {
@@ -44,9 +49,17 @@ const MAX_BONECO_BYTES = { alta: 1_500_000, leve: 400_000 };
 /** Assinatura dos pacotes: modelo (glTF binário) ou imagens para vestir o soldado. */
 const BONECO_MAGIC: Record<string, string> = { glb: 'glTF', img: 'LDFI' };
 
+const MAX_JSON_BYTES = 16 * 1024;
 const MAX_AVATAR_BYTES = 200 * 1024;
 const MAX_SOUND_BYTES = 512 * 1024;
 const MAX_SOUNDS = 60;
+// Limites por pessoa, folgados: só seguram quem tenta encher o servidor, que é um só para todos.
+const MAX_GROUPS_OWNED = 20;
+const MAX_GROUP_SOUNDS_PER_USER = 120;
+const MSG_BURST = { max: 30, ms: 10_000 };
+const MSG_PER_DAY = 4000;
+/** Só 1 em cada tantas mensagens é anotada no banco (sorteio), para o limite do dia não dobrar as gravações. */
+const MSG_SAMPLE = 20;
 const SOUND_MIME = /^(audio\/|video\/(webm|mp4|ogg)|application\/ogg)/;
 const IMAGE_MIME = /^image\/(jpeg|png|webp)$/;
 
@@ -54,8 +67,17 @@ type Row = Record<string, SqlStorageValue>;
 
 // ---- jogos
 /** Jogos que vêm com o servidor (arquivos em /games/<id>/, publicados junto com a versão web). */
+/** Versão das regras de uso e da política de privacidade. Mudou o texto, muda aqui: todos aceitam de novo. */
+const TERMS_VERSION = '2026-12-30';
+/** Letras do código de recuperação: sem 0/O e 1/I, para não confundir ao copiar. */
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+/** Jogos que aceitam mapas da comunidade e a ficha (regras do mapa) de cada um. */
+const MAP_FICHAS: Record<string, Ficha> = { 'linha-de-fogo': fichaBalaCity as unknown as Ficha };
+const MAX_MAPS = 300;
+const MAX_MAPS_PER_USER = 10;
 const BUILTIN_GAMES = [
-  { id: 'linha-de-fogo', name: 'Linha de Fogo', about: 'Tiro em primeira pessoa, 5 contra 5. Quem está na sala joga a mesma partida.', url: '/games/linha-de-fogo/' },
+  { id: 'linha-de-fogo', mapas: true, name: 'Linha de Fogo', about: 'Tiro em primeira pessoa, 5 contra 5. Quem está na sala joga a mesma partida.', url: '/games/linha-de-fogo/' },
 ];
 const GAME_CHUNK_BYTES = 1_500_000; // cada pedaço cabe com folga no limite de 2 MB por linha do banco
 const MAX_GAME_BYTES = 60 * 1024 * 1024;
@@ -63,6 +85,37 @@ const MAX_GAME_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_GAME_FILES = 600;
 const MAX_GAMES = 30;
 const MAX_GAMES_PER_USER = 8;
+/** Capa e fotos (imagens) e vídeo da página do jogo. */
+const MAX_GAME_IMAGE_BYTES = 1_500_000;
+const MAX_GAME_VIDEO_BYTES = 15 * 1024 * 1024;
+const PHOTO_SLOTS = ['photo1', 'photo2', 'photo3', 'photo4', 'photo5'];
+const GAME_VISIBILITY = ['private', 'friends', 'public'];
+interface GameMeta {
+  short?: string;
+  long?: string;
+  controls?: string;
+  minPlayers?: number;
+  maxPlayers?: number;
+  mobile?: boolean | null;
+  /** Quem fez o quê (músicas, modelos, código de outras pessoas). */
+  credits?: string;
+  /** O criador declarou que pode usar tudo o que está no jogo. */
+  declared?: boolean;
+  media: Record<string, { rev: string; mime: string; size: number }>;
+}
+/** Tipos de arquivo aceitos dentro de um jogo. Programas (.exe, .apk, .bat…) e pacotes (.zip) ficam de fora. */
+const GAME_FILE_TYPES = new Set([
+  'html', 'htm', 'js', 'mjs', 'css', 'json', 'map', 'txt', 'md', 'xml', 'csv', 'tsv', 'svg', 'png', 'jpg', 'jpeg', 'webp', 'gif',
+  'ico', 'avif', 'bmp', 'ktx2', 'basis', 'hdr', 'exr', 'wasm', 'glb', 'gltf', 'bin', 'obj', 'mtl', 'fbx', 'mp3', 'ogg', 'oga', 'wav',
+  'm4a', 'aac', 'opus', 'flac', 'mp4', 'webm', 'woff', 'woff2', 'ttf', 'otf', 'fnt', 'atlas', 'glsl', 'vert', 'frag', 'data', 'pck',
+  'unityweb', 'webmanifest',
+]);
+/** Motivos de denúncia. "crianca" é grave: o conteúdo sai do ar na hora e o admin analisa depois. */
+const REPORT_REASONS: Record<string, string> = {
+  crianca: 'Envolve criança ou adolescente', sexual: 'Conteúdo sexual', odio: 'Ódio ou ameaça', violencia: 'Violência real',
+  golpe: 'Golpe, vírus ou roubo de conta', direitos: 'Direito autoral (cópia)', spam: 'Propaganda ou spam', outro: 'Outro motivo',
+  recurso: 'Pedido de revisão do criador',
+};
 const GAME_PATH_RE = /^[A-Za-z0-9_\-. ()+@]+(\/[A-Za-z0-9_\-. ()+@]+)*$/;
 /** Mensagens de jogo por segundo e tamanho de cada uma: o repasse passa por este servidor. */
 const GAME_MSGS_PER_SECOND = 45;
@@ -94,6 +147,44 @@ function str(v: unknown, field: string, min: number, max: number): string {
   return s;
 }
 
+/**
+ * Lê o corpo de um pedido sem nunca guardar mais que `max`. Sem isto, alguém sem conta poderia mandar
+ * pedidos enormes e esgotar a memória do Hub, que é um só para todo mundo.
+ */
+async function readBody(req: Request, max: number, tooBig = 'Envio grande demais'): Promise<ArrayBuffer> {
+  if (!req.body) return new ArrayBuffer(0);
+  const reader = (req.body as ReadableStream<Uint8Array>).getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    // Passou do limite: joga fora o que já guardou e só escoa o resto, para a resposta de erro chegar a quem enviou.
+    if (total > max) parts.length = 0;
+    else parts.push(value);
+  }
+  if (total > max) throw new Fail(tooBig);
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out.buffer;
+}
+
+/** Corpo JSON das chamadas de entrada (login, cadastro, recuperação): são sempre pequenas. */
+async function readJson(req: Request): Promise<Record<string, unknown>> {
+  const raw = new TextDecoder().decode(await readBody(req, MAX_JSON_BYTES));
+  try {
+    const d = JSON.parse(raw);
+    return d && typeof d === 'object' ? (d as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 function dmId(a: string, b: string): string {
   return a < b ? `dm:${a}:${b}` : `dm:${b}:${a}`;
 }
@@ -108,6 +199,8 @@ export class Hub extends DurableObject<Env> {
   private lastSound = new Map<string, number>();
   /** Último "chamar a atenção" de cada pessoa, para ninguém ficar tremendo a tela dos outros sem parar. */
   private lastNudge = new Map<string, number>();
+  /** Mensagens de texto de cada pessoa na janela atual. */
+  private msgRate = new Map<string, { t: number; n: number }>();
   /** Mensagens de jogo de cada pessoa no segundo atual. */
   private gameRate = new Map<string, { t: number; n: number }>();
 
@@ -179,12 +272,81 @@ export class Hub extends DurableObject<Env> {
     } catch {
       /* a coluna já existe */
     }
+    // Vitrine de jogos. Os padrões valem para os jogos que já existiam: públicos e com a 1ª versão liberada,
+    // como eram antes. Os jogos novos entram com valores explícitos (nascem privados).
+    for (const col of [
+      "visibility TEXT NOT NULL DEFAULT 'public'", 'ver INTEGER NOT NULL DEFAULT 1', 'pubver INTEGER NOT NULL DEFAULT 1',
+      "k TEXT NOT NULL DEFAULT ''", 'meta TEXT', 'updated_at INTEGER NOT NULL DEFAULT 0',
+    ]) {
+      try {
+        this.sql.exec(`ALTER TABLE games ADD COLUMN ${col}`);
+      } catch {
+        /* a coluna já existe */
+      }
+    }
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS game_versions (
+        game_id TEXT NOT NULL, v INTEGER NOT NULL, entry TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0,
+        files INTEGER NOT NULL DEFAULT 0, ready INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+        PRIMARY KEY (game_id, v));
+      INSERT INTO game_versions (game_id, v, entry, size, files, ready, created_at)
+        SELECT id, 1, entry, size, files, ready, created_at FROM games
+        WHERE NOT EXISTS (SELECT 1 FROM game_versions gv WHERE gv.game_id = games.id);
+    `);
+    for (const g of this.all("SELECT id FROM games WHERE k = ''")) this.sql.exec('UPDATE games SET k = ? WHERE id = ?', randomHex(6), g.id);
+    // Etapa 2: segurança. Os padrões valem para o que já existe: jogos antigos continuam no Hub até mudarem
+    // para a peça própria (stored), e as versões antigas continuam podendo falar com sites de fora (strict = 0).
+    for (const [table, col] of [
+      ['users', 'ban INTEGER NOT NULL DEFAULT 0'], ['users', 'suspended_until INTEGER NOT NULL DEFAULT 0'],
+      ['users', 'no_upload INTEGER NOT NULL DEFAULT 0'],
+      ['users', 'terms_version TEXT'], ['users', 'adult_at INTEGER'], ['users', 'recovery_hash TEXT'],
+      ['games', 'hidden INTEGER NOT NULL DEFAULT 0'], ['games', 'hide_reason TEXT'], ['games', 'reject_ver INTEGER NOT NULL DEFAULT 0'],
+      ['games', 'reject_reason TEXT'], ['games', "stored TEXT NOT NULL DEFAULT 'hub'"],
+      ['game_versions', 'strict INTEGER NOT NULL DEFAULT 0'], ['game_versions', 'report TEXT'],
+    ]) {
+      try {
+        this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${col}`);
+      } catch {
+        /* a coluna já existe */
+      }
+    }
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS hub_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS blocks (blocker TEXT NOT NULL, blocked TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (blocker, blocked));
+      CREATE TABLE IF NOT EXISTS reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, reporter TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
+        reason TEXT NOT NULL, details TEXT, snapshot TEXT, status TEXT NOT NULL, decision TEXT, decided_by TEXT, decided_at INTEGER);
+      CREATE TABLE IF NOT EXISTS warnings (user_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (user_id);
+      CREATE TABLE IF NOT EXISTS admin_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, admin_id TEXT NOT NULL, action TEXT NOT NULL, target TEXT, detail TEXT);
+      CREATE TABLE IF NOT EXISTS attempts (k TEXT PRIMARY KEY, n INTEGER NOT NULL, reset_at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS usage (day TEXT PRIMARY KEY, http INTEGER NOT NULL, ws INTEGER NOT NULL);
+      -- Mapas da comunidade. ver = versão mais nova; pubver = a aprovada (0 = nenhuma); sent_ver = a enviada para aprovação.
+      CREATE TABLE IF NOT EXISTS maps (
+        id TEXT PRIMARY KEY, game_id TEXT NOT NULL, owner_id TEXT NOT NULL, name TEXT NOT NULL, cidade TEXT, estado TEXT,
+        ver INTEGER NOT NULL DEFAULT 1, pubver INTEGER NOT NULL DEFAULT 0, sent_ver INTEGER NOT NULL DEFAULT 0,
+        reject_ver INTEGER NOT NULL DEFAULT 0, reject_reason TEXT, hidden INTEGER NOT NULL DEFAULT 0, hide_reason TEXT,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_maps_game ON maps (game_id);
+      CREATE TABLE IF NOT EXISTS reset_codes (user_id TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS map_versions (
+        map_id TEXT NOT NULL, v INTEGER NOT NULL, data TEXT NOT NULL, size INTEGER NOT NULL, pieces INTEGER NOT NULL,
+        erros TEXT NOT NULL, tested INTEGER NOT NULL DEFAULT 0, test_note TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (map_id, v));
+    `);
+    // Ainda há arquivos de jogos no Hub: liga o alarme que os muda, um pouco por vez, para a peça de cada jogo.
+    if (this.one("SELECT 1 AS x FROM games WHERE stored = 'hub' AND ready = 1 LIMIT 1")) {
+      void ctx.blockConcurrencyWhile(async () => {
+        if ((await ctx.storage.getAlarm()) === null) await ctx.storage.setAlarm(Date.now() + 3000);
+      });
+    }
   }
 
   // ---------------------------------------------------------------- HTTP
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
+    this.countUse('http');
 
     if (url.pathname === '/ws') {
       if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
@@ -228,7 +390,8 @@ export class Hub extends DurableObject<Env> {
       });
     }
 
-    if (req.method === 'GET' && url.pathname.startsWith('/api/game/')) return this.gameFile(url.pathname.slice('/api/game/'.length));
+    if (req.method === 'GET' && url.pathname.startsWith('/api/game/')) return this.gameFile(req, url.pathname.slice('/api/game/'.length));
+    if (req.method === 'GET' && url.pathname.startsWith('/api/gamemedia/')) return this.gameMediaFile(req, url.pathname.slice('/api/gamemedia/'.length));
 
     if (req.method !== 'POST') return json({ error: 'Método não permitido' }, 405);
     try {
@@ -236,9 +399,11 @@ export class Hub extends DurableObject<Env> {
       if (url.pathname === '/api/avatar') return json(await this.uploadAvatar(req));
       if (url.pathname === '/api/boneco') return json(await this.uploadBoneco(req, url));
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
-      const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-      if (url.pathname === '/api/register') return json(await this.register(body));
-      if (url.pathname === '/api/login') return json(await this.login(body));
+      const body = await readJson(req);
+      const ip = req.headers.get('CF-Connecting-IP') ?? 'local';
+      if (url.pathname === '/api/register') return json(await this.register(body, ip));
+      if (url.pathname === '/api/login') return json(await this.login(body, ip));
+      if (url.pathname === '/api/recover') return json(await this.recover(body, ip));
       return json({ error: 'Não encontrado' }, 404);
     } catch (e) {
       if (e instanceof Fail) return json({ error: e.message }, 400);
@@ -260,6 +425,8 @@ export class Hub extends DurableObject<Env> {
     const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
     const row = token ? this.one('SELECT user_id FROM sessions WHERE token_hash = ?', await sha256Hex(token)) : null;
     if (!row) throw new Fail('Sessão expirada');
+    const blocked = this.accountBlock(String(row.user_id));
+    if (blocked) throw new Fail(blocked);
     return String(row.user_id);
   }
 
@@ -267,7 +434,7 @@ export class Hub extends DurableObject<Env> {
     const uid = await this.httpUser(req);
     const mime = (req.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
     if (!IMAGE_MIME.test(mime)) throw new Fail('A foto precisa ser JPG, PNG ou WebP');
-    const data = await req.arrayBuffer();
+    const data = await readBody(req, MAX_AVATAR_BYTES, 'Foto grande demais');
     if (data.byteLength === 0 || data.byteLength > MAX_AVATAR_BYTES) throw new Fail('Foto grande demais');
     this.sql.exec('INSERT OR REPLACE INTO avatars (user_id, mime, data) VALUES (?,?,?)', uid, mime, data);
     this.sql.exec('UPDATE users SET avatar = ? WHERE id = ?', Date.now(), uid);
@@ -286,8 +453,7 @@ export class Hub extends DurableObject<Env> {
     const magic = Object.hasOwn(BONECO_MAGIC, tipo) ? BONECO_MAGIC[tipo] : null;
     if (!magic) throw new Fail('Tipo de personagem não aceito');
     const max = MAX_BONECO_BYTES.alta + MAX_BONECO_BYTES.leve;
-    if (Number(req.headers.get('Content-Length') ?? 0) > max) throw new Fail('Personagem grande demais');
-    const data = await req.arrayBuffer();
+    const data = await readBody(req, max, 'Personagem grande demais');
     const n = Number(url.searchParams.get('n'));
     if (!Number.isInteger(n) || n < 16 || data.byteLength - n < 16) throw new Fail('Personagem incompleto');
     if (n > MAX_BONECO_BYTES.alta || data.byteLength - n > MAX_BONECO_BYTES.leve) throw new Fail('Personagem grande demais');
@@ -312,7 +478,7 @@ export class Hub extends DurableObject<Env> {
     const emoji = (url.searchParams.get('emoji') ?? '').trim().slice(0, 16) || '🔊';
     const mime = (req.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
     if (!SOUND_MIME.test(mime)) throw new Fail('Formato de áudio não aceito');
-    const data = await req.arrayBuffer();
+    const data = await readBody(req, MAX_SOUND_BYTES, 'Som grande demais (máximo 512 KB)');
     if (data.byteLength === 0) throw new Fail('Arquivo vazio');
     if (data.byteLength > MAX_SOUND_BYTES) throw new Fail('Som grande demais (máximo 512 KB)');
 
@@ -333,6 +499,8 @@ export class Hub extends DurableObject<Env> {
       gid = this.memberGroup(uid, url.searchParams.get('groupId'));
       const n = Number(this.one("SELECT COUNT(*) AS n FROM sounds WHERE scope = 'group' AND group_id = ?", gid)!.n);
       if (n >= MAX_SOUNDS) throw new Fail(`Limite de ${MAX_SOUNDS} sons por grupo`);
+      const mine = Number(this.one("SELECT COUNT(*) AS n FROM sounds WHERE scope = 'group' AND owner_id = ?", uid)!.n);
+      if (mine >= MAX_GROUP_SOUNDS_PER_USER) throw new Fail(`Você já enviou ${MAX_GROUP_SOUNDS_PER_USER} sons para grupos. Apague algum antes.`);
     } else {
       const n = Number(this.one("SELECT COUNT(*) AS n FROM sounds WHERE scope = 'user' AND owner_id = ?", uid)!.n);
       if (n >= MAX_SOUNDS) throw new Fail(`Limite de ${MAX_SOUNDS} sons próprios`);
@@ -349,114 +517,717 @@ export class Hub extends DurableObject<Env> {
   }
 
   // ---------------------------------------------------------------- Jogos
+  //
+  // Quem vê cada jogo (vale na lista, ao abrir o arquivo, ao jogar e pelo link):
+  //   private  só o criador (padrão dos jogos novos)
+  //   friends  o criador e os amigos dele
+  //   public   os amigos já veem; todo mundo só depois que o admin libera a versão (pubver)
+  // Os jogos enviados antes disto ficaram como "public" já liberado: continuam visíveis como antes.
+  // Jogo escondido pelo admin (hidden) só aparece para o admin e para quem enviou.
+  //
+  // Cada versão tem endereço próprio (/api/game/<id>~<v>-<k>/...), porque os arquivos saem com cache de um ano.
+  // O "k" é sorteado de novo quando o jogo fica mais fechado: quem tinha o endereço antigo perde o acesso.
+  //
+  // Os arquivos ficam na peça de cada jogo (GameStore, em store.ts). Os jogos de antes dela começam
+  // no Hub (stored = 'hub') e mudam sozinhos, aos poucos, pelo alarme (migrateSome).
 
-  /** Jogos disponíveis: os que vêm com o servidor e os que as pessoas enviaram. */
-  private gamesList() {
+  /** Onde ficam os arquivos de cada versão: a 1ª usa o próprio id (jogos de antes das versões). */
+  private verKey(id: string, v: number): string {
+    return v <= 1 ? id : `${id}~${v}`;
+  }
+
+  private mediaKey(id: string): string {
+    return `${id}#m`;
+  }
+
+  private gameStore(id: string) {
+    return this.env.GAMES.get(this.env.GAMES.idFromName(id));
+  }
+
+  /** Chama a peça do jogo; um erro dela vira mensagem para a pessoa. */
+  private async storeCall<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      throw new Fail((e as Error).message || 'Falha ao guardar o arquivo');
+    }
+  }
+
+  private isAdmin(uid: string): boolean {
+    const admin = this.adminUser();
+    return Boolean(admin) && this.one('SELECT username FROM users WHERE id = ?', uid)?.username === admin;
+  }
+
+  private isFriend(a: string, b: string): boolean {
+    const [x, y] = a < b ? [a, b] : [b, a];
+    return this.one("SELECT 1 AS x FROM friendships WHERE a = ? AND b = ? AND status = 'accepted'", x, y) !== null;
+  }
+
+  private gameMeta(g: Row): GameMeta {
+    try {
+      const m = JSON.parse(String(g.meta ?? '{}')) as GameMeta;
+      return m && typeof m === 'object' ? { ...m, media: m.media ?? {} } : { media: {} };
+    } catch {
+      return { media: {} };
+    }
+  }
+
+  /** Versão que os outros jogam: a liberada pelo admin (jogo público) ou a mais nova. */
+  private shareVer(g: Row): number {
+    return g.visibility === 'public' && Number(g.pubver) > 0 ? Number(g.pubver) : Number(g.ver);
+  }
+
+  /** Quem pode ver um jogo enviado. */
+  private canSeeGame(uid: string, g: Row, admin: boolean): boolean {
+    if (!g.ready) return false;
+    if (admin || g.owner_id === uid) return true;
+    if (g.hidden) return false;
+    if (g.visibility === 'public' && Number(g.pubver) > 0) return true;
+    return (g.visibility === 'friends' || g.visibility === 'public') && this.isFriend(uid, String(g.owner_id));
+  }
+
+  private gameObj(uid: string, g: Row, admin: boolean) {
+    const meta = this.gameMeta(g);
+    const id = String(g.id);
+    const v = this.shareVer(g);
+    const ver = Number(g.ver);
+    const entry = (x: number) => String(this.one('SELECT entry FROM game_versions WHERE game_id = ? AND v = ?', id, x)?.entry ?? g.entry);
+    const media = (name: string) => {
+      const m = meta.media[name];
+      return m ? `/api/gamemedia/${id}-${g.k}/${name}-${m.rev}` : null;
+    };
+    const mine = g.owner_id === uid;
+    const insider = mine || admin;
+    return {
+      id, name: g.name, ownerId: g.owner_id, owner: g.display_name ?? 'Alguém', builtin: false,
+      about: meta.short ?? '', url: `/api/game/${id}~${v}-${g.k}/${entry(v)}`, version: v,
+      // Só o criador (e o admin) testam a versão nova enquanto ela espera a liberação.
+      testUrl: insider && ver !== v ? `/api/game/${id}~${ver}-${g.k}/${entry(ver)}` : null,
+      latest: ver, visibility: g.visibility,
+      pending: g.visibility === 'public' && Number(g.pubver) !== ver && Number(g.reject_ver) !== ver,
+      // Recusa e retirada: só quem enviou e o admin ficam sabendo o motivo.
+      rejected: insider && Number(g.reject_ver) === ver ? String(g.reject_reason ?? '') : null,
+      hidden: insider && g.hidden ? String(g.hide_reason ?? '') || 'Escondido pelo admin' : null,
+      size: g.size, createdAt: g.created_at, updatedAt: g.updated_at || g.created_at,
+      short: meta.short ?? '', long: meta.long ?? '', controls: meta.controls ?? '',
+      minPlayers: meta.minPlayers ?? 1, maxPlayers: meta.maxPlayers ?? 1, mobile: meta.mobile ?? null,
+      credits: meta.credits ?? '', declared: Boolean(meta.declared),
+      cover: media('cover'), photos: PHOTO_SLOTS.map(media).filter(Boolean), video: media('video'),
+    };
+  }
+
+  /** Jogos que esta pessoa pode ver: os que vêm com o servidor e os enviados que ela tem direito de ver. */
+  private gamesList(uid: string) {
+    const admin = this.isAdmin(uid);
     const sent = this.all(
-      `SELECT g.id, g.name, g.owner_id, g.entry, g.size, g.created_at, u.display_name FROM games g
-       LEFT JOIN users u ON u.id = g.owner_id WHERE g.ready = 1 ORDER BY g.created_at`,
-    ).map((g) => ({
-      id: g.id, name: g.name, ownerId: g.owner_id, owner: g.display_name ?? 'Alguém', builtin: false,
-      about: '', url: `/api/game/${g.id}/${g.entry}`, size: g.size, createdAt: g.created_at,
+      `SELECT g.*, u.display_name FROM games g LEFT JOIN users u ON u.id = g.owner_id WHERE g.ready = 1 ORDER BY g.created_at`,
+    ).filter((g) => this.canSeeGame(uid, g, admin)).map((g) => this.gameObj(uid, g, admin));
+    const builtin = BUILTIN_GAMES.map((g) => ({
+      ...g, ownerId: null, owner: 'Concord', builtin: true, size: 0, createdAt: 0, updatedAt: 0, visibility: 'public', pending: false,
+      version: 1, latest: 1, testUrl: null, rejected: null, hidden: null, short: g.about, long: '', controls: '', minPlayers: 1,
+      maxPlayers: 10, mobile: true, credits: '', declared: true, cover: null, photos: [], video: null,
     }));
-    return [...BUILTIN_GAMES.map((g) => ({ ...g, ownerId: null, owner: 'Concord', builtin: true, size: 0, createdAt: 0 })), ...sent];
+    return [...builtin, ...sent];
   }
 
-  private gameExists(id: string): boolean {
-    return BUILTIN_GAMES.some((g) => g.id === id) || Boolean(this.one('SELECT 1 AS x FROM games WHERE id = ? AND ready = 1', id));
+  /** O jogo existe e esta pessoa pode jogá-lo (com a sala ou sozinha). */
+  private gameVisible(uid: string, id: string): boolean {
+    if (BUILTIN_GAMES.some((g) => g.id === id)) return true;
+    const g = this.one('SELECT * FROM games WHERE id = ?', id);
+    return Boolean(g && this.canSeeGame(uid, g, this.isAdmin(uid)));
   }
 
-  private pushGames(): void {
-    const payload = JSON.stringify({ ev: 'games.update', d: this.gamesList() });
+  /** Manda a cada pessoa conectada a lista que ela pode ver. */
+  private pushGames(only?: Iterable<string>): void {
+    const want = only ? new Set(only) : null;
+    const cache = new Map<string, string>();
     for (const s of this.sockets()) {
+      if (want && !want.has(s.att.uid)) continue;
+      let payload = cache.get(s.att.uid);
+      if (!payload) {
+        payload = JSON.stringify({ ev: 'games.update', d: this.gamesList(s.att.uid) });
+        cache.set(s.att.uid, payload);
+      }
       try {
         s.ws.send(payload);
       } catch {
         /* conexão caindo */
       }
     }
+    // Quem perdeu o acesso a um jogo que estava jogando sai da partida na hora.
+    for (const s of this.sockets()) {
+      if (!s.att.gm || this.gameVisible(s.att.uid, s.att.gm)) continue;
+      this.setAtt(s.ws, { ...s.att, gm: null, gj: 0 });
+      if (s.att.vc) this.broadcastVoice(s.att.vc);
+    }
   }
 
-  private deleteGame(id: string): void {
-    this.sql.exec('DELETE FROM game_files WHERE game_id = ?', id);
+  /** Manda para a peça do jogo as regras de acesso atuais (versões, chave, mídia). */
+  private async syncStore(id: string): Promise<void> {
+    const g = this.one('SELECT * FROM games WHERE id = ?', id);
+    if (!g || g.stored !== 'store') return;
+    const keep = new Set([Number(g.ver), Number(g.pubver)]);
+    const vers = this.all('SELECT v, strict FROM game_versions WHERE game_id = ? AND ready = 1', id)
+      .filter((r) => keep.has(Number(r.v))).map((r) => ({ v: Number(r.v), strict: Boolean(r.strict) }));
+    const media: Record<string, { rev: string; mime: string }> = {};
+    for (const [name, m] of Object.entries(this.gameMeta(g).media)) media[name] = { rev: m.rev, mime: m.mime };
+    await this.gameStore(id).setAccess({
+      id, k: String(g.k), vers, legacy: g.visibility === 'public' && Number(g.pubver) === 1 && !g.hidden, media,
+    });
+  }
+
+  private async dropKey(g: Row, key: string, path?: string): Promise<void> {
+    if (g.stored === 'store') await this.gameStore(String(g.id)).drop(key, path);
+    else if (path === undefined) this.sql.exec('DELETE FROM game_files WHERE game_id = ?', key);
+    else this.sql.exec('DELETE FROM game_files WHERE game_id = ? AND path = ?', key, path);
+  }
+
+  private async dropVersion(id: string, v: number): Promise<void> {
+    const g = this.one('SELECT id, stored FROM games WHERE id = ?', id);
+    if (g) await this.dropKey(g, this.verKey(id, v));
+    this.sql.exec('DELETE FROM game_versions WHERE game_id = ? AND v = ?', id, v);
+  }
+
+  /** Guarda só a versão mais nova e a liberada para todos; as outras ocupariam espaço à toa. */
+  private async pruneVersions(id: string): Promise<void> {
+    const g = this.one('SELECT ver, pubver FROM games WHERE id = ?', id);
+    if (!g) return;
+    for (const r of this.all('SELECT v FROM game_versions WHERE game_id = ? AND ready = 1', id)) {
+      const v = Number(r.v);
+      if (v !== Number(g.ver) && v !== Number(g.pubver)) await this.dropVersion(id, v);
+    }
+  }
+
+  private async deleteGame(id: string): Promise<void> {
+    this.sql.exec('DELETE FROM game_files WHERE game_id = ? OR game_id = ? OR game_id LIKE ?', id, this.mediaKey(id), `${id}~%`);
+    this.sql.exec('DELETE FROM game_versions WHERE game_id = ?', id);
     this.sql.exec('DELETE FROM games WHERE id = ?', id);
+    this.sql.exec('DELETE FROM hub_kv WHERE k = ?', `mig:${id}`);
+    await this.gameStore(id).dropAll();
+  }
+
+  private async mediaBytes(g: Row): Promise<number> {
+    if (g.stored === 'store') return this.gameStore(String(g.id)).bytes(this.mediaKey(String(g.id)));
+    return Number(this.one('SELECT COALESCE(SUM(length(data)), 0) AS n FROM game_files WHERE game_id = ?', this.mediaKey(String(g.id)))!.n);
+  }
+
+  /** O jogo é desta pessoa? Devolve a linha dele. */
+  private ownGame(uid: string, gameId: unknown): Row {
+    const g = this.one('SELECT * FROM games WHERE id = ?', String(gameId ?? ''));
+    if (!g) throw new Fail('Jogo não encontrado');
+    if (g.owner_id !== uid) throw new Fail('Só quem enviou o jogo pode fazer isso');
+    return g;
+  }
+
+  /** O que falta para o jogo poder ser público (ou null se está tudo certo). */
+  private publicProblem(meta: GameMeta): string | null {
+    const photos = PHOTO_SLOTS.filter((p) => meta.media[p]).length;
+    const missing = [
+      !meta.media.cover && 'capa',
+      photos < 2 && `${2 - photos} foto(s)`,
+      !meta.short?.trim() && 'descrição curta',
+      !meta.media.video && 'vídeo',
+      !meta.declared && 'a declaração de que você pode usar tudo o que está no jogo',
+    ].filter(Boolean);
+    return missing.length ? `Para ficar público, falta: ${missing.join(', ')}.` : null;
+  }
+
+  /** Sorteia um endereço novo: quem tinha o antigo (e não pode mais ver) perde o acesso. */
+  private rotateGameKey(id: string): void {
+    this.sql.exec('UPDATE games SET k = ? WHERE id = ?', randomHex(6), id);
   }
 
   /**
-   * Envio de um jogo em três passos, todos com a sessão de quem envia:
-   *   POST /api/games?name=…                 cria e devolve { id }
-   *   POST /api/games/<id>/file?path=…&i=N   um pedaço (até 1,5 MB) de um arquivo
-   *   POST /api/games/<id>/done?entry=…      termina; só então o jogo aparece para todos
+   * Envio de um jogo, todos os passos com a sessão de quem envia:
+   *   POST /api/games?name=…                     cria (nasce privado) e devolve { id }
+   *   POST /api/games/<id>/version               começa uma versão nova do mesmo jogo e devolve { id, v }
+   *   POST /api/games/<id>/file?path=…&i=N&v=V   um pedaço (até 1,5 MB) de um arquivo
+   *   POST /api/games/<id>/done?entry=…&v=V      termina a versão; ela passa a valer
+   *   POST /api/games/<id>/media/<nome>?i=N&…    capa, fotos e vídeo (ver uploadGameMedia)
+   * Sem "v" vale a versão que está sendo enviada (assim os aplicativos antigos continuam enviando).
    */
   private async uploadGame(req: Request, url: URL) {
     const uid = await this.httpUser(req);
-    const [, , , id, step] = url.pathname.split('/');
+    if (this.one('SELECT no_upload FROM users WHERE id = ?', uid)?.no_upload) throw new Fail('O admin tirou de você a permissão de enviar jogos.');
+    const [, , , id, step, mediaName] = url.pathname.split('/');
+    // Envios que ficaram pela metade há mais de uma hora são descartados.
+    const stale = Date.now() - 3_600_000;
+    for (const g of this.all('SELECT id FROM games WHERE ready = 0 AND created_at < ?', stale)) await this.deleteGame(String(g.id));
+    for (const r of this.all('SELECT game_id, v FROM game_versions WHERE ready = 0 AND v > 1 AND created_at < ?', stale)) {
+      await this.dropVersion(String(r.game_id), Number(r.v));
+    }
+
     if (!id) {
       const name = str(url.searchParams.get('name'), 'Nome do jogo', 1, 40);
-      // Envios que ficaram pela metade há mais de uma hora são descartados.
-      for (const g of this.all('SELECT id FROM games WHERE ready = 0 AND created_at < ?', Date.now() - 3_600_000)) this.deleteGame(String(g.id));
       if (Number(this.one('SELECT COUNT(*) AS n FROM games')!.n) >= MAX_GAMES) throw new Fail(`Limite de ${MAX_GAMES} jogos no servidor. Apague algum antes.`);
       if (Number(this.one('SELECT COUNT(*) AS n FROM games WHERE owner_id = ?', uid)!.n) >= MAX_GAMES_PER_USER) {
         throw new Fail(`Cada pessoa pode ter até ${MAX_GAMES_PER_USER} jogos. Apague algum antes.`);
       }
       const gid = crypto.randomUUID();
-      this.sql.exec('INSERT INTO games (id, name, owner_id, created_at) VALUES (?,?,?,?)', gid, name, uid, Date.now());
-      return { id: gid };
+      const now = Date.now();
+      this.sql.exec(
+        "INSERT INTO games (id, name, owner_id, created_at, updated_at, visibility, ver, pubver, k, meta, stored) VALUES (?,?,?,?,?, 'private', 1, 0, ?, '{}', 'store')",
+        gid, name, uid, now, now, randomHex(6),
+      );
+      this.sql.exec('INSERT INTO game_versions (game_id, v, created_at, strict) VALUES (?, 1, ?, 1)', gid, now);
+      return { id: gid, v: 1 };
     }
-    const g = this.one('SELECT owner_id, ready, size, files FROM games WHERE id = ?', id);
-    if (!g || g.owner_id !== uid || g.ready) throw new Fail('Envio não encontrado');
+
+    const g = this.ownGame(uid, id);
+    if (g.stored !== 'store') throw new Fail('Este jogo está sendo arrumado no servidor. Tente de novo em alguns minutos.');
+    if (step === 'media') return this.uploadGameMedia(req, url, g, mediaName ?? '');
+    if (step === 'version') {
+      if (!g.ready) throw new Fail('Termine o primeiro envio antes');
+      for (const r of this.all('SELECT v FROM game_versions WHERE game_id = ? AND ready = 0', id)) await this.dropVersion(id, Number(r.v));
+      const v = Number(this.one('SELECT MAX(v) AS v FROM game_versions WHERE game_id = ?', id)?.v ?? g.ver) + 1;
+      this.sql.exec('INSERT INTO game_versions (game_id, v, created_at, strict) VALUES (?,?,?,1)', id, v, Date.now());
+      return { id, v };
+    }
+
+    const asked = url.searchParams.get('v');
+    const ver = asked
+      ? this.one('SELECT * FROM game_versions WHERE game_id = ? AND v = ? AND ready = 0', id, Number(asked))
+      : this.one('SELECT * FROM game_versions WHERE game_id = ? AND ready = 0 ORDER BY v DESC LIMIT 1', id);
+    if (!ver) throw new Fail('Envio não encontrado');
+    const v = Number(ver.v);
+    const key = this.verKey(id, v);
+    const store = this.gameStore(id);
+
     if (step === 'file') {
       const path = String(url.searchParams.get('path') ?? '');
       const i = Number(url.searchParams.get('i') ?? 0);
       if (path.length > 200 || !GAME_PATH_RE.test(path) || path.split('/').some((p) => p === '.' || p === '..')) throw new Fail(`Nome de arquivo não aceito: ${path}`);
+      // Só tipos de arquivo de jogo web. Programas (.exe, .apk, .bat…) e pacotes (.zip) dentro do envio são recusados.
+      const ext = path.includes('.') ? path.slice(path.lastIndexOf('.') + 1).toLowerCase() : '';
+      if (!GAME_FILE_TYPES.has(ext)) throw new Fail(`Tipo de arquivo não aceito: ${path}. Só arquivos de jogo web (páginas, código, imagens, sons, modelos 3D).`);
       if (!Number.isInteger(i) || i < 0 || i > MAX_GAME_FILE_BYTES / GAME_CHUNK_BYTES) throw new Fail('Pedaço inválido');
-      const data = await req.arrayBuffer();
-      if (data.byteLength > GAME_CHUNK_BYTES) throw new Fail('Pedaço grande demais');
-      if (Number(g.size) + data.byteLength > MAX_GAME_BYTES) throw new Fail('Jogo grande demais (máximo 60 MB)');
-      if (i === 0 && Number(g.files) >= MAX_GAME_FILES) throw new Fail(`Arquivos demais (máximo ${MAX_GAME_FILES})`);
-      if (this.one('SELECT 1 AS x FROM game_files WHERE game_id = ? AND path = ? AND i = ?', id, path, i)) throw new Fail('Pedaço repetido');
-      this.sql.exec('INSERT INTO game_files (game_id, path, i, data) VALUES (?,?,?,?)', id, path, i, data);
-      this.sql.exec('UPDATE games SET size = size + ?, files = files + ? WHERE id = ?', data.byteLength, i === 0 ? 1 : 0, id);
+      const data = await readBody(req, GAME_CHUNK_BYTES, 'Pedaço grande demais');
+      const media = await this.mediaBytes(g);
+      // Relê a versão: enquanto o arquivo chegava, ela pode ter sido terminada (e conferida) ou crescido.
+      const cur = this.one('SELECT size, files FROM game_versions WHERE game_id = ? AND v = ? AND ready = 0', id, v);
+      if (!cur) throw new Fail('Esta versão já foi enviada. Comece uma versão nova.');
+      // Capa, fotos e vídeo contam no mesmo espaço do jogo.
+      if (Number(cur.size) + data.byteLength + media > MAX_GAME_BYTES) throw new Fail('Jogo grande demais (máximo 60 MB, contando capa, fotos e vídeo)');
+      if (i === 0 && Number(cur.files) >= MAX_GAME_FILES) throw new Fail(`Arquivos demais (máximo ${MAX_GAME_FILES})`);
+      // Conta antes de guardar (e devolve se falhar), para envios ao mesmo tempo não passarem do limite.
+      const count = (sign: number) => this.sql.exec('UPDATE game_versions SET size = size + ?, files = files + ? WHERE game_id = ? AND v = ?',
+        sign * data.byteLength, i === 0 ? sign : 0, id, v);
+      count(1);
+      try {
+        await this.storeCall(() => store.put(key, path, i, data));
+      } catch (e) {
+        count(-1);
+        throw e;
+      }
       return { ok: true };
     }
     if (step === 'done') {
       const entry = String(url.searchParams.get('entry') ?? '');
-      if (!/\.html?$/i.test(entry) || !this.one('SELECT 1 AS x FROM game_files WHERE game_id = ? AND path = ? AND i = 0', id, entry)) {
-        throw new Fail('O jogo precisa ter uma página inicial (index.html)');
-      }
-      this.sql.exec('UPDATE games SET entry = ?, ready = 1 WHERE id = ?', entry, id);
+      if (!/\.html?$/i.test(entry) || !(await store.exists(key, entry))) throw new Fail('O jogo precisa ter uma página inicial (index.html)');
+      const now = Date.now();
+      // Tranca a versão antes de conferir: daqui em diante nenhum arquivo entra nela, nem um envio que já estava no meio.
+      await this.storeCall(() => store.seal(key));
+      // Conferência automática: vai junto com a versão para a fila do admin.
+      const report = await this.storeCall(() => store.report(key));
+      this.sql.exec('UPDATE game_versions SET entry = ?, ready = 1, report = ? WHERE game_id = ? AND v = ?', entry, JSON.stringify(report), id, v);
+      // A versão nova vale na hora para o criador e os amigos. No jogo público, os outros seguem com a
+      // versão já liberada até o admin liberar esta.
+      this.sql.exec(
+        'UPDATE games SET ver = ?, entry = ?, size = (SELECT size FROM game_versions WHERE game_id = ? AND v = ?), files = (SELECT files FROM game_versions WHERE game_id = ? AND v = ?), ready = 1, updated_at = ? WHERE id = ?',
+        v, entry, id, v, id, v, now, id,
+      );
+      await this.pruneVersions(id);
+      await this.syncStore(id);
       this.pushGames();
-      return this.gamesList().find((x) => x.id === id);
+      return this.gamesList(uid).find((x) => x.id === id);
     }
     throw new Fail('Não encontrado');
   }
 
-  /** Entrega um arquivo de um jogo enviado, sempre isolado (sandbox) da página e da conta de quem joga. */
-  private gameFile(rest: string): Response {
+  /**
+   * Capa, fotos e vídeo da página do jogo. Imagens vão em um pedaço só; o vídeo em vários:
+   *   i=0           começa (o servidor sorteia "rev" e devolve)
+   *   i=N&rev=R     os pedaços seguintes
+   *   last=1        no último pedaço: confere e passa a valer
+   */
+  private async uploadGameMedia(req: Request, url: URL, g: Row, name: string) {
+    const id = String(g.id);
+    const video = name === 'video';
+    if (name !== 'cover' && !video && !PHOTO_SLOTS.includes(name)) throw new Fail('Tipo de arquivo inválido');
+    const mime = String(url.searchParams.get('mime') ?? '').toLowerCase();
+    if (video ? !/^video\/(mp4|webm)$/.test(mime) : !IMAGE_MIME.test(mime)) {
+      throw new Fail(video ? 'O vídeo precisa ser .mp4 ou .webm' : 'A imagem precisa ser .jpg, .png ou .webp');
+    }
+    const i = Number(url.searchParams.get('i') ?? 0);
+    const max = video ? MAX_GAME_VIDEO_BYTES : MAX_GAME_IMAGE_BYTES;
+    if (!Number.isInteger(i) || i < 0 || i * GAME_CHUNK_BYTES >= max) throw new Fail('Pedaço inválido');
+    const key = this.mediaKey(id);
+    const store = this.gameStore(id);
+    const meta = this.gameMeta(g);
+    let rev = String(url.searchParams.get('rev') ?? '');
+    if (i === 0) {
+      rev = randomHex(4);
+      // Restos de um envio anterior que não terminou.
+      await store.drop(key, undefined, `${name}-`, meta.media[name] ? `${name}-${meta.media[name].rev}` : '');
+    } else if (!/^[0-9a-f]{8}$/.test(rev) || !(await store.exists(key, `${name}-${rev}`, i - 1))) {
+      throw new Fail('Envio não encontrado');
+    }
+    const path = `${name}-${rev}`;
+    const data = await readBody(req, GAME_CHUNK_BYTES, 'Pedaço inválido');
+    if (data.byteLength === 0) throw new Fail('Pedaço inválido');
+    const sizeNow = await store.bytes(key, path);
+    if (sizeNow + data.byteLength > max) throw new Fail(video ? 'O vídeo passa de 15 MB' : 'A imagem passa de 1,5 MB');
+    const old = meta.media[name]?.size ?? 0;
+    if ((await store.bytes(key)) - old + data.byteLength + Number(g.size) > MAX_GAME_BYTES) throw new Fail('Não cabe: o jogo com capa, fotos e vídeo passa de 60 MB');
+    await this.storeCall(() => store.put(key, path, i, data, true));
+
+    if (url.searchParams.get('last') !== '1') return { rev, done: false };
+    // Confere que o arquivo é mesmo o que diz ser (pelos primeiros bytes).
+    const head = new Uint8Array(await store.head(key, path));
+    const ascii = (a: number, b: number) => String.fromCharCode(...head.slice(a, b));
+    const ok = mime === 'image/jpeg' ? head[0] === 0xff && head[1] === 0xd8
+      : mime === 'image/png' ? ascii(1, 4) === 'PNG'
+        : mime === 'image/webp' ? ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP'
+          : mime === 'video/mp4' ? ascii(4, 8) === 'ftyp'
+            : head[0] === 0x1a && head[1] === 0x45 && head[2] === 0xdf && head[3] === 0xa3;
+    if (!ok) {
+      await store.drop(key, path);
+      throw new Fail('O arquivo não é o que diz ser. Envie outro.');
+    }
+    const size = sizeNow + data.byteLength;
+    const prev = meta.media[name];
+    meta.media[name] = { rev, mime, size };
+    this.sql.exec('UPDATE games SET meta = ?, updated_at = ? WHERE id = ?', JSON.stringify(meta), Date.now(), id);
+    if (prev) await store.drop(key, `${name}-${prev.rev}`);
+    await this.syncStore(id);
+    this.pushGames();
+    return { rev, done: true };
+  }
+
+  /** Arquivo de um jogo que ainda está no Hub (de antes da peça de cada jogo). */
+  private serveHubFile(req: Request, key: string, path: string, headers: Record<string, string>): Response {
+    const rows = this.all('SELECT i, length(data) AS n FROM game_files WHERE game_id = ? AND path = ? ORDER BY i', key, path);
+    return serveRows(req, rows, (i) => this.one('SELECT data FROM game_files WHERE game_id = ? AND path = ? AND i = ?', key, path, i)?.data as ArrayBuffer | undefined, headers);
+  }
+
+  /**
+   * Entrega um arquivo de um jogo enviado, sempre isolado (sandbox) da página e da conta de quem joga.
+   *   /api/game/<id>~<v>-<k>/<arquivo>   a versão v (precisa ser a mais nova ou a liberada)
+   *   /api/game/<id>/<arquivo>           endereço antigo: só a 1ª versão de um jogo público já liberado
+   * Os jogos que já mudaram para a peça própria são atendidos lá (index.ts); aqui só por garantia.
+   */
+  private async gameFile(req: Request, rest: string): Promise<Response> {
     const cut = rest.indexOf('/');
-    const id = cut < 0 ? rest : rest.slice(0, cut);
+    const head = cut < 0 ? rest : rest.slice(0, cut);
     let path = '';
     try {
       path = decodeURIComponent(cut < 0 ? '' : rest.slice(cut + 1));
     } catch {
       /* endereço malformado: cai no 404 */
     }
-    const game = this.one('SELECT ready FROM games WHERE id = ?', id);
-    const n = game?.ready ? Number(this.one('SELECT COUNT(*) AS n FROM game_files WHERE game_id = ? AND path = ?', id, path)!.n) : 0;
-    const headers = {
-      'Content-Security-Policy': GAME_SANDBOX, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable',
-      'Content-Type': GAME_MIME[path.slice(path.lastIndexOf('.') + 1).toLowerCase()] ?? 'application/octet-stream',
+    const notFound = () => new Response('Not found', { status: 404, headers: { 'Content-Security-Policy': GAME_SANDBOX } });
+    const m = /^([0-9a-f-]{36})(?:~(\d{1,6})-([0-9a-f]{1,32}))?$/.exec(head);
+    if (!m) return notFound();
+    const g = this.one('SELECT ready, visibility, ver, pubver, k, hidden, stored FROM games WHERE id = ?', m[1]);
+    if (!g?.ready) return notFound();
+    if (g.stored === 'store') return this.gameStore(m[1]).fetch(req);
+    let v = 1;
+    if (m[2]) {
+      v = Number(m[2]);
+      if (m[3] !== g.k || (v !== Number(g.ver) && v !== Number(g.pubver))) return notFound();
+    } else if (g.visibility !== 'public' || Number(g.pubver) !== 1 || g.hidden) {
+      return notFound();
+    }
+    const ver = this.one('SELECT strict FROM game_versions WHERE game_id = ? AND v = ? AND ready = 1', m[1], v);
+    if (!ver) return notFound();
+    return this.serveHubFile(req, this.verKey(m[1], v), path, {
+      'Content-Security-Policy': gameCsp(new URL(req.url).origin, `/api/game/${head}/`, Boolean(ver.strict)),
+      'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Type': gameMime(path),
+    });
+  }
+
+  /** Capa, fotos e vídeo: /api/gamemedia/<id>-<k>/<nome>-<rev>. Cada troca ganha outro endereço. */
+  private async gameMediaFile(req: Request, rest: string): Promise<Response> {
+    const m = /^([0-9a-f-]{36})-([0-9a-f]{1,32})\/(cover|photo[1-5]|video)-([0-9a-f]{8})$/.exec(rest);
+    const g = m ? this.one('SELECT ready, k, meta, stored FROM games WHERE id = ?', m[1]) : null;
+    if (g?.stored === 'store') return this.gameStore(m![1]).fetch(req);
+    const item = g && m && g.k === m[2] ? this.gameMeta(g).media[m[3]] : undefined;
+    if (!m || !item || item.rev !== m[4]) return new Response('Not found', { status: 404 });
+    return this.serveHubFile(req, this.mediaKey(m[1]), `${m[3]}-${m[4]}`, {
+      'Content-Type': item.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'public, max-age=31536000, immutable',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    });
+  }
+
+  /**
+   * Mudança dos arquivos antigos para a peça de cada jogo, um pouco por vez (o alarme chama de novo).
+   * Copia tudo primeiro; só quando a cópia termina a peça passa a atender e o Hub apaga a sua parte.
+   * Devolve true se ainda falta mudar algum jogo.
+   */
+  private async migrateSome(budget = 8_000_000): Promise<boolean> {
+    const g = this.one("SELECT id FROM games WHERE stored = 'hub' AND ready = 1 ORDER BY created_at LIMIT 1");
+    if (!g) return false;
+    const id = String(g.id);
+    const store = this.gameStore(id);
+    let cursor = Number(this.one('SELECT v FROM hub_kv WHERE k = ?', `mig:${id}`)?.v ?? 0);
+    let used = 0;
+    let finished = false;
+    while (used < budget) {
+      const rows = this.all(
+        'SELECT rowid AS r, game_id, path, i, data FROM game_files WHERE (game_id = ? OR game_id = ? OR game_id LIKE ?) AND rowid > ? ORDER BY rowid LIMIT 8',
+        id, this.mediaKey(id), `${id}~%`, cursor,
+      );
+      if (!rows.length) {
+        finished = true;
+        break;
+      }
+      for (const r of rows) {
+        await store.put(String(r.game_id), String(r.path), Number(r.i), r.data as ArrayBuffer, true);
+        used += (r.data as ArrayBuffer).byteLength;
+        cursor = Number(r.r);
+      }
+    }
+    this.sql.exec('INSERT OR REPLACE INTO hub_kv (k, v) VALUES (?, ?)', `mig:${id}`, String(cursor));
+    if (finished) {
+      this.sql.exec("UPDATE games SET stored = 'store' WHERE id = ?", id);
+      // Relatório das versões que vieram de antes (assim a fila e a área do admin mostram tudo).
+      for (const r of this.all('SELECT v FROM game_versions WHERE game_id = ? AND ready = 1 AND report IS NULL', id)) {
+        const rep = await store.report(this.verKey(id, Number(r.v))).catch(() => null);
+        if (rep) this.sql.exec('UPDATE game_versions SET report = ? WHERE game_id = ? AND v = ?', JSON.stringify(rep), id, r.v);
+      }
+      await this.syncStore(id);
+      this.sql.exec('DELETE FROM game_files WHERE game_id = ? OR game_id = ? OR game_id LIKE ?', id, this.mediaKey(id), `${id}~%`);
+      this.sql.exec('DELETE FROM hub_kv WHERE k = ?', `mig:${id}`);
+    }
+    return Boolean(this.one("SELECT 1 AS x FROM games WHERE stored = 'hub' AND ready = 1 LIMIT 1"));
+  }
+
+  async alarm(): Promise<void> {
+    if (await this.migrateSome()) await this.ctx.storage.setAlarm(Date.now() + 1000);
+  }
+
+  // ---------------------------------------------------------------- mapas da comunidade
+  //
+  // Um mapa é só um arquivo de dados, conferido pelo mesmo conferidor do jogo (games/concord/mapa.js).
+  // Caminho: rascunho -> o autor testa no jogo (o jogo avisa que montou) -> envia -> o admin aprova ou recusa.
+  // O mapa aprovado fica no jogo sem prazo; o autor não apaga, só o admin tira. Cada correção vira versão nova,
+  // e a aprovada continua no ar até a nova ser aprovada.
+
+  private mapStatus(m: Row): 'aprovado' | 'enviado' | 'recusado' | 'rascunho' {
+    const v = Number(m.ver);
+    if (Number(m.pubver) === v) return 'aprovado';
+    if (Number(m.reject_ver) === v) return 'recusado';
+    if (Number(m.sent_ver) === v) return 'enviado';
+    return 'rascunho';
+  }
+
+  private mapObj(uid: string, m: Row, admin: boolean) {
+    const insider = admin || m.owner_id === uid;
+    const v = insider ? Number(m.ver) : Number(m.pubver);
+    const ver = this.one('SELECT size, pieces, erros, tested, test_note, created_at FROM map_versions WHERE map_id = ? AND v = ?', m.id, v);
+    const owner = this.one('SELECT display_name FROM users WHERE id = ?', String(m.owner_id));
+    let erros: string[] = [];
+    try {
+      erros = JSON.parse(String(ver?.erros ?? '[]'));
+    } catch {
+      /* vazio */
+    }
+    return {
+      id: m.id, gameId: m.game_id, name: m.name, cidade: m.cidade ?? '', estado: m.estado ?? '', ownerId: m.owner_id,
+      owner: m.owner_id ? owner?.display_name ?? 'Alguém' : 'Conta apagada', version: v, publicVersion: Number(m.pubver), updatedAt: m.updated_at,
+      pieces: ver?.pieces ?? 0, size: ver?.size ?? 0,
+      ...(insider ? {
+        status: this.mapStatus(m), erros, tested: Boolean(ver?.tested), testNote: ver?.test_note ?? null,
+        rejected: Number(m.reject_ver) === Number(m.ver) ? m.reject_reason : null, hidden: m.hidden ? m.hide_reason || 'Tirado do ar pelo admin' : null,
+      } : {}),
     };
-    if (!n) return new Response('Not found', { status: 404, headers: { 'Content-Security-Policy': GAME_SANDBOX } });
-    let i = 0;
-    const sql = this.sql;
-    return new Response(new ReadableStream<Uint8Array>({
-      pull(c) {
-        const row = sql.exec('SELECT data FROM game_files WHERE game_id = ? AND path = ? AND i = ?', id, path, i++).toArray()[0];
-        if (row) c.enqueue(new Uint8Array(row.data as ArrayBuffer));
-        if (!row || i >= n) c.close();
-      },
-    }), { headers });
+  }
+
+  private ownMap(uid: string, mapId: unknown): Row {
+    const m = this.one('SELECT * FROM maps WHERE id = ?', String(mapId ?? ''));
+    if (!m) throw new Fail('Mapa não encontrado');
+    if (m.owner_id !== uid) throw new Fail('Só quem fez o mapa pode fazer isso');
+    return m;
+  }
+
+  /** Mapa que todo mundo pode abrir: aprovado e não escondido. */
+  private mapPublic(m: Row): boolean {
+    return Number(m.pubver) > 0 && !m.hidden;
+  }
+
+  private pruneMapVersions(id: string): void {
+    const m = this.one('SELECT ver, pubver FROM maps WHERE id = ?', id);
+    if (m) this.sql.exec('DELETE FROM map_versions WHERE map_id = ? AND v != ? AND v != ?', id, m.ver, m.pubver);
+  }
+
+  // ---------------------------------------------------------------- segurança: denúncias, punições, limites, histórico
+
+  /** Histórico do que o admin fez. Não há operação para apagar. */
+  private logAdmin(uid: string, action: string, target: string, detail = ''): void {
+    this.sql.exec('INSERT INTO admin_log (at, admin_id, action, target, detail) VALUES (?,?,?,?,?)', Date.now(), uid, action, target, detail.slice(0, 600));
+  }
+
+  /** Avisa o admin, se estiver conectado (atualiza a área dele). */
+  private notifyAdmin(text: string): void {
+    const admin = this.one('SELECT id FROM users WHERE username = ?', this.adminUser());
+    if (admin) this.sendTo([String(admin.id)], 'admin.alert', { text });
+  }
+
+  /**
+   * Limite de tentativas: conta um uso de `key` e diz se já passou de `max` dentro da janela.
+   * Fica no banco, então vale mesmo se o servidor reiniciar.
+   */
+  private tooMany(key: string, max: number, windowMs: number, count = true): boolean {
+    const now = Date.now();
+    const r = this.one('SELECT n, reset_at FROM attempts WHERE k = ?', key);
+    if (!r || Number(r.reset_at) < now) {
+      if (count) this.sql.exec('INSERT OR REPLACE INTO attempts (k, n, reset_at) VALUES (?, 1, ?)', key, now + windowMs);
+      return false;
+    }
+    if (Number(r.n) >= max) return true;
+    if (count) this.sql.exec('UPDATE attempts SET n = n + 1 WHERE k = ?', key);
+    return false;
+  }
+
+  /** Segura quem manda mensagens sem parar: uma rajada curta e um total por dia (aproximado, por amostra). */
+  private limitMessages(uid: string): void {
+    const now = Date.now();
+    const r = this.msgRate.get(uid);
+    if (!r || now - r.t >= MSG_BURST.ms) this.msgRate.set(uid, { t: now, n: 1 });
+    else if (++r.n > MSG_BURST.max) throw new Fail('Muitas mensagens de uma vez. Espere alguns segundos.');
+    const key = `msg:${uid}`;
+    const max = MSG_PER_DAY / MSG_SAMPLE;
+    if (this.tooMany(key, max, 86_400_000, Math.random() < 1 / MSG_SAMPLE)) {
+      throw new Fail('Você mandou mensagens demais hoje. Tente de novo mais tarde.');
+    }
+  }
+
+  private createReport(uid: string, kind: string, target: string, reason: string, details: string, snapshot: Record<string, unknown>): number {
+    this.sql.exec(
+      "INSERT INTO reports (at, reporter, kind, target, reason, details, snapshot, status) VALUES (?,?,?,?,?,?,?, 'aberta')",
+      Date.now(), uid, kind, target, reason, details, JSON.stringify(snapshot),
+    );
+    return Number(this.one('SELECT last_insert_rowid() AS n')!.n);
+  }
+
+  private reportRows(rows: Row[]) {
+    const name = (id: unknown) => (id ? String(this.one('SELECT username FROM users WHERE id = ?', String(id))?.username ?? 'conta apagada') : '');
+    return rows.map((r) => {
+      let snapshot: Record<string, unknown> = {};
+      try {
+        snapshot = JSON.parse(String(r.snapshot ?? '{}'));
+      } catch {
+        /* vazio */
+      }
+      return {
+        number: r.id, at: r.at, kind: r.kind, target: r.target, reason: REPORT_REASONS[String(r.reason)] ?? r.reason, details: r.details,
+        status: r.status, decision: r.decision, decidedAt: r.decided_at, reporter: name(r.reporter), snapshot,
+        author: snapshot.authorId ? name(snapshot.authorId) : snapshot.ownerId ? name(snapshot.ownerId) : r.kind === 'user' ? name(r.target) : '',
+      };
+    });
+  }
+
+  private versionReport(id: string, v: number): GameReport | null {
+    const r = this.one('SELECT report FROM game_versions WHERE game_id = ? AND v = ?', id, v);
+    try {
+      return r?.report ? (JSON.parse(String(r.report)) as GameReport) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private blockedBy(uid: string): string[] {
+    return this.all('SELECT blocked FROM blocks WHERE blocker = ?', uid).map((r) => String(r.blocked));
+  }
+
+  private blockedEither(a: string, b: string): boolean {
+    return Boolean(this.one('SELECT 1 AS x FROM blocks WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?)', a, b, b, a));
+  }
+
+  /** Conta suspensa ou banida? Devolve a mensagem para mostrar (ou null). */
+  private accountBlock(uid: string): string | null {
+    const u = this.one('SELECT ban, suspended_until FROM users WHERE id = ?', uid);
+    if (!u) return null;
+    if (u.ban) return 'Esta conta foi banida pelo admin.';
+    const until = Number(u.suspended_until);
+    if (until > Date.now()) {
+      return `Esta conta está suspensa até ${new Date(until).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}.`;
+    }
+    return null;
+  }
+
+  /** Alvo de punição: precisa ser admin, e ninguém pune a conta do admin. */
+  private punishTarget(uid: string, userId: unknown): string {
+    this.requireAdmin(uid);
+    const t = this.one('SELECT id, username FROM users WHERE id = ?', String(userId ?? ''));
+    if (!t) throw new Fail('Usuário não encontrado');
+    if (t.username === this.adminUser()) throw new Fail('A conta do admin não pode ser punida');
+    return String(t.id);
+  }
+
+  /** Suspensão ou banimento: derruba a sessão na hora, em todos os aparelhos. */
+  private kickUser(target: string): void {
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ?', target);
+    const reason = this.accountBlock(target) ?? 'Sessão encerrada';
+    for (const s of this.sockets()) {
+      if (s.att.uid !== target) continue;
+      try {
+        s.ws.send(JSON.stringify({ ev: 'account.blocked', d: { reason } }));
+      } catch {
+        /* conexão caindo */
+      }
+      this.dropSocket(s.ws);
+      try {
+        s.ws.close(4001, 'suspensa');
+      } catch {
+        /* já fechada */
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- medidor de uso (estimativa, para o admin)
+
+  private usage = { day: '', http: 0, ws: 0, dirty: 0 };
+
+  private countUse(kind: 'http' | 'ws'): void {
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.usage.day !== day) {
+      this.flushUse();
+      const r = this.one('SELECT http, ws FROM usage WHERE day = ?', day);
+      this.usage = { day, http: Number(r?.http ?? 0), ws: Number(r?.ws ?? 0), dirty: 0 };
+    }
+    this.usage[kind]++;
+    // Grava de tempos em tempos: gravar a cada mensagem gastaria a cota de escrita do banco.
+    if (++this.usage.dirty >= 200) this.flushUse();
+  }
+
+  private flushUse(): void {
+    if (!this.usage.day || !this.usage.dirty) return;
+    this.sql.exec('INSERT OR REPLACE INTO usage (day, http, ws) VALUES (?,?,?)', this.usage.day, this.usage.http, this.usage.ws);
+    this.usage.dirty = 0;
+  }
+
+  private async usageReport() {
+    this.countUse('http');
+    this.flushUse();
+    let storeBytes = 0;
+    let storeHits = 0;
+    for (const g of this.all("SELECT id FROM games WHERE stored = 'store'")) {
+      const st = await this.gameStore(String(g.id)).stats().catch(() => ({ bytes: 0, hits: 0 }));
+      storeBytes += st.bytes;
+      storeHits += st.hits;
+    }
+    const hubBytes = this.sql.databaseSize;
+    // Plano grátis da Cloudflare: 100 mil pedidos aos Durable Objects por dia (20 mensagens de conexão contam como 1)
+    // e 5 GB de banco na conta. Nosso teto de espaço é 4 GB, para deixar folga.
+    const requests = this.usage.http + Math.ceil(this.usage.ws / 20) + storeHits;
+    return {
+      day: this.usage.day, http: this.usage.http, ws: this.usage.ws, storeHits, requests, requestLimit: 100_000,
+      hubBytes, storeBytes, bytes: hubBytes + storeBytes, byteLimit: 4 * 1024 ** 3,
+      online: new Set(this.sockets().map((s) => s.att.uid)).size,
+      pendingMoves: Number(this.one("SELECT COUNT(*) AS n FROM games WHERE stored = 'hub' AND ready = 1")!.n),
+      history: this.all('SELECT day, http, ws FROM usage ORDER BY day DESC LIMIT 14'),
+    };
   }
 
   /** Quem joga o mesmo jogo na mesma sala de voz. */
@@ -484,17 +1255,28 @@ export class Hub extends DurableObject<Env> {
     return s;
   }
 
-  private async register(body: Record<string, unknown>) {
+  private async register(body: Record<string, unknown>, ip = 'local') {
+    // Muitos cadastros do mesmo lugar em pouco tempo: segura (robôs e contas falsas).
+    this.sql.exec('DELETE FROM attempts WHERE reset_at < ?', Date.now());
+    if (this.tooMany(`reg:${ip}`, 5, 3_600_000)) throw new Fail('Muitos cadastros daqui em pouco tempo. Tente de novo em 1 hora.');
     // Compara sem diferenciar maiúsculas e ignorando espaços/quebras de linha nas pontas.
     const required = this.env.REGISTRATION_CODE?.trim().toUpperCase();
-    if (required && !safeEqual(String(body.code ?? '').trim().toUpperCase(), required)) {
+    // O nome do admin dá poder sobre tudo: só o dono do servidor cria essa conta, pondo a ADMIN_KEY no campo do código.
+    const adminKey = this.env.ADMIN_KEY?.trim();
+    const isOwner = Boolean(adminKey) && safeEqual(String(body.code ?? '').trim(), adminKey!);
+    if (required && !isOwner && !safeEqual(String(body.code ?? '').trim().toUpperCase(), required)) {
       throw new Fail('Código de convite inválido');
     }
     const username = str(body.username, 'Usuário', 3, 20).toLowerCase();
     if (!USERNAME_RE.test(username)) throw new Fail('Usuário: use só letras, números, ponto e sublinhado');
+    if (username === this.adminUser() && !isOwner) throw new Fail('Esse nome de usuário é reservado. Escolha outro.');
     const password = typeof body.password === 'string' ? body.password : '';
     if (password.length < 6 || password.length > 100) throw new Fail('A senha deve ter pelo menos 6 caracteres');
     const displayName = body.displayName ? str(body.displayName, 'Nome', 1, 32) : username;
+    // No começo, só maiores de 18 (decisão do dono). A pessoa confirma e aceita as regras para criar a conta.
+    if (body.adulto !== true || body.termos !== TERMS_VERSION) {
+      throw new Fail('Para criar a conta, confirme que tem 18 anos ou mais e aceite as regras de uso e a privacidade.');
+    }
 
     if (this.one('SELECT id FROM users WHERE username = ?', username)) throw new Fail('Esse usuário já existe');
 
@@ -502,20 +1284,167 @@ export class Hub extends DurableObject<Env> {
     const salt = randomHex(16);
     const hash = await hashPassword(password, salt);
     this.sql.exec(
-      'INSERT INTO users (id, username, display_name, pass_hash, salt, created_at) VALUES (?,?,?,?,?,?)',
-      id, username, displayName, hash, salt, Date.now(),
+      'INSERT INTO users (id, username, display_name, pass_hash, salt, created_at, terms_version, adult_at) VALUES (?,?,?,?,?,?,?,?)',
+      id, username, displayName, hash, salt, Date.now(), TERMS_VERSION, Date.now(),
     );
     return { token: await this.newSession(id), user: this.user(id)! };
   }
 
-  private async login(body: Record<string, unknown>) {
+  /** Troca a senha com o código de recuperação (que a pessoa guardou) ou com um código que o admin gerou. */
+  private async recover(body: Record<string, unknown>, ip: string) {
+    const username = String(body.username ?? '').trim().toLowerCase();
+    const code = String(body.codigo ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const keys = [`rec:u:${username}`, `rec:ip:${ip}`];
+    if (this.tooMany(keys[0], 5, 3_600_000, false) || this.tooMany(keys[1], 15, 3_600_000, false)) {
+      throw new Fail('Muitas tentativas. Espere 1 hora e tente de novo.');
+    }
+    const password = typeof body.nova === 'string' ? body.nova : '';
+    if (password.length < 6 || password.length > 100) throw new Fail('A senha nova deve ter pelo menos 6 caracteres');
+    const row = this.one('SELECT id, recovery_hash FROM users WHERE username = ?', username);
+    const hash = await sha256Hex(`recup:${code}`);
+    const reset = row ? this.one('SELECT code_hash, expires FROM reset_codes WHERE user_id = ?', row.id) : null;
+    const byRecovery = Boolean(row?.recovery_hash && code.length >= 12 && safeEqual(hash, String(row.recovery_hash)));
+    const byReset = Boolean(reset && Number(reset.expires) > Date.now() && code.length >= 12 && safeEqual(hash, String(reset.code_hash)));
+    if (!row || (!byRecovery && !byReset)) {
+      this.tooMany(keys[0], 5, 3_600_000);
+      this.tooMany(keys[1], 15, 3_600_000);
+      throw new Fail('Usuário ou código errado.');
+    }
+    const id = String(row.id);
+    const blocked = this.accountBlock(id);
+    if (blocked) throw new Fail(blocked);
+    const salt = randomHex(16);
+    this.sql.exec('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?', await hashPassword(password, salt), salt, id);
+    // Código usado não vale de novo. Todas as sessões antigas caem.
+    // O código de recuperação cai junto, mesmo quando a troca foi com o código do admin: pode estar com outra pessoa.
+    this.sql.exec('UPDATE users SET recovery_hash = NULL WHERE id = ?', id);
+    this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', id);
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ?', id);
+    for (const sk of this.sockets()) if (sk.att.uid === id) this.closeSocket(sk.ws, 'Sua senha foi trocada. Entre de novo.');
+    this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', keys[0], `login:u:${username}`);
+    return { token: await this.newSession(id), user: this.user(id)!, recoveryUsed: byRecovery };
+  }
+
+  private newRecoveryCode(): string {
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    const c = [...b].map((x) => RECOVERY_ALPHABET[x % RECOVERY_ALPHABET.length]).join('');
+    return c.match(/.{4}/g)!.join('-');
+  }
+
+  /**
+   * Apaga a conta e os dados da pessoa (LGPD). Fica só o que a lei pede guardar ou o que já é de todos:
+   *   - denúncias e histórico do admin (registro de decisões), sem o nome: a conta deixa de existir;
+   *   - mapas aprovados (ficam no jogo, como diz a regra), com o autor trocado para "Conta apagada";
+   *   - sons do grupo que a pessoa enviou (são do grupo).
+   * Grupos de que ela era dona passam para o membro mais antigo (ou são apagados, se ficarem vazios).
+   */
+  private async deleteAccount(uid: string, current?: WebSocket): Promise<void> {
+    // grupos
+    for (const g of this.all('SELECT group_id FROM group_members WHERE user_id = ?', uid)) {
+      const gid = String(g.group_id);
+      this.kickFromVoice(uid, gid);
+      this.sql.exec('DELETE FROM group_members WHERE group_id = ? AND user_id = ?', gid, uid);
+      const grp = this.one('SELECT owner_id FROM groups WHERE id = ?', gid);
+      if (grp?.owner_id === uid) {
+        const heir = this.one('SELECT user_id FROM group_members WHERE group_id = ? ORDER BY joined_at LIMIT 1', gid);
+        if (heir) this.sql.exec('UPDATE groups SET owner_id = ? WHERE id = ?', heir.user_id, gid);
+        else {
+          this.sql.exec('DELETE FROM messages WHERE channel_id IN (SELECT id FROM channels WHERE group_id = ?)', gid);
+          this.sql.exec('DELETE FROM channels WHERE group_id = ?', gid);
+          this.sql.exec("DELETE FROM sounds WHERE scope = 'group' AND group_id = ?", gid);
+          this.sql.exec('DELETE FROM groups WHERE id = ?', gid);
+          continue;
+        }
+      }
+      this.broadcastGroup(gid);
+    }
+    // amizades (avisa os amigos), bloqueios e conversas privadas
+    for (const f of this.friendRows(uid)) {
+      const other = String(f.a === uid ? f.b : f.a);
+      this.sendTo([other], 'friend.removed', { userId: uid });
+    }
+    this.sql.exec('DELETE FROM friendships WHERE a = ? OR b = ?', uid, uid);
+    this.sql.exec('DELETE FROM blocks WHERE blocker = ? OR blocked = ?', uid, uid);
+    this.sql.exec("DELETE FROM messages WHERE channel_id LIKE ? OR channel_id LIKE ?", `dm:${uid}:%`, `dm:%:${uid}`);
+    this.sql.exec('DELETE FROM messages WHERE user_id = ?', uid);
+    // jogos e mapas
+    for (const g of this.all('SELECT id FROM games WHERE owner_id = ?', uid)) await this.deleteGame(String(g.id));
+    for (const m of this.all('SELECT id, pubver FROM maps WHERE owner_id = ?', uid)) {
+      if (Number(m.pubver) > 0) {
+        this.sql.exec("UPDATE maps SET owner_id = '' , sent_ver = 0 WHERE id = ?", m.id);
+        this.sql.exec('DELETE FROM map_versions WHERE map_id = ? AND v != (SELECT pubver FROM maps WHERE id = ?)', m.id, m.id);
+        const v = this.one('SELECT data FROM map_versions WHERE map_id = ?', m.id);
+        if (v) {
+          const data = JSON.parse(String(v.data)) as Record<string, unknown>;
+          data.autor = 'Conta apagada';
+          this.sql.exec('UPDATE map_versions SET data = ? WHERE map_id = ?', JSON.stringify(data), m.id);
+        }
+      } else {
+        this.sql.exec('DELETE FROM map_versions WHERE map_id = ?', m.id);
+        this.sql.exec('DELETE FROM maps WHERE id = ?', m.id);
+      }
+    }
+    // sons, foto, personagem e o resto
+    this.sql.exec("DELETE FROM sounds WHERE owner_id = ? AND scope != 'group'", uid);
+    this.sql.exec("UPDATE sounds SET owner_id = '' WHERE owner_id = ? AND scope = 'group'", uid);
+    this.sql.exec('DELETE FROM avatars WHERE user_id = ?', uid);
+    this.sql.exec('DELETE FROM bonecos WHERE user_id = ?', uid);
+    this.sql.exec('DELETE FROM warnings WHERE user_id = ?', uid);
+    this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', uid);
+    const username = this.one('SELECT username FROM users WHERE id = ?', uid)?.username;
+    this.sql.exec('DELETE FROM attempts WHERE k LIKE ? OR k LIKE ?', `login:u:${username}`, `rec:u:${username}`);
+    this.sql.exec('DELETE FROM sessions WHERE user_id = ?', uid);
+    this.sql.exec('DELETE FROM users WHERE id = ?', uid);
+    for (const sk of this.sockets(current)) if (sk.att.uid === uid) this.closeSocket(sk.ws, 'Sua conta foi apagada.');
+    // Esta conexão fecha logo depois de receber a resposta.
+    if (current) setTimeout(() => this.closeSocket(current, 'Sua conta foi apagada.'), 200);
+    this.pushGames();
+  }
+
+  /** Fecha uma conexão avisando o motivo (o app volta para a tela de entrada). */
+  private closeSocket(ws: WebSocket, reason: string): void {
+    try {
+      ws.send(JSON.stringify({ ev: 'account.blocked', d: { reason } }));
+    } catch {
+      /* conexão caindo */
+    }
+    this.dropSocket(ws);
+    try {
+      ws.close(4001, 'conta');
+    } catch {
+      /* já fechada */
+    }
+  }
+
+  private async checkPassword(uid: string, password: unknown): Promise<void> {
+    // Conta a tentativa antes de conferir: passou do limite, nem a senha certa entra. Acertar zera a conta.
+    if (this.tooMany(`pw:${uid}`, 8, 900_000)) throw new Fail('Muitas tentativas erradas. Espere 15 minutos.');
+    const row = this.one('SELECT pass_hash, salt FROM users WHERE id = ?', uid);
+    const hash = await hashPassword(String(password ?? ''), row ? String(row.salt) : '00');
+    if (!row || !safeEqual(hash, String(row.pass_hash))) throw new Fail('Senha errada.');
+    this.sql.exec('DELETE FROM attempts WHERE k = ?', `pw:${uid}`);
+  }
+
+  private async login(body: Record<string, unknown>, ip = 'local') {
     const username = String(body.username ?? '').trim().toLowerCase();
     const password = String(body.password ?? '');
+    // Limite de tentativas erradas: por conta (8 em 15 min) e por lugar (20 em 15 min).
+    const keys = [`login:u:${username}`, `login:ip:${ip}`];
+    if (this.tooMany(keys[0], 8, 900_000, false) || this.tooMany(keys[1], 20, 900_000, false)) {
+      throw new Fail('Muitas tentativas erradas. Espere 15 minutos e tente de novo.');
+    }
     const row = this.one('SELECT * FROM users WHERE username = ?', username);
     // Calcula o hash mesmo sem usuário, para não revelar pelo tempo se ele existe.
     const hash = await hashPassword(password, row ? String(row.salt) : '00');
-    if (!row || !safeEqual(hash, String(row.pass_hash))) throw new Fail('Usuário ou senha incorretos');
+    if (!row || !safeEqual(hash, String(row.pass_hash))) {
+      this.tooMany(keys[0], 8, 900_000);
+      this.tooMany(keys[1], 20, 900_000);
+      throw new Fail('Usuário ou senha incorretos');
+    }
     const id = String(row.id);
+    const blocked = this.accountBlock(id);
+    if (blocked) throw new Fail(blocked);
+    this.sql.exec('DELETE FROM attempts WHERE k = ?', keys[0]);
     return {
       token: await this.newSession(id),
       user: this.user(id)!,
@@ -532,7 +1461,8 @@ export class Hub extends DurableObject<Env> {
   // ---------------------------------------------------------------- WebSocket
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
-    if (typeof raw !== 'string' || raw.length > 200_000) return;
+    this.countUse('ws');
+    if (typeof raw !== 'string' || raw.length > 700_000) return;
     let msg: { id?: number; op?: string; d?: Record<string, unknown> };
     try {
       msg = JSON.parse(raw);
@@ -574,6 +1504,7 @@ export class Hub extends DurableObject<Env> {
     const att = ws.deserializeAttachment() as Att | null;
     if (!att) return;
     ws.serializeAttachment(null);
+    this.endMedia(att, null);
     if (att.vc) this.broadcastVoice(att.vc);
     if (!this.isOnline(att.uid)) this.sendTo(this.audienceOf(att.uid), 'presence', { userId: att.uid, online: false });
   }
@@ -585,8 +1516,12 @@ export class Hub extends DurableObject<Env> {
     const row = this.one('SELECT user_id FROM sessions WHERE token_hash = ?', await sha256Hex(token));
     if (!row) throw new Fail('Sessão expirada');
     const uid = String(row.user_id);
+    const blocked = this.accountBlock(uid);
+    if (blocked) throw new Fail(blocked);
+    // Entrar de novo na mesma conexão: sai antes da sala em que ela estava.
+    this.dropSocket(ws);
     const wasOnline = this.isOnline(uid);
-    const att: Att = { uid, vc: null, m: false, d: false, sid: null, tr: [], ss: null };
+    const att: Att = { uid, vc: null, m: false, d: false, sid: null, tr: [], ss: null, th: await sha256Hex(token) };
     ws.serializeAttachment(att);
     if (!wasOnline) this.sendTo(this.audienceOf(uid), 'presence', { userId: uid, online: true });
     return this.snapshot(uid);
@@ -596,6 +1531,72 @@ export class Hub extends DurableObject<Env> {
     const uid = att.uid;
     switch (op) {
       // ---- conta
+      // ---- conta: regras, senha, dados e apagar
+      case 'account.terms': {
+        if (d.adulto !== true || d.versao !== TERMS_VERSION) throw new Fail('Confirme que tem 18 anos ou mais e aceite as regras.');
+        this.sql.exec('UPDATE users SET terms_version = ?, adult_at = COALESCE(adult_at, ?) WHERE id = ?', TERMS_VERSION, Date.now(), uid);
+        return null;
+      }
+      case 'account.password': {
+        await this.checkPassword(uid, d.atual);
+        const password = typeof d.nova === 'string' ? d.nova : '';
+        if (password.length < 6 || password.length > 100) throw new Fail('A senha nova deve ter pelo menos 6 caracteres');
+        const salt = randomHex(16);
+        this.sql.exec('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?', await hashPassword(password, salt), salt, uid);
+        // Quem já soube a senha pode ter guardado um código: ele para de valer, e a pessoa gera outro.
+        const hadCode = Boolean(this.one('SELECT recovery_hash FROM users WHERE id = ?', uid)?.recovery_hash);
+        this.sql.exec('UPDATE users SET recovery_hash = NULL WHERE id = ?', uid);
+        this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', uid);
+        // Os outros aparelhos saem; este continua.
+        this.sql.exec('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', uid, att.th ?? '');
+        for (const sk of this.sockets(ws)) if (sk.att.uid === uid && sk.att.th !== att.th) this.closeSocket(sk.ws, 'Sua senha foi trocada. Entre de novo.');
+        return { codigoApagado: hadCode };
+      }
+      case 'account.recovery': {
+        // Código de recuperação: aparece uma vez só; o servidor guarda só a marca dele.
+        await this.checkPassword(uid, d.senha);
+        const code = this.newRecoveryCode();
+        this.sql.exec('UPDATE users SET recovery_hash = ? WHERE id = ?', await sha256Hex(`recup:${code.replace(/-/g, '')}`), uid);
+        return { codigo: code };
+      }
+      case 'account.export': {
+        // LGPD: a pessoa baixa os próprios dados.
+        const u = this.one('SELECT username, display_name, created_at, terms_version, adult_at FROM users WHERE id = ?', uid)!;
+        const name = (id: unknown) => String(this.one('SELECT username FROM users WHERE id = ?', String(id))?.username ?? 'conta apagada');
+        const channel = (id: string) => {
+          if (id.startsWith('dm:')) return `conversa com @${name(id.split(':').find((x, i) => i > 0 && x !== uid))}`;
+          const c = this.one('SELECT c.name, g.name AS g FROM channels c LEFT JOIN groups g ON g.id = c.group_id WHERE c.id = ?', id);
+          return c ? `#${c.name} (${c.g})` : 'sala apagada';
+        };
+        return {
+          geradoEm: new Date().toISOString(),
+          conta: { usuario: u.username, nome: u.display_name, criadaEm: new Date(Number(u.created_at)).toISOString(), regrasAceitas: u.terms_version, maiorDe18ConfirmadoEm: u.adult_at ? new Date(Number(u.adult_at)).toISOString() : null },
+          amigos: this.friendRows(uid).filter((f) => f.status === 'accepted').map((f) => name(f.a === uid ? f.b : f.a)),
+          bloqueados: this.blockedBy(uid).map(name),
+          grupos: this.all('SELECT g.name, g.owner_id FROM group_members m JOIN groups g ON g.id = m.group_id WHERE m.user_id = ?', uid).map((g) => ({ nome: g.name, dono: g.owner_id === uid })),
+          mensagens: this.all('SELECT channel_id, content, created_at FROM messages WHERE user_id = ? ORDER BY created_at LIMIT 20000', uid)
+            .map((m) => ({ onde: channel(String(m.channel_id)), texto: m.content, em: new Date(Number(m.created_at)).toISOString() })),
+          jogos: this.all('SELECT name, visibility, created_at FROM games WHERE owner_id = ?', uid).map((g) => ({ nome: g.name, quemVe: g.visibility, enviadoEm: new Date(Number(g.created_at)).toISOString() })),
+          mapas: this.all('SELECT name, cidade, estado, pubver FROM maps WHERE owner_id = ?', uid).map((m) => ({ nome: m.name, cidade: m.cidade, estado: m.estado, aprovado: Number(m.pubver) > 0 })),
+          sons: this.all('SELECT name, scope FROM sounds WHERE owner_id = ?', uid).map((x) => ({ nome: x.name, tipo: x.scope })),
+          denunciasFeitas: this.all('SELECT id, at, kind, reason, status FROM reports WHERE reporter = ?', uid).map((r) => ({ numero: r.id, em: new Date(Number(r.at)).toISOString(), tipo: r.kind, motivo: r.reason, situacao: r.status })),
+          avisosDoAdmin: this.all('SELECT text, at FROM warnings WHERE user_id = ?', uid).map((w) => ({ texto: w.text, em: new Date(Number(w.at)).toISOString() })),
+        };
+      }
+      case 'account.delete': {
+        await this.checkPassword(uid, d.senha);
+        if (this.isAdmin(uid)) throw new Fail('A conta do admin não pode ser apagada por aqui.');
+        await this.deleteAccount(uid, ws);
+        return null;
+      }
+      case 'admin.user.resetcode': {
+        // A pessoa esqueceu a senha e não guardou o código: o admin confere quem é (fora do app) e gera um código de 24 h.
+        const target = this.punishTarget(uid, d.userId);
+        const code = this.newRecoveryCode();
+        this.sql.exec('INSERT OR REPLACE INTO reset_codes (user_id, code_hash, expires) VALUES (?,?,?)', target, await sha256Hex(`recup:${code.replace(/-/g, '')}`), Date.now() + 86_400_000);
+        this.logAdmin(uid, 'gerou código para trocar a senha', target);
+        return { codigo: code };
+      }
       case 'logout': {
         this.sql.exec('DELETE FROM sessions WHERE token_hash = ?', await sha256Hex(String(d.token ?? '')));
         return null;
@@ -664,6 +1665,7 @@ export class Hub extends DurableObject<Env> {
         if (!other) throw new Fail('Usuário não encontrado');
         const oid = String(other.id);
         if (oid === uid) throw new Fail('Você não pode adicionar a si mesmo');
+        if (this.blockedEither(uid, oid)) throw new Fail('Não foi possível enviar o pedido');
         const [a, b] = uid < oid ? [uid, oid] : [oid, uid];
         const existing = this.one('SELECT * FROM friendships WHERE a = ? AND b = ?', a, b);
         if (existing) {
@@ -675,6 +1677,7 @@ export class Hub extends DurableObject<Env> {
             a, b, uid, 'pending', Date.now());
         }
         this.pushFriend(uid, oid);
+        this.pushGames([uid, oid]);
         return null;
       }
       case 'friend.accept': {
@@ -684,6 +1687,7 @@ export class Hub extends DurableObject<Env> {
         if (!row || row.status !== 'pending' || row.requester === uid) throw new Fail('Pedido não encontrado');
         this.sql.exec("UPDATE friendships SET status = 'accepted' WHERE a = ? AND b = ?", a, b);
         this.pushFriend(uid, oid);
+        this.pushGames([uid, oid]);
         return null;
       }
       case 'friend.remove': {
@@ -692,12 +1696,16 @@ export class Hub extends DurableObject<Env> {
         this.sql.exec('DELETE FROM friendships WHERE a = ? AND b = ?', a, b);
         this.sendTo([uid], 'friend.removed', { userId: oid });
         this.sendTo([oid], 'friend.removed', { userId: uid });
+        this.pushGames([uid, oid]);
         return null;
       }
 
       // ---- grupos
       case 'group.create': {
         const name = str(d.name, 'Nome do grupo', 2, 40);
+        if (Number(this.one('SELECT COUNT(*) AS n FROM groups WHERE owner_id = ?', uid)!.n) >= MAX_GROUPS_OWNED) {
+          throw new Fail(`Cada pessoa pode ter até ${MAX_GROUPS_OWNED} grupos. Apague algum antes.`);
+        }
         const gid = crypto.randomUUID();
         const now = Date.now();
         this.sql.exec('INSERT INTO groups (id, name, owner_id, invite_code, created_at) VALUES (?,?,?,?,?)',
@@ -784,6 +1792,7 @@ export class Hub extends DurableObject<Env> {
         const channelId = String(d.channelId ?? '');
         const audience = this.textAudience(uid, channelId);
         const content = str(d.content, 'Mensagem', 1, 2000);
+        this.limitMessages(uid);
         const m = { id: crypto.randomUUID(), channelId, userId: uid, content, createdAt: Date.now() };
         this.sql.exec('INSERT INTO messages (id, channel_id, user_id, content, created_at) VALUES (?,?,?,?,?)',
           m.id, channelId, uid, content, m.createdAt);
@@ -885,6 +1894,8 @@ export class Hub extends DurableObject<Env> {
         if (g.owner_id === target) throw new Fail('O dono do grupo não pode ser removido');
         this.kickFromVoice(target, gid);
         this.sql.exec('DELETE FROM group_members WHERE group_id = ? AND user_id = ?', gid, target);
+        // A pessoa conhece o convite antigo: troca, para ela não voltar sozinha.
+        this.sql.exec('UPDATE groups SET invite_code = ? WHERE id = ?', inviteCode(), gid);
         this.sendTo([target], 'group.removed', { groupId: gid, kicked: true });
         this.broadcastGroup(gid);
         return null;
@@ -994,7 +2005,7 @@ export class Hub extends DurableObject<Env> {
       case 'game.play': {
         if (!att.vc) throw new Fail('Entre em uma sala de voz para jogar com a sala');
         const gameId = String(d.gameId ?? '');
-        if (!this.gameExists(gameId)) throw new Fail('Jogo não encontrado');
+        if (!this.gameVisible(uid, gameId)) throw new Fail('Jogo não encontrado');
         const other = this.sockets(ws).find((s) => s.att.vc === att.vc && s.att.gm && s.att.gm !== gameId && s.att.uid !== uid);
         if (other) throw new Fail('Já tem outro jogo ativo nesta sala. Entre nele ou espere acabar.');
         if (att.gm !== gameId) this.setAtt(ws, { ...att, gm: gameId, gj: Date.now() });
@@ -1028,12 +2039,154 @@ export class Hub extends DurableObject<Env> {
         }
         return null;
       }
+      // ---- página do jogo e quem pode ver (só quem enviou)
+      case 'game.meta': {
+        const g = this.ownGame(uid, d.gameId);
+        const meta = this.gameMeta(g);
+        const text = (v: unknown, field: string, max: number) => (v === undefined ? undefined : str(v ?? '', field, 0, max));
+        const name = d.name === undefined ? String(g.name) : str(d.name, 'Nome do jogo', 1, 40);
+        const short = text(d.short, 'Descrição curta', 120);
+        const long = text(d.long, 'Descrição longa', 2000);
+        const controls = text(d.controls, 'Controles', 600);
+        const credits = text(d.credits, 'Créditos', 1000);
+        if (short !== undefined) meta.short = short;
+        if (long !== undefined) meta.long = long;
+        if (controls !== undefined) meta.controls = controls;
+        if (credits !== undefined) meta.credits = credits;
+        if (d.declared !== undefined) meta.declared = Boolean(d.declared);
+        const count = (v: unknown, field: string) => {
+          const n = Number(v);
+          if (!Number.isInteger(n) || n < 1 || n > 64) throw new Fail(`${field}: use um número de 1 a 64`);
+          return n;
+        };
+        if (d.minPlayers !== undefined) meta.minPlayers = count(d.minPlayers, 'Mínimo de jogadores');
+        if (d.maxPlayers !== undefined) meta.maxPlayers = count(d.maxPlayers, 'Máximo de jogadores');
+        if ((meta.minPlayers ?? 1) > (meta.maxPlayers ?? 1)) throw new Fail('O mínimo de jogadores passa do máximo');
+        if (d.mobile !== undefined) meta.mobile = d.mobile === null ? null : Boolean(d.mobile);
+        if (g.visibility === 'public' && !meta.declared) throw new Fail('Jogo público precisa da declaração de que você pode usar tudo o que está nele.');
+        this.sql.exec('UPDATE games SET name = ?, meta = ?, updated_at = ? WHERE id = ?', name, JSON.stringify(meta), Date.now(), g.id);
+        this.pushGames();
+        return null;
+      }
+      case 'game.media.remove': {
+        const g = this.ownGame(uid, d.gameId);
+        const meta = this.gameMeta(g);
+        const name = String(d.name ?? '');
+        const item = meta.media[name];
+        if (!item) return null;
+        delete meta.media[name];
+        // Jogo público precisa continuar com capa, 2 fotos e vídeo.
+        if (g.visibility === 'public' && this.publicProblem(meta)) throw new Fail('Jogo público precisa de capa, 2 fotos e vídeo. Troque o arquivo em vez de apagar.');
+        await this.dropKey(g, this.mediaKey(String(g.id)), `${name}-${item.rev}`);
+        this.sql.exec('UPDATE games SET meta = ?, updated_at = ? WHERE id = ?', JSON.stringify(meta), Date.now(), g.id);
+        await this.syncStore(String(g.id));
+        this.pushGames();
+        return null;
+      }
+      case 'game.visibility': {
+        const g = this.ownGame(uid, d.gameId);
+        const visibility = String(d.visibility ?? '');
+        if (!GAME_VISIBILITY.includes(visibility)) throw new Fail('Escolha privado, amigos ou público');
+        if (visibility === 'public') {
+          const problem = this.publicProblem(this.gameMeta(g));
+          if (problem) throw new Fail(problem);
+        }
+        // Ficou mais fechado: endereço novo, para quem perdeu o acesso não abrir mais pelo link antigo.
+        const rank = (v: unknown) => GAME_VISIBILITY.indexOf(String(v));
+        if (rank(visibility) < rank(g.visibility)) this.rotateGameKey(String(g.id));
+        // Pedir público de novo depois de uma recusa volta o jogo para a fila.
+        const again = visibility === 'public' ? ', reject_ver = 0' : '';
+        this.sql.exec(`UPDATE games SET visibility = ?, updated_at = ?${again} WHERE id = ?`, visibility, Date.now(), g.id);
+        await this.syncStore(String(g.id));
+        this.pushGames();
+        if (visibility === 'public' && Number(g.pubver) !== Number(g.ver)) this.notifyAdmin('Jogo novo na fila de liberação');
+        return null;
+      }
+      case 'game.appeal': {
+        // Quem enviou pede para o admin rever uma recusa ou uma retirada.
+        const g = this.ownGame(uid, d.gameId);
+        const text = str(d.text, 'Pedido', 3, 1000);
+        if (this.tooMany(`appeal:${uid}`, 5, 86_400_000)) throw new Fail('Muitos pedidos hoje. Espere o admin responder.');
+        const n = this.createReport(uid, 'appeal', String(g.id), 'recurso', text, { name: g.name, ver: g.ver, hidden: g.hidden, rejected: g.reject_reason });
+        this.notifyAdmin('Pedido de revisão de jogo');
+        return { number: n };
+      }
+
+      // ---- trava do admin: jogo novo ou versão nova só fica público depois que ele libera
+      case 'admin.game.approve': {
+        this.requireAdmin(uid);
+        const g = this.one('SELECT id, name, owner_id, visibility, ver, hidden FROM games WHERE id = ? AND ready = 1', String(d.gameId ?? ''));
+        if (!g) throw new Fail('Jogo não encontrado');
+        if (g.visibility !== 'public') throw new Fail('O criador ainda não pediu para deixar público');
+        if (g.hidden) throw new Fail('O jogo está escondido. Mostre de novo antes de liberar.');
+        // Libera só a versão que o admin viu: o criador pode ter enviado outra enquanto ele analisava.
+        if (Number(d.v) !== Number(g.ver)) throw new Fail(`Este jogo agora está na versão ${g.ver}, diferente da que você analisou. Teste de novo antes de liberar.`);
+        this.sql.exec('UPDATE games SET pubver = ver, reject_ver = 0, reject_reason = NULL WHERE id = ?', g.id);
+        await this.pruneVersions(String(g.id));
+        await this.syncStore(String(g.id));
+        this.logAdmin(uid, 'liberou jogo', String(g.id), `${g.name} versão ${g.ver}`);
+        this.sendTo([String(g.owner_id)], 'notice', { text: `Seu jogo "${g.name}" foi liberado para todos.` });
+        this.pushGames();
+        return null;
+      }
+      case 'admin.game.reject': {
+        this.requireAdmin(uid);
+        const g = this.one('SELECT id, name, owner_id, ver FROM games WHERE id = ? AND ready = 1', String(d.gameId ?? ''));
+        if (!g) throw new Fail('Jogo não encontrado');
+        const reason = str(d.reason, 'Motivo', 3, 500);
+        this.sql.exec('UPDATE games SET reject_ver = ver, reject_reason = ? WHERE id = ?', reason, g.id);
+        this.logAdmin(uid, 'recusou jogo', String(g.id), `${g.name} versão ${g.ver}: ${reason}`);
+        this.sendTo([String(g.owner_id)], 'notice', { text: `Seu jogo "${g.name}" não foi liberado: ${reason}` });
+        this.pushGames();
+        return null;
+      }
+      case 'admin.game.unpublish': {
+        this.requireAdmin(uid);
+        const g = this.one('SELECT id, name FROM games WHERE id = ?', String(d.gameId ?? ''));
+        if (!g) throw new Fail('Jogo não encontrado');
+        this.sql.exec('UPDATE games SET pubver = 0 WHERE id = ?', g.id);
+        this.rotateGameKey(String(g.id));
+        await this.pruneVersions(String(g.id));
+        await this.syncStore(String(g.id));
+        this.logAdmin(uid, 'tirou da vitrine pública', String(g.id), String(g.name));
+        this.pushGames();
+        return null;
+      }
+      case 'admin.game.hide': {
+        // Tira do ar na hora, inclusive de quem está jogando. Apagar de vez é outro passo.
+        this.requireAdmin(uid);
+        const g = this.one('SELECT id, name, owner_id FROM games WHERE id = ?', String(d.gameId ?? ''));
+        if (!g) throw new Fail('Jogo não encontrado');
+        const reason = str(d.reason, 'Motivo', 3, 500);
+        this.sql.exec('UPDATE games SET hidden = 1, hide_reason = ? WHERE id = ?', reason, g.id);
+        this.rotateGameKey(String(g.id));
+        await this.syncStore(String(g.id));
+        this.logAdmin(uid, 'escondeu jogo', String(g.id), `${g.name}: ${reason}`);
+        this.sendTo([String(g.owner_id)], 'notice', { text: `Seu jogo "${g.name}" foi tirado do ar pelo admin: ${reason}` });
+        this.pushGames();
+        return null;
+      }
+      case 'admin.game.unhide': {
+        this.requireAdmin(uid);
+        const g = this.one('SELECT id, name, owner_id FROM games WHERE id = ?', String(d.gameId ?? ''));
+        if (!g) throw new Fail('Jogo não encontrado');
+        this.sql.exec('UPDATE games SET hidden = 0, hide_reason = NULL WHERE id = ?', g.id);
+        await this.syncStore(String(g.id));
+        this.logAdmin(uid, 'mostrou jogo de novo', String(g.id), String(g.name));
+        this.sendTo([String(g.owner_id)], 'notice', { text: `Seu jogo "${g.name}" voltou ao ar.` });
+        this.pushGames();
+        return null;
+      }
       case 'game.delete': {
         const gameId = String(d.gameId ?? '');
-        const g = this.one('SELECT owner_id FROM games WHERE id = ?', gameId);
+        const g = this.one('SELECT owner_id, name FROM games WHERE id = ?', gameId);
         if (!g) throw new Fail('Jogo não encontrado');
-        if (g.owner_id !== uid) this.requireAdmin(uid);
-        this.deleteGame(gameId);
+        if (g.owner_id !== uid) {
+          this.requireAdmin(uid);
+          this.logAdmin(uid, 'apagou jogo', gameId, String(g.name));
+          this.sendTo([String(g.owner_id)], 'notice', { text: `Seu jogo "${g.name}" foi apagado pelo admin.` });
+        }
+        await this.deleteGame(gameId);
         for (const s of this.sockets()) {
           if (s.att.gm !== gameId) continue;
           this.setAtt(s.ws, { ...s.att, gm: null, gj: 0 });
@@ -1043,6 +2196,374 @@ export class Hub extends DurableObject<Env> {
         return null;
       }
 
+      // ---- mapas da comunidade
+      case 'map.save': {
+        // Guarda o mapa (rascunho). Mapa incompleto também pode ser guardado; só não pode ser testado nem enviado.
+        if (this.one('SELECT no_upload FROM users WHERE id = ?', uid)?.no_upload) throw new Fail('O admin tirou de você a permissão de enviar.');
+        if (this.tooMany(`mapsave:${uid}`, 120, 3_600_000)) throw new Fail('Muitas gravações em pouco tempo. Espere um pouco.');
+        const gameId = String(d.gameId ?? '');
+        const ficha = MAP_FICHAS[gameId];
+        if (!ficha) throw new Fail('Este jogo não aceita mapas da comunidade');
+        const raw = typeof d.data === 'string' ? d.data : '';
+        if (new TextEncoder().encode(raw).length > ficha.maxBytes) throw new Fail(`O mapa passa de ${Math.round(ficha.maxBytes / 1000)} KB`);
+        let data: Record<string, unknown>;
+        try {
+          data = JSON.parse(raw);
+        } catch {
+          throw new Fail('O mapa veio quebrado. Tente de novo.');
+        }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Fail('O mapa veio quebrado. Tente de novo.');
+        // O Concord preenche o jogo e o autor: ninguém assina um mapa no nome de outra pessoa.
+        data.jogo = gameId;
+        data.autor = this.user(uid)!.displayName;
+        const text = JSON.stringify(data);
+        const check = conferirMapa(text, ficha);
+        const name = (typeof data.nome === 'string' && data.nome.trim().slice(0, 40)) || 'Mapa sem nome';
+        const cidade = typeof data.cidade === 'string' ? data.cidade.trim().slice(0, 40) : '';
+        const estado = typeof data.estado === 'string' ? data.estado.slice(0, 2) : '';
+        const pieces = Array.isArray(data.pecas) ? data.pecas.length : 0;
+        const now = Date.now();
+        let id = d.mapId ? String(d.mapId) : '';
+        let v = 1;
+        if (id) {
+          const m = this.ownMap(uid, id);
+          if (m.game_id !== gameId) throw new Fail('Mapa de outro jogo');
+          v = Number(m.ver);
+          // Versão aprovada, enviada ou recusada não muda: a correção vira versão nova.
+          const locked = v === Number(m.pubver) || v === Number(m.sent_ver) || v === Number(m.reject_ver);
+          if (locked) v++;
+          this.sql.exec('UPDATE maps SET name = ?, cidade = ?, estado = ?, ver = ?, updated_at = ? WHERE id = ?', name, cidade, estado, v, now, id);
+        } else {
+          if (Number(this.one('SELECT COUNT(*) AS n FROM maps')!.n) >= MAX_MAPS) throw new Fail('O servidor chegou ao limite de mapas.');
+          if (Number(this.one('SELECT COUNT(*) AS n FROM maps WHERE owner_id = ?', uid)!.n) >= MAX_MAPS_PER_USER) {
+            throw new Fail(`Cada pessoa pode ter até ${MAX_MAPS_PER_USER} mapas. Apague um rascunho antes.`);
+          }
+          id = crypto.randomUUID();
+          this.sql.exec('INSERT INTO maps (id, game_id, owner_id, name, cidade, estado, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)', id, gameId, uid, name, cidade, estado, now, now);
+        }
+        this.sql.exec(
+          'INSERT OR REPLACE INTO map_versions (map_id, v, data, size, pieces, erros, tested, test_note, created_at) VALUES (?,?,?,?,?,?,0,NULL,?)',
+          id, v, text, text.length, pieces, JSON.stringify(check.erros), now,
+        );
+        this.pruneMapVersions(id);
+        return this.mapObj(uid, this.one('SELECT * FROM maps WHERE id = ?', id)!, false);
+      }
+      case 'map.tested': {
+        // O jogo avisa, pelo app, que montou o mapa (ou o que deu errado, como lugar sem caminho a pé).
+        const m = this.ownMap(uid, d.mapId);
+        const v = Number(d.v);
+        if (v !== Number(m.ver)) throw new Fail('Esse teste é de uma versão antiga do mapa');
+        const ok = d.ok === true;
+        const note = Array.isArray(d.erros) ? d.erros.filter((e): e is string => typeof e === 'string').slice(0, 5).map((e) => e.slice(0, 200)).join(' ') : '';
+        this.sql.exec('UPDATE map_versions SET tested = ?, test_note = ? WHERE map_id = ? AND v = ?', ok ? 1 : 0, note || null, m.id, v);
+        return this.mapObj(uid, m, false);
+      }
+      case 'map.submit': {
+        const m = this.ownMap(uid, d.mapId);
+        const ver = this.one('SELECT erros, tested FROM map_versions WHERE map_id = ? AND v = ?', m.id, m.ver)!;
+        if (JSON.parse(String(ver.erros)).length) throw new Fail('Corrija os erros do mapa antes de enviar.');
+        if (!ver.tested) throw new Fail('Teste o mapa no jogo uma vez antes de enviar.');
+        if (this.mapStatus(m) === 'aprovado') throw new Fail('Esta versão já está aprovada.');
+        this.sql.exec('UPDATE maps SET sent_ver = ver, updated_at = ? WHERE id = ?', Date.now(), m.id);
+        this.notifyAdmin('Mapa novo na fila de liberação');
+        return this.mapObj(uid, this.one('SELECT * FROM maps WHERE id = ?', m.id)!, false);
+      }
+      case 'map.delete': {
+        const m = this.one('SELECT * FROM maps WHERE id = ?', String(d.mapId ?? ''));
+        if (!m) throw new Fail('Mapa não encontrado');
+        if (m.owner_id !== uid) {
+          this.requireAdmin(uid);
+          this.logAdmin(uid, 'apagou mapa', String(m.id), String(m.name));
+          this.sendTo([String(m.owner_id)], 'notice', { text: `Seu mapa "${m.name}" foi apagado pelo admin.` });
+        } else if (Number(m.pubver) > 0) {
+          throw new Fail('Mapa aprovado fica no jogo para todos. Se precisar tirar, peça ao admin.');
+        }
+        this.sql.exec('DELETE FROM map_versions WHERE map_id = ?', m.id);
+        this.sql.exec('DELETE FROM maps WHERE id = ?', m.id);
+        return null;
+      }
+      case 'map.list': {
+        // Os aprovados de um jogo (para todos) e os meus (em qualquer situação).
+        const gameId = String(d.gameId ?? '');
+        const admin = this.isAdmin(uid);
+        const rows = this.all('SELECT * FROM maps WHERE game_id = ? ORDER BY cidade COLLATE NOCASE, name COLLATE NOCASE', gameId);
+        return {
+          accepts: Boolean(MAP_FICHAS[gameId]),
+          public: rows.filter((m) => this.mapPublic(m)).map((m) => this.mapObj(uid, m, false)),
+          mine: rows.filter((m) => m.owner_id === uid).map((m) => this.mapObj(uid, m, admin)),
+        };
+      }
+      case 'map.get': {
+        const m = this.one('SELECT * FROM maps WHERE id = ?', String(d.mapId ?? ''));
+        if (!m) throw new Fail('Mapa não encontrado');
+        const insider = m.owner_id === uid || this.isAdmin(uid);
+        const v = d.v === undefined ? (insider ? Number(m.ver) : Number(m.pubver)) : Number(d.v);
+        // Todo mundo abre a versão aprovada; as outras, só quem fez e o admin.
+        if (!insider && !(this.mapPublic(m) && v === Number(m.pubver))) throw new Fail('Mapa não encontrado');
+        const row = this.one('SELECT data FROM map_versions WHERE map_id = ? AND v = ?', m.id, v);
+        if (!row) throw new Fail('Versão do mapa não encontrada');
+        return { id: m.id, v, data: row.data };
+      }
+      case 'admin.maps': {
+        this.requireAdmin(uid);
+        return this.all("SELECT m.*, u.username FROM maps m LEFT JOIN users u ON u.id = m.owner_id ORDER BY m.sent_ver = m.ver AND m.sent_ver > 0 DESC, m.updated_at DESC")
+          .map((m) => ({
+            ...this.mapObj(uid, m, true), username: m.username,
+            reports: Number(this.one("SELECT COUNT(*) AS n FROM reports WHERE kind = 'map' AND target = ? AND status = 'aberta'", m.id)!.n),
+          }));
+      }
+      case 'admin.map.approve': {
+        this.requireAdmin(uid);
+        const m = this.one('SELECT * FROM maps WHERE id = ?', String(d.mapId ?? ''));
+        if (!m) throw new Fail('Mapa não encontrado');
+        const ver = this.one('SELECT erros FROM map_versions WHERE map_id = ? AND v = ?', m.id, m.ver);
+        if (!ver || JSON.parse(String(ver.erros)).length) throw new Fail('Este mapa tem erros: não dá para aprovar.');
+        if (m.hidden) throw new Fail('O mapa está escondido. Mostre de novo antes de aprovar.');
+        if (Number(d.v) !== Number(m.ver)) throw new Fail(`Este mapa agora está na versão ${m.ver}, diferente da que você analisou. Veja de novo antes de aprovar.`);
+        // Um rascunho pode ser regravado sem mudar o número da versão: confere também a hora da última gravação.
+        if (Number(d.em) !== Number(m.updated_at)) throw new Fail('Este mapa mudou depois que você abriu a lista. Veja de novo antes de aprovar.');
+        this.sql.exec('UPDATE maps SET pubver = ver, sent_ver = 0, reject_ver = 0, reject_reason = NULL WHERE id = ?', m.id);
+        this.pruneMapVersions(String(m.id));
+        this.logAdmin(uid, 'aprovou mapa', String(m.id), `${m.name} versão ${m.ver}`);
+        this.sendTo([String(m.owner_id)], 'notice', { text: `Seu mapa "${m.name}" foi aprovado e já está no jogo para todos.` });
+        return null;
+      }
+      case 'admin.map.reject': {
+        this.requireAdmin(uid);
+        const m = this.one('SELECT * FROM maps WHERE id = ?', String(d.mapId ?? ''));
+        if (!m) throw new Fail('Mapa não encontrado');
+        const reason = str(d.reason, 'Motivo', 3, 500);
+        this.sql.exec('UPDATE maps SET reject_ver = ver, reject_reason = ?, sent_ver = 0 WHERE id = ?', reason, m.id);
+        this.logAdmin(uid, 'recusou mapa', String(m.id), `${m.name}: ${reason}`);
+        this.sendTo([String(m.owner_id)], 'notice', { text: `Seu mapa "${m.name}" não foi aprovado: ${reason}` });
+        return null;
+      }
+      case 'admin.map.hide': {
+        this.requireAdmin(uid);
+        const m = this.one('SELECT * FROM maps WHERE id = ?', String(d.mapId ?? ''));
+        if (!m) throw new Fail('Mapa não encontrado');
+        const reason = str(d.reason, 'Motivo', 3, 500);
+        this.sql.exec('UPDATE maps SET hidden = 1, hide_reason = ? WHERE id = ?', reason, m.id);
+        this.logAdmin(uid, 'escondeu mapa', String(m.id), `${m.name}: ${reason}`);
+        this.sendTo([String(m.owner_id)], 'notice', { text: `Seu mapa "${m.name}" foi tirado do ar pelo admin: ${reason}` });
+        return null;
+      }
+      case 'admin.map.unhide': {
+        this.requireAdmin(uid);
+        const m = this.one('SELECT * FROM maps WHERE id = ?', String(d.mapId ?? ''));
+        if (!m) throw new Fail('Mapa não encontrado');
+        this.sql.exec('UPDATE maps SET hidden = 0, hide_reason = NULL WHERE id = ?', m.id);
+        this.logAdmin(uid, 'mostrou mapa de novo', String(m.id), String(m.name));
+        return null;
+      }
+
+      // ---- denúncia (nunca anônima: o servidor guarda quem denunciou)
+      case 'report.create': {
+        if (this.tooMany(`report:${uid}`, 10, 3_600_000)) throw new Fail('Muitas denúncias em pouco tempo. Espere um pouco.');
+        const kind = String(d.kind ?? '');
+        if (!['game', 'user', 'message', 'map'].includes(kind)) throw new Fail('Denúncia inválida');
+        const reason = String(d.reason ?? '');
+        if (!REPORT_REASONS[reason]) throw new Fail('Escolha um motivo');
+        const details = d.details ? str(d.details, 'Detalhes', 0, 1000) : '';
+        const target = String(d.targetId ?? '');
+        const grave = reason === 'crianca';
+        let snapshot: Record<string, unknown> = {};
+        if (kind === 'game') {
+          const g = this.one('SELECT * FROM games WHERE id = ?', target);
+          if (!g || !this.canSeeGame(uid, g, false)) throw new Fail('Jogo não encontrado');
+          if (g.owner_id === uid) throw new Fail('Você não pode denunciar o seu próprio jogo');
+          snapshot = { name: g.name, ownerId: g.owner_id, ver: g.ver };
+          if (grave && !g.hidden) {
+            // Grave (envolve criança): sai do ar na hora e o admin analisa depois.
+            this.sql.exec('UPDATE games SET hidden = 1, hide_reason = ? WHERE id = ?', 'Retirado na hora por denúncia grave, esperando o admin', target);
+            this.rotateGameKey(target);
+            await this.syncStore(target);
+            this.pushGames();
+          }
+        } else if (kind === 'map') {
+          const m = this.one('SELECT * FROM maps WHERE id = ?', target);
+          if (!m || !this.mapPublic(m)) throw new Fail('Mapa não encontrado');
+          if (m.owner_id === uid) throw new Fail('Você não pode denunciar o seu próprio mapa');
+          snapshot = { name: m.name, ownerId: m.owner_id, ver: m.pubver, cidade: m.cidade };
+          if (grave) this.sql.exec('UPDATE maps SET hidden = 1, hide_reason = ? WHERE id = ?', 'Retirado na hora por denúncia grave, esperando o admin', target);
+        } else if (kind === 'user') {
+          const u = this.user(target);
+          if (!u) throw new Fail('Usuário não encontrado');
+          if (target === uid) throw new Fail('Você não pode denunciar a si mesmo');
+          snapshot = { username: u.username, displayName: u.displayName };
+        } else {
+          const m = this.one('SELECT * FROM messages WHERE id = ?', target);
+          if (!m) throw new Fail('Mensagem não encontrada');
+          const audience = this.textAudience(uid, String(m.channel_id));
+          if (m.user_id === uid) throw new Fail('Você não pode denunciar a sua própria mensagem');
+          snapshot = { content: m.content, authorId: m.user_id, channelId: m.channel_id, at: m.created_at };
+          if (grave) {
+            const hiddenText = '[mensagem retirada por denúncia]';
+            this.sql.exec('UPDATE messages SET content = ? WHERE id = ?', hiddenText, target);
+            this.sendTo(audience, 'msg.update', { id: target, channelId: m.channel_id, content: hiddenText });
+          }
+        }
+        const n = this.createReport(uid, kind, target, reason, details, snapshot);
+        this.notifyAdmin(grave ? 'Denúncia grave' : 'Denúncia nova');
+        return { number: n, grave };
+      }
+      case 'report.mine': {
+        return this.all('SELECT id, at, kind, reason, status, decision FROM reports WHERE reporter = ? ORDER BY id DESC LIMIT 50', uid)
+          .map((r) => ({ number: r.id, at: r.at, kind: r.kind, reason: REPORT_REASONS[String(r.reason)] ?? r.reason, status: r.status, decision: r.decision }));
+      }
+
+      // ---- bloquear: tira a amizade, impede pedido e conversa privada; o app esconde as mensagens e o som
+      case 'block.add': {
+        const oid = String(d.userId ?? '');
+        if (oid === uid || !this.user(oid)) throw new Fail('Usuário não encontrado');
+        this.sql.exec('INSERT OR IGNORE INTO blocks (blocker, blocked, at) VALUES (?,?,?)', uid, oid, Date.now());
+        const [a, b] = uid < oid ? [uid, oid] : [oid, uid];
+        if (this.one('SELECT 1 AS x FROM friendships WHERE a = ? AND b = ?', a, b)) {
+          this.sql.exec('DELETE FROM friendships WHERE a = ? AND b = ?', a, b);
+          this.sendTo([uid], 'friend.removed', { userId: oid });
+          this.sendTo([oid], 'friend.removed', { userId: uid });
+        }
+        this.sendTo([uid], 'blocks.update', this.blockedBy(uid));
+        this.pushGames([uid, oid]);
+        return null;
+      }
+      case 'block.remove': {
+        this.sql.exec('DELETE FROM blocks WHERE blocker = ? AND blocked = ?', uid, String(d.userId ?? ''));
+        this.sendTo([uid], 'blocks.update', this.blockedBy(uid));
+        return null;
+      }
+      case 'warning.ack': {
+        this.sql.exec('UPDATE warnings SET read = 1 WHERE user_id = ?', uid);
+        return null;
+      }
+
+      // ---- área do administrador (o servidor confere em cada ação)
+      case 'admin.queue': {
+        this.requireAdmin(uid);
+        return this.all(
+          `SELECT g.*, u.display_name, u.username FROM games g LEFT JOIN users u ON u.id = g.owner_id
+           WHERE g.ready = 1 AND g.visibility = 'public' AND g.pubver != g.ver AND g.reject_ver != g.ver AND g.hidden = 0
+           ORDER BY g.updated_at`,
+        ).map((g) => ({ ...this.gameObj(uid, g, true), username: g.username, report: this.versionReport(String(g.id), Number(g.ver)) }));
+      }
+      case 'admin.games': {
+        this.requireAdmin(uid);
+        return this.all('SELECT g.*, u.display_name, u.username FROM games g LEFT JOIN users u ON u.id = g.owner_id WHERE g.ready = 1 ORDER BY g.created_at DESC')
+          .map((g) => ({
+            ...this.gameObj(uid, g, true), username: g.username, stored: g.stored,
+            versions: this.all('SELECT v, size, files, ready, created_at FROM game_versions WHERE game_id = ? ORDER BY v', g.id)
+              .map((v) => ({ v: v.v, size: v.size, files: v.files, ready: Boolean(v.ready), createdAt: v.created_at, verdict: this.versionReport(String(g.id), Number(v.v))?.verdict ?? null })),
+            reports: Number(this.one("SELECT COUNT(*) AS n FROM reports WHERE kind = 'game' AND target = ? AND status = 'aberta'", g.id)!.n),
+          }));
+      }
+      case 'admin.users': {
+        this.requireAdmin(uid);
+        const online = new Set(this.sockets().map((s) => s.att.uid));
+        return this.all(
+          `SELECT u.id, u.username, u.display_name, u.created_at, u.ban, u.suspended_until, u.no_upload,
+             (SELECT COUNT(*) FROM games g WHERE g.owner_id = u.id) AS games,
+             (SELECT COUNT(*) FROM reports r WHERE r.status = 'aberta' AND ((r.kind = 'user' AND r.target = u.id)
+                OR (r.kind = 'game' AND r.target IN (SELECT id FROM games WHERE owner_id = u.id)))) AS reports
+           FROM users u ORDER BY u.created_at`,
+        ).map((u) => ({
+          id: u.id, username: u.username, displayName: u.display_name, createdAt: u.created_at, games: u.games, reports: u.reports,
+          banned: Boolean(u.ban), suspendedUntil: Number(u.suspended_until) > Date.now() ? u.suspended_until : 0, noUpload: Boolean(u.no_upload),
+          online: online.has(String(u.id)), admin: u.username === this.adminUser(),
+        }));
+      }
+      case 'admin.user': {
+        // O que a pessoa publicou e o que está ligado a isso. Conversa privada não aparece aqui.
+        this.requireAdmin(uid);
+        const target = String(d.userId ?? '');
+        const u = this.one('SELECT id, username, display_name, created_at, ban, suspended_until, no_upload FROM users WHERE id = ?', target);
+        if (!u) throw new Fail('Usuário não encontrado');
+        const games = this.all('SELECT g.*, u.display_name FROM games g LEFT JOIN users u ON u.id = g.owner_id WHERE g.owner_id = ? AND g.ready = 1', target)
+          .map((g) => ({
+            ...this.gameObj(uid, g, true),
+            versions: this.all('SELECT v, size, ready, created_at FROM game_versions WHERE game_id = ? ORDER BY v', g.id)
+              .map((v) => ({ v: v.v, size: v.size, ready: Boolean(v.ready), createdAt: v.created_at, verdict: this.versionReport(String(g.id), Number(v.v))?.verdict ?? null })),
+          }));
+        const gameIds = games.map((g) => g.id);
+        return {
+          id: u.id, username: u.username, displayName: u.display_name, createdAt: u.created_at, banned: Boolean(u.ban),
+          suspendedUntil: Number(u.suspended_until) > Date.now() ? u.suspended_until : 0, noUpload: Boolean(u.no_upload),
+          admin: u.username === this.adminUser(), games,
+          reportsAgainst: this.reportRows(this.all(
+            `SELECT * FROM reports WHERE (kind = 'user' AND target = ?) OR (kind = 'message' AND json_extract(snapshot, '$.authorId') = ?)
+             OR (kind IN ('game', 'appeal') AND target IN (${gameIds.map(() => '?').join(',') || "''"}))
+             OR (kind = 'map' AND target IN (SELECT id FROM maps WHERE owner_id = ?)) ORDER BY id DESC LIMIT 100`,
+            target, target, ...gameIds, target,
+          )),
+          reportsBy: this.reportRows(this.all('SELECT * FROM reports WHERE reporter = ? ORDER BY id DESC LIMIT 100', target)),
+          maps: this.all('SELECT * FROM maps WHERE owner_id = ? ORDER BY updated_at DESC', target).map((m) => this.mapObj(uid, m, true)),
+          warnings: this.all('SELECT text, at, read FROM warnings WHERE user_id = ? ORDER BY at DESC LIMIT 50', target),
+          log: this.all('SELECT a.at, a.action, a.detail, u.username AS admin FROM admin_log a LEFT JOIN users u ON u.id = a.admin_id WHERE a.target = ? ORDER BY a.id DESC LIMIT 50', target),
+        };
+      }
+      case 'admin.reports': {
+        this.requireAdmin(uid);
+        return this.reportRows(this.all("SELECT * FROM reports ORDER BY status = 'aberta' DESC, id DESC LIMIT 200"));
+      }
+      case 'admin.report.decide': {
+        this.requireAdmin(uid);
+        const r = this.one('SELECT * FROM reports WHERE id = ?', Number(d.number ?? 0));
+        if (!r) throw new Fail('Denúncia não encontrada');
+        const status = String(d.status ?? '');
+        if (status !== 'resolvida' && status !== 'rejeitada') throw new Fail('Escolha resolvida ou rejeitada');
+        const decision = str(d.decision, 'Decisão', 3, 500);
+        this.sql.exec('UPDATE reports SET status = ?, decision = ?, decided_by = ?, decided_at = ? WHERE id = ?', status, decision, uid, Date.now(), r.id);
+        this.logAdmin(uid, `denúncia nº ${r.id} ${status}`, String(r.target), decision);
+        this.sendTo([String(r.reporter)], 'notice', { text: `Sua denúncia nº ${r.id} foi analisada: ${decision}` });
+        return null;
+      }
+      case 'admin.log': {
+        this.requireAdmin(uid);
+        return this.all('SELECT a.id, a.at, a.action, a.target, a.detail, u.username AS admin FROM admin_log a LEFT JOIN users u ON u.id = a.admin_id ORDER BY a.id DESC LIMIT 300');
+      }
+      case 'admin.usage': {
+        this.requireAdmin(uid);
+        return this.usageReport();
+      }
+      case 'admin.user.warn': {
+        const target = this.punishTarget(uid, d.userId);
+        const text = str(d.text, 'Aviso', 3, 500);
+        this.sql.exec('INSERT INTO warnings (user_id, text, at, read) VALUES (?,?,?,0)', target, text, Date.now());
+        this.sendTo([target], 'admin.warning', { text, at: Date.now() });
+        this.logAdmin(uid, 'avisou', target, text);
+        return null;
+      }
+      case 'admin.user.noupload': {
+        const target = this.punishTarget(uid, d.userId);
+        const on = Boolean(d.on);
+        this.sql.exec('UPDATE users SET no_upload = ? WHERE id = ?', on ? 1 : 0, target);
+        this.logAdmin(uid, on ? 'impediu novos envios' : 'liberou envios', target);
+        return null;
+      }
+      case 'admin.user.suspend': {
+        const target = this.punishTarget(uid, d.userId);
+        const days = Number(d.days);
+        if (!Number.isInteger(days) || days < 1 || days > 365) throw new Fail('Suspensão: de 1 a 365 dias');
+        const reason = str(d.reason, 'Motivo', 3, 500);
+        this.sql.exec('UPDATE users SET suspended_until = ? WHERE id = ?', Date.now() + days * 86_400_000, target);
+        this.sql.exec('INSERT INTO warnings (user_id, text, at, read) VALUES (?,?,?,0)', target, `Conta suspensa por ${days} dia(s): ${reason}`, Date.now());
+        this.logAdmin(uid, `suspendeu por ${days} dia(s)`, target, reason);
+        this.kickUser(target);
+        return null;
+      }
+      case 'admin.user.ban': {
+        const target = this.punishTarget(uid, d.userId);
+        const reason = str(d.reason, 'Motivo', 3, 500);
+        this.sql.exec('UPDATE users SET ban = 1 WHERE id = ?', target);
+        this.logAdmin(uid, 'baniu', target, reason);
+        this.kickUser(target);
+        return null;
+      }
+      case 'admin.user.restore': {
+        const target = this.punishTarget(uid, d.userId);
+        this.sql.exec('UPDATE users SET ban = 0, suspended_until = 0 WHERE id = ?', target);
+        this.logAdmin(uid, 'tirou suspensão ou banimento', target);
+        return null;
+      }
       default:
         throw new Fail('Operação desconhecida');
     }
@@ -1122,9 +2643,18 @@ export class Hub extends DurableObject<Env> {
       }
       const tracks = Array.isArray(body.tracks) ? (body.tracks as Record<string, unknown>[]) : [];
       for (const t of tracks) {
+        // Só os dois valores que a API conhece: outro valor passaria por aqui sem a conferência da sala.
+        if (t?.location !== 'local' && t?.location !== 'remote') throw new Fail('Faixa inválida');
         if (t.location === 'remote' && !allowed.has(String(t.sessionId))) throw new Fail('Faixa fora da sua sala');
       }
-      return call('POST', `/sessions/${att.sid}/tracks/new`, body);
+      const sid = att.sid;
+      const data = await call('POST', `/sessions/${sid}/tracks/new`, body);
+      // Saiu (ou foi expulsa) enquanto o pedido andava: fecha o que acabou de abrir.
+      if ((ws.deserializeAttachment() as Att | null)?.sid !== sid) {
+        await this.closeSession(sid);
+        throw new Fail('Você saiu da sala');
+      }
+      return data;
     }
     if (action === 'renegotiate') return call('PUT', `/sessions/${att.sid}/renegotiate`, body);
     if (action === 'close') return call('PUT', `/sessions/${att.sid}/tracks/close`, body);
@@ -1217,7 +2747,45 @@ export class Hub extends DurableObject<Env> {
   }
 
   private setAtt(ws: WebSocket, att: Att): void {
+    const old = ws.deserializeAttachment() as Att | null;
     ws.serializeAttachment(att);
+    this.endMedia(old, att);
+  }
+
+  /**
+   * Fecha no SFU as sessões que esta conexão deixou de usar (saiu, foi expulsa, caiu). Só tirar a pessoa da
+   * lista não basta: um aplicativo alterado manteria a ligação de mídia aberta e continuaria ouvindo a sala.
+   */
+  private endMedia(old: Att | null, now: Att | null): void {
+    for (const sid of [old?.sid, old?.ss]) {
+      if (sid && sid !== now?.sid && sid !== now?.ss) this.ctx.waitUntil(this.closeSession(sid));
+    }
+  }
+
+  private async closeSession(sid: string): Promise<void> {
+    const { SFU_APP_ID: appId, SFU_APP_SECRET: secret } = this.env;
+    if (!appId || !secret) return;
+    const url = `${SFU_BASE}/${appId}/sessions/${sid}`;
+    const headers = { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' };
+    for (const pause of [0, 1000, 4000]) {
+      if (pause) await new Promise((r) => setTimeout(r, pause));
+      try {
+        const res = await fetch(url, { headers });
+        if (res.status === 404 || res.status === 410) return; // a ligação já caiu
+        if (!res.ok) continue;
+        const state = (await res.json()) as { tracks?: { mid?: string; status?: string }[] };
+        const tracks = (state.tracks ?? []).filter((t) => t.mid && t.status !== 'inactive').map((t) => ({ mid: t.mid }));
+        if (!tracks.length) return;
+        const closed = await fetch(`${url}/tracks/close`, { method: 'PUT', headers, body: JSON.stringify({ tracks, force: true }) });
+        if (!closed.ok) continue;
+        const r = (await closed.json()) as { errorCode?: string; tracks?: { errorCode?: string }[] };
+        // "close_track_error" = já estava fechada; outro erro: tenta de novo.
+        if (!r.errorCode && !(r.tracks ?? []).some((t) => t.errorCode && t.errorCode !== 'close_track_error')) return;
+      } catch (e) {
+        console.error('SFU fechar', e);
+      }
+    }
+    console.error('SFU: não consegui fechar uma sessão de voz');
   }
 
   private isOnline(uid: string): boolean {
@@ -1392,7 +2960,12 @@ export class Hub extends DurableObject<Env> {
       voice: this.voiceFor(gids),
       sfu: Boolean(this.env.SFU_APP_ID && this.env.SFU_APP_SECRET),
       sounds: this.soundsFor(uid, gids),
-      games: this.gamesList(),
+      games: this.gamesList(uid),
+      blocked: this.blockedBy(uid),
+      termsOk: this.one('SELECT terms_version FROM users WHERE id = ?', uid)?.terms_version === TERMS_VERSION,
+      termsVersion: TERMS_VERSION,
+      hasRecovery: Boolean(this.one('SELECT recovery_hash FROM users WHERE id = ?', uid)?.recovery_hash),
+      warnings: this.all('SELECT text, at FROM warnings WHERE user_id = ? AND read = 0 ORDER BY at', uid),
     };
   }
 }
