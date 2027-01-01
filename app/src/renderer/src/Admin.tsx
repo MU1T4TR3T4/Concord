@@ -349,7 +349,7 @@ function PeopleTab(ctx: Ctx) {
 }
 
 interface PersonData {
-  id: string; username: string; displayName: string; createdAt: number; banned: boolean; suspendedUntil: number; noUpload: boolean; admin: boolean;
+  id: string; username: string; displayName: string; createdAt: number; banned: boolean; suspendedUntil: number; noUpload: boolean; apoioAte: number; admin: boolean;
   games: (Game & { versions: { v: number; size: number; ready: boolean; createdAt: number; verdict: string | null }[] })[];
   reportsAgainst: ReportRow[]; reportsBy: ReportRow[]; warnings: { text: string; at: number; read: number }[];
   log: { at: number; action: string; detail: string; admin: string }[];
@@ -375,6 +375,10 @@ function Person({ rev, run, askThen, setError, userId, onBack }: Ctx & { userId:
         {!p.admin && (
           <div className="game-actions">
             <button className="btn ghost small" onClick={() => askThen(`Avisar ${p.displayName}`, 'Aviso (aparece na tela da pessoa)', 'Enviar aviso', (t) => act('admin.user.warn', { text: t }), 'Aviso enviado.')}>Avisar</button>
+            <button className="btn ghost small" title={p.apoioAte ? `Sem limite até ${new Date(p.apoioAte).toLocaleDateString('pt-BR')}` : undefined} onClick={() => run(act('admin.user.apoio', { days: 30 }), 'Chamada sem limite por mais 30 dias.')}>
+              {p.apoioAte ? 'Mais 30 dias sem limite' : 'Apoiou: 30 dias sem limite'}
+            </button>
+            {p.apoioAte > 0 && <button className="btn ghost small" onClick={() => run(act('admin.user.apoio', { days: 0 }), 'Voltou ao limite normal.')}>Tirar o sem limite</button>}
             <button className="btn ghost small" onClick={() => run(act('admin.user.noupload', { on: !p.noUpload }), p.noUpload ? 'Envios liberados.' : 'Novos envios impedidos.')}>
               {p.noUpload ? 'Liberar envios' : 'Impedir novos envios'}
             </button>
@@ -495,12 +499,48 @@ function Porta() {
   );
 }
 
+/** Limite de chamada por pessoa, teto do mês e link de apoio. */
+function Limites() {
+  type L = { voz: number; tela: number; gb: number; apoio: string; usadoGb: number };
+  const [l, setL] = useState<L | null>(null);
+  const [f, setF] = useState({ voz: '', tela: '', gb: '', apoio: '' });
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const call = (d: Record<string, unknown>, ok = '') => {
+    setError('');
+    setMsg('');
+    request<L>('admin.limites', d).then((r) => { setL(r); setF({ voz: String(r.voz), tela: String(r.tela), gb: String(r.gb), apoio: r.apoio }); setMsg(ok); }).catch((e: Error) => setError(e.message));
+  };
+  useEffect(() => call({}), []);
+  if (!l) return error ? <div className="error">{error}</div> : null;
+  const field = (k: keyof typeof f, label: string, type = 'number') => (
+    <label className="field"><span className="field-label">{label}</span><input type={type} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
+  );
+  return (
+    <form className="admin-limits" onSubmit={(e) => { e.preventDefault(); call({ voz: Number(f.voz), tela: Number(f.tela), gb: Number(f.gb), apoio: f.apoio }, 'Salvo. Vale na hora.'); }}>
+      <h2>Limite de chamada</h2>
+      <Meter label="Voz e tela neste mês (estimativa)" value={l.usadoGb} max={l.gb} text={`${l.usadoGb.toFixed(1)} de ${l.gb} GB`} />
+      <div className="field-row">
+        {field('voz', 'Voz por pessoa, minutos por dia')}
+        {field('tela', 'Transmitir tela, minutos por dia')}
+        {field('gb', 'Teto do mês, em GB')}
+      </div>
+      {field('apoio', 'Link para quem quer ajudar (opcional, começa com https://)', 'url')}
+      <p className="muted small">A Cloudflare dá 1.000 GB por mês e cobra o que passar. No teto, as chamadas param até o dia 1º. Com 90% do teto, só a tela para. Quem apoiou fica sem limite por dia: libere em Pessoas.</p>
+      {error && <div className="error">{error}</div>}
+      {msg && <div className="success">{msg}</div>}
+      <button className="btn primary small">Salvar limites</button>
+    </form>
+  );
+}
+
 function UsageTab({ rev, setError }: { rev: number; setError: (e: string) => void }) {
   const u = useAdmin<Usage>('admin.usage', rev, setError);
   if (!u) return <div className="muted">Carregando…</div>;
   return (
     <div className="admin-list">
       <Porta />
+      <Limites />
       <Meter label="Pedidos hoje" value={u.requests} max={u.requestLimit} text={`${u.requests.toLocaleString('pt-BR')} de ${u.requestLimit.toLocaleString('pt-BR')}`} />
       <Meter label="Espaço guardado" value={u.bytes} max={u.byteLimit} text={`${mb(u.bytes)} de ${(u.byteLimit / 1024 ** 3).toFixed(0)} GB`} />
       <div className="muted small">

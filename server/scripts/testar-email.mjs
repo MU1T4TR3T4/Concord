@@ -10,7 +10,8 @@ const caixa = () => {
   const log = readFileSync(process.env.LOG, 'utf8');
   return [...log.matchAll(/send_email binding called[\s\S]*?(?=\[wrangler|$)/g)].map((m) => {
     const arq = /Text:\s*(\S+\.txt)/i.exec(m[0])?.[1];
-    return m[0] + (arq ? readFileSync(arq, 'utf8') : '');
+    // Sem os caminhos: o nome sorteado da pasta pode ter 6 números seguidos e parecer um código.
+    return m[0].replace(/^(Text|HTML):.*$/gim, '') + (arq ? readFileSync(arq, 'utf8') : '');
   });
 };
 const codigo = async (n) => { for (let i = 0; i < 20 && caixa().length <= n; i++) await wait(150); return /(?:^|\D)(\d{6})(?:\D|$)/.exec(caixa().slice(n).at(-1)?.split('Subject').at(-1) ?? '')?.[1]; };

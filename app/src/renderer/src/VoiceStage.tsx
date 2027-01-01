@@ -6,6 +6,7 @@ import { SoundBoard, SoundUpload, voiceGroup } from './Sounds';
 import { openProfile } from './Profile';
 import { Badges } from './Badges';
 import { RoomGame } from './Games';
+import { UsoDaChamada } from './Limite';
 import { beginControl, canHostControl, endControl, grantControl, revokeControl, toggleGameMouse } from './remote';
 
 const isScreen = (t: string) => t.startsWith('screen');
@@ -26,6 +27,7 @@ export function VoiceActions({ s }: { s: State }) {
   return (
     <>
       {error && <div className="error small">{error}</div>}
+      <UsoDaChamada sharing={s.sharing} />
       <div className="voice-actions">
         {canShare && (s.sharing ? (
           <button className="act on" title="Parar de transmitir a tela" onClick={() => void stopShare()}>

@@ -90,15 +90,26 @@ const MAP_FICHAS: Record<string, Ficha> = { 'linha-de-fogo': fichaBalaCity as un
 const MAX_MAPS = 300;
 const MAX_MAPS_PER_USER = 10;
 const BUILTIN_GAMES = [
-  { id: 'linha-de-fogo', mapas: true, name: 'Bala City', about: 'Tiro em primeira pessoa, 5 contra 5. Quem está na sala joga a mesma partida.', url: '/games/linha-de-fogo/' },
-  { id: 'sinuca', name: 'Sinuca do Boteco', about: 'Sinuca em primeira pessoa num boteco, com ficha, cerveja e aposta. Dois jogam e o resto da sala assiste. No computador, com mouse; no celular, com botões na tela.', url: '/games/sinuca/' },
+  { id: 'linha-de-fogo', mapas: true, name: 'Bala City', about: 'Tiro em primeira pessoa, 5 contra 5. Quem está na sala joga a mesma partida.', url: '/games/linha-de-fogo/', cover: '/games/concord/capas/bala-city.jpg' },
+  { id: 'sinuca', name: 'Sinuca do Boteco', about: 'Sinuca em primeira pessoa num boteco, com ficha, cerveja e aposta. Dois jogam e o resto da sala assiste. No computador, com mouse; no celular, com botões na tela.', url: '/games/sinuca/', cover: '/games/concord/capas/sinuca.jpg' },
 ];
 const GAME_CHUNK_BYTES = 1_500_000; // cada pedaço cabe com folga no limite de 2 MB por linha do banco
 const MAX_GAME_BYTES = 60 * 1024 * 1024;
 const MAX_GAME_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_GAME_FILES = 600;
-const MAX_GAMES = 30;
+const MAX_GAMES = 200;
+/** Soma de todos os jogos guardados. A conta inclui 5 GB na Cloudflare: 4 GB deixa folga para conversas e fotos. */
+const MAX_ALL_GAMES_BYTES = 4 * 1024 ** 3;
 const MAX_GAMES_PER_USER = 8;
+// ---- uso de chamada: o que custa é mandar voz e, muito mais, tela. Números por pessoa por dia, o admin muda no painel.
+const CALL_LIMITS = { voz: 180, tela: 60, gb: 900, apoio: '' };
+type CallLimits = typeof CALL_LIMITS;
+/** De quanto em quanto tempo o servidor soma o uso de quem está em chamada. */
+const CALL_TICK_MS = 60_000;
+/** Dados que a Cloudflare entrega por minuto a cada pessoa que recebe (estimativa para cima). */
+const CALL_BYTES = { voz: 375_000, tela: 22_500_000 };
+/** Dia e mês de Brasília. */
+const brDay = (t = Date.now()) => new Date(t - 3 * 3_600_000).toISOString().slice(0, 10);
 // ---- servidores de jogo
 const ROOM_VIS = ['aberto', 'amigos', 'privado'];
 const MAX_ROOMS = 300;
@@ -322,7 +333,7 @@ export class Hub extends DurableObject<Env> {
       ['users', 'ban INTEGER NOT NULL DEFAULT 0'], ['users', 'suspended_until INTEGER NOT NULL DEFAULT 0'],
       ['users', 'no_upload INTEGER NOT NULL DEFAULT 0'],
       ['users', 'terms_version TEXT'], ['users', 'adult_at INTEGER'], ['users', 'recovery_hash TEXT'],
-      ['users', 'email TEXT'], ['users', 'email_key TEXT'],
+      ['users', 'email TEXT'], ['users', 'email_key TEXT'], ['users', 'apoio_ate INTEGER NOT NULL DEFAULT 0'],
       ['games', 'hidden INTEGER NOT NULL DEFAULT 0'], ['games', 'hide_reason TEXT'], ['games', 'reject_ver INTEGER NOT NULL DEFAULT 0'],
       ['games', 'reject_reason TEXT'], ['games', "stored TEXT NOT NULL DEFAULT 'hub'"],
       ['game_versions', 'strict INTEGER NOT NULL DEFAULT 0'], ['game_versions', 'report TEXT'],
@@ -345,6 +356,12 @@ export class Hub extends DurableObject<Env> {
         id TEXT PRIMARY KEY, game_id TEXT NOT NULL, ver INTEGER NOT NULL, name TEXT NOT NULL, owner_id TEXT NOT NULL,
         vis TEXT NOT NULL, code TEXT NOT NULL, max INTEGER NOT NULL, players TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS room_last (user_id TEXT PRIMARY KEY, room_id TEXT NOT NULL);
+      -- Quem jogou o quê em cada dia: cada pessoa conta uma vez por jogo por dia. Some depois de 8 dias; fica só o total.
+      CREATE TABLE IF NOT EXISTS game_plays (day TEXT NOT NULL, game_id TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (day, game_id, who));
+      CREATE TABLE IF NOT EXISTS game_totals (game_id TEXT PRIMARY KEY, n INTEGER NOT NULL);
+      -- Minutos de voz e de tela de cada pessoa no dia, e dados estimados de todos no mês.
+      CREATE TABLE IF NOT EXISTS call_use (day TEXT NOT NULL, user_id TEXT NOT NULL, voz REAL NOT NULL, tela REAL NOT NULL, PRIMARY KEY (day, user_id));
+      CREATE TABLE IF NOT EXISTS call_month (month TEXT PRIMARY KEY, bytes REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS hub_kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS blocks (blocker TEXT NOT NULL, blocked TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (blocker, blocked));
       CREATE TABLE IF NOT EXISTS reports (
@@ -400,6 +417,8 @@ export class Hub extends DurableObject<Env> {
     if (req.method === 'GET' && url.pathname === '/api/config') {
       return json({ email: mailOn(this.env), convite: this.inviteOn() });
     }
+    // Vitrine para quem ainda não tem conta: só jogos já liberados, e só para jogar sozinho.
+    if (req.method === 'GET' && url.pathname === '/api/vitrine') return json(this.showcase());
     // Prévia pública de um convite: quem recebe o link vê o nome do grupo antes de entrar.
     if (req.method === 'GET' && url.pathname.startsWith('/api/invite/')) {
       const code = decodeURIComponent(url.pathname.slice('/api/invite/'.length)).trim().toUpperCase();
@@ -439,6 +458,7 @@ export class Hub extends DurableObject<Env> {
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
       const body = await readJson(req);
       const ip = ipKey(req.headers.get('CF-Connecting-IP') ?? 'local');
+      if (url.pathname === '/api/vitrine/joguei') return json(this.visitorPlayed(String(body.gameId ?? ''), ip));
       if (url.pathname === '/api/register/confirm') return json(await this.confirmRegister(body, ip));
       if (url.pathname === '/api/register/resend') return json(await this.resendRegister(body, ip));
       if (url.pathname === '/api/recover/email') return json(await this.forgot(body, ip));
@@ -667,9 +687,156 @@ export class Hub extends DurableObject<Env> {
     const builtin = BUILTIN_GAMES.map((g) => ({
       ...g, ownerId: null, owner: 'Concord', builtin: true, size: 0, createdAt: 0, updatedAt: 0, visibility: 'public', pending: false,
       version: 1, latest: 1, testUrl: null, rejected: null, hidden: null, short: g.about, long: '', controls: '', minPlayers: 1,
-      maxPlayers: 10, mobile: true, credits: '', declared: true, cover: null, photos: [], video: null,
+      maxPlayers: 10, mobile: true, credits: '', declared: true, photos: [], video: null,
     }));
     return [...builtin, ...sent];
+  }
+
+  // ---- mais jogados
+
+  private countPlay(gameId: string, who: string): void {
+    const day = brDay();
+    if (this.one('SELECT 1 AS x FROM game_plays WHERE day = ? AND game_id = ? AND who = ?', day, gameId, who)) return;
+    this.sql.exec('INSERT INTO game_plays (day, game_id, who) VALUES (?,?,?)', day, gameId, who);
+    this.sql.exec('INSERT INTO game_totals (game_id, n) VALUES (?, 1) ON CONFLICT (game_id) DO UPDATE SET n = n + 1', gameId);
+    this.statsAt = 0;
+  }
+
+  private stats: Record<string, { semana: number; total: number; agora: number }> = {};
+  private statsAt = 0;
+  /** Por jogo: pessoas na semana (cada uma conta uma vez por dia), desde sempre, e jogando com os outros agora. */
+  private gameStats() {
+    if (Date.now() - this.statsAt < 10_000) return this.stats;
+    const out: typeof this.stats = {};
+    const at = (id: string) => (out[id] ??= { semana: 0, total: 0, agora: 0 });
+    for (const r of this.all('SELECT game_id, n FROM game_totals')) at(String(r.game_id)).total = Number(r.n);
+    for (const r of this.all('SELECT game_id, COUNT(*) AS n FROM game_plays WHERE day > ? GROUP BY game_id', brDay(Date.now() - 7 * 86_400_000))) at(String(r.game_id)).semana = Number(r.n);
+    for (const r of this.all("SELECT game_id, players FROM rooms WHERE players != '[]'")) at(String(r.game_id)).agora += this.roomPlayers(r).length;
+    for (const s of this.sockets()) if (s.att.gm) at(s.att.gm).agora++;
+    this.statsAt = Date.now();
+    return (this.stats = out);
+  }
+
+  /** O que aparece para quem não tem conta: os jogos públicos, sem nada que só o dono veja. */
+  private shown: { at: number; d: unknown } = { at: 0, d: null };
+  private showcase(): unknown {
+    if (Date.now() - this.shown.at > 10_000) this.shown = { at: Date.now(), d: this.buildShowcase() };
+    return this.shown.d;
+  }
+
+  private buildShowcase() {
+    const games = this.gamesList('').filter((g) => g.visibility === 'public' && !g.hidden)
+      .map((g) => ({ ...g, ownerId: null, testUrl: null, pending: false, latest: g.version, rejected: null, hidden: null }));
+    const all = this.gameStats();
+    return { games, stats: Object.fromEntries(games.filter((g) => all[g.id]).map((g) => [g.id, all[g.id]])) };
+  }
+
+  /** Visitante abriu um jogo: um endereço conta uma vez por dia em cada jogo. O endereço não fica junto do jogo. */
+  private visitorPlayed(gameId: string, ip: string) {
+    if (!this.gameVisible('', gameId)) throw new Fail('Jogo não encontrado');
+    if (!this.tooMany(`visita:${ip}:${gameId}`, 1, 86_400_000) && !this.tooMany(`visita:${ip}`, 40, 86_400_000)) this.countPlay(gameId, `v:${randomHex(8)}`);
+    return { ok: true };
+  }
+
+  // ---- limite de chamada
+
+  private callLimits(): CallLimits {
+    try {
+      return { ...CALL_LIMITS, ...(JSON.parse(String(this.one("SELECT v FROM hub_kv WHERE k = 'limites'")?.v ?? '{}')) as Partial<CallLimits>) };
+    } catch {
+      return CALL_LIMITS;
+    }
+  }
+
+  private callUse(uid: string) {
+    const r = this.one('SELECT voz, tela FROM call_use WHERE day = ? AND user_id = ?', brDay(), uid);
+    const apoio = Number(this.one('SELECT apoio_ate FROM users WHERE id = ?', uid)?.apoio_ate ?? 0);
+    return { voz: Number(r?.voz ?? 0), tela: Number(r?.tela ?? 0), apoioAte: apoio > Date.now() ? apoio : 0, livre: apoio > Date.now() || this.isAdmin(uid) };
+  }
+
+  private monthBytes(): number {
+    return Number(this.one('SELECT bytes FROM call_month WHERE month = ?', brDay().slice(0, 7))?.bytes ?? 0);
+  }
+
+  /** Por que esta pessoa não pode usar voz ou tela agora (ou null se pode). Vale também para aplicativo alterado. */
+  private callBlock(uid: string, kind: 'voz' | 'tela'): string | null {
+    const lim = this.callLimits();
+    const used = this.monthBytes() / 1e9;
+    // Perto do teto do mês a tela para primeiro: ela gasta umas 60 vezes mais que a voz.
+    if (used >= lim.gb) return 'As chamadas do Concord chegaram ao limite deste mês. Elas voltam no dia 1º.';
+    if (kind === 'tela' && used >= lim.gb * 0.9) return 'Transmitir a tela está pausado até o dia 1º, para a voz continuar funcionando.';
+    const u = this.callUse(uid);
+    if (u.livre || u[kind] < lim[kind]) return null;
+    const time = lim[kind] % 60 ? `${lim[kind]} minutos` : `${lim[kind] / 60} hora${lim[kind] === 60 ? '' : 's'}`;
+    return `Você usou ${time} de ${kind === 'voz' ? 'chamada' : 'tela'} hoje. Volta amanhã.`;
+  }
+
+  private async wakeAt(at: number): Promise<void> {
+    const cur = await this.ctx.storage.getAlarm();
+    if (cur === null || cur > at) await this.ctx.storage.setAlarm(at);
+  }
+
+  private lastTick = 0;
+  /** Soma um pedaço de uso para cada pessoa em chamada. Sozinho na sala não conta: não gasta nada. Devolve se há chamada. */
+  private tickCalls(): boolean {
+    const rooms = new Map<string, Map<string, boolean>>();
+    for (const { att } of this.sockets()) {
+      if (!att.vc) continue;
+      const r = rooms.get(att.vc) ?? rooms.set(att.vc, new Map()).get(att.vc)!;
+      r.set(att.uid, (r.get(att.uid) ?? false) || Boolean(att.ss) || att.tr.some((t) => t.startsWith('screen')));
+    }
+    const now = Date.now();
+    // Se o servidor dormiu entre uma soma e outra, a memória se perdeu: vale o intervalo normal.
+    const min = (this.lastTick ? Math.min(now - this.lastTick, 2 * CALL_TICK_MS) : CALL_TICK_MS) / 60_000;
+    if (!rooms.size) {
+      this.lastTick = 0;
+      return false;
+    }
+    this.lastTick = now;
+    const day = brDay();
+    let bytes = 0;
+    for (const r of rooms.values()) {
+      if (r.size < 2) continue;
+      for (const [uid, tela] of r) {
+        bytes += min * (r.size - 1) * (CALL_BYTES.voz + (tela ? CALL_BYTES.tela : 0));
+        this.sql.exec(`INSERT INTO call_use (day, user_id, voz, tela) VALUES (?,?,?,?)
+          ON CONFLICT (day, user_id) DO UPDATE SET voz = voz + excluded.voz, tela = tela + excluded.tela`, day, uid, min, tela ? min : 0);
+      }
+    }
+    if (bytes) this.sql.exec('INSERT INTO call_month (month, bytes) VALUES (?,?) ON CONFLICT (month) DO UPDATE SET bytes = bytes + excluded.bytes', day.slice(0, 7), bytes);
+    const lim = this.callLimits();
+    for (const r of rooms.values()) {
+      for (const [uid, tela] of r) {
+        const voz = this.callBlock(uid, 'voz');
+        if (voz) {
+          this.endCall(uid, voz);
+          continue;
+        }
+        const u = this.callUse(uid);
+        const stop = tela ? this.callBlock(uid, 'tela') : null;
+        if (stop) {
+          this.sendTo([uid], 'call.limit', { kind: 'tela', text: stop });
+          // O aplicativo para sozinho. Se continuar transmitindo, sai da chamada.
+          if (!u.livre && u.tela > lim.tela + 3) this.endCall(uid, stop);
+        } else if (!u.livre) {
+          for (const k of tela ? (['voz', 'tela'] as const) : (['voz'] as const)) {
+            const left = lim[k] - u[k];
+            if (left <= 10 && left + min > 10) this.sendTo([uid], 'notice', { text: `Faltam 10 minutos ${k === 'voz' ? 'da sua chamada' : 'da sua tela'} de hoje.` });
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  private endCall(uid: string, text: string): void {
+    for (const s of this.sockets()) {
+      if (s.att.uid !== uid || !s.att.vc) continue;
+      const vc = s.att.vc;
+      this.setAtt(s.ws, { ...s.att, vc: null, sid: null, tr: [], ss: null, ct: null, gm: null, gj: 0 });
+      this.broadcastVoice(vc);
+    }
+    this.sendTo([uid], 'call.limit', { kind: 'voz', text });
   }
 
   /** O jogo existe e esta pessoa pode jogá-lo (com a sala ou sozinha). */
@@ -696,6 +863,7 @@ export class Hub extends DurableObject<Env> {
         /* conexão caindo */
       }
     }
+    this.shown.at = 0;
     // Quem perdeu o acesso a um jogo que estava jogando sai da partida na hora.
     for (const r of this.all("SELECT * FROM rooms WHERE players != '[]'")) {
       for (const p of this.roomPlayers(r)) if (!this.gameVisible(p, String(r.game_id))) this.leaveRooms(p, 'Este jogo não está mais disponível para você', String(r.id));
@@ -746,9 +914,16 @@ export class Hub extends DurableObject<Env> {
   private async deleteGame(id: string): Promise<void> {
     this.sql.exec('DELETE FROM game_files WHERE game_id = ? OR game_id = ? OR game_id LIKE ?', id, this.mediaKey(id), `${id}~%`);
     this.sql.exec('DELETE FROM game_versions WHERE game_id = ?', id);
+    this.sql.exec('DELETE FROM game_plays WHERE game_id = ?', id);
+    this.sql.exec('DELETE FROM game_totals WHERE game_id = ?', id);
     this.sql.exec('DELETE FROM games WHERE id = ?', id);
     this.sql.exec('DELETE FROM hub_kv WHERE k = ?', `mig:${id}`);
     await this.gameStore(id).dropAll();
+  }
+
+  private checkGameSpace(): void {
+    const n = Number(this.one('SELECT COALESCE(SUM(size), 0) AS n FROM game_versions')!.n);
+    if (n + MAX_GAME_BYTES > MAX_ALL_GAMES_BYTES) throw new Fail('O espaço para jogos do Concord encheu. Avise o admin.');
   }
 
   private async mediaBytes(g: Row): Promise<number> {
@@ -766,12 +941,9 @@ export class Hub extends DurableObject<Env> {
 
   /** O que falta para o jogo poder ser público (ou null se está tudo certo). */
   private publicProblem(meta: GameMeta): string | null {
-    const photos = PHOTO_SLOTS.filter((p) => meta.media[p]).length;
     const missing = [
       !meta.media.cover && 'capa',
-      photos < 2 && `${2 - photos} foto(s)`,
       !meta.short?.trim() && 'descrição curta',
-      !meta.media.video && 'vídeo',
       !meta.declared && 'a declaração de que você pode usar tudo o que está no jogo',
     ].filter(Boolean);
     return missing.length ? `Para ficar público, falta: ${missing.join(', ')}.` : null;
@@ -808,6 +980,7 @@ export class Hub extends DurableObject<Env> {
       if (Number(this.one('SELECT COUNT(*) AS n FROM games WHERE owner_id = ?', uid)!.n) >= MAX_GAMES_PER_USER) {
         throw new Fail(`Cada pessoa pode ter até ${MAX_GAMES_PER_USER} jogos. Apague algum antes.`);
       }
+      this.checkGameSpace();
       const gid = crypto.randomUUID();
       const now = Date.now();
       this.sql.exec(
@@ -823,6 +996,7 @@ export class Hub extends DurableObject<Env> {
     if (step === 'media') return this.uploadGameMedia(req, url, g, mediaName ?? '');
     if (step === 'version') {
       if (!g.ready) throw new Fail('Termine o primeiro envio antes');
+      this.checkGameSpace();
       for (const r of this.all('SELECT v FROM game_versions WHERE game_id = ? AND ready = 0', id)) await this.dropVersion(id, Number(r.v));
       const v = Number(this.one('SELECT MAX(v) AS v FROM game_versions WHERE game_id = ?', id)?.v ?? g.ver) + 1;
       this.sql.exec('INSERT INTO game_versions (game_id, v, created_at, strict) VALUES (?,?,?,1)', id, v, Date.now());
@@ -1048,17 +1222,21 @@ export class Hub extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    if (await this.migrateSome()) return void (await this.ctx.storage.setAlarm(Date.now() + 1000));
+    const calls = this.tickCalls();
+    if (await this.migrateSome()) return void (await this.wakeAt(Date.now() + 1000));
+    if (calls) await this.wakeAt(Date.now() + CALL_TICK_MS);
     // Faxina: tentativas vencidas (guardam endereço de internet), cadastros não confirmados e códigos velhos.
     const now = Date.now();
     this.sql.exec('DELETE FROM attempts WHERE reset_at < ?', now);
     this.sql.exec('DELETE FROM pending_users WHERE expires < ?', now - 3_600_000);
     this.sql.exec('DELETE FROM email_codes WHERE expires < ?', now);
-    if (this.one('SELECT 1 AS x FROM attempts UNION ALL SELECT 1 FROM pending_users LIMIT 1')) await this.ctx.storage.setAlarm(now + 3_600_000);
+    this.sql.exec('DELETE FROM game_plays WHERE day < ?', brDay(now - 8 * 86_400_000));
+    this.sql.exec('DELETE FROM call_use WHERE day < ?', brDay(now - 86_400_000));
+    if (this.one('SELECT 1 AS x FROM attempts UNION ALL SELECT 1 FROM pending_users LIMIT 1')) await this.wakeAt(now + 3_600_000);
   }
 
   private async planCleanup(): Promise<void> {
-    if ((await this.ctx.storage.getAlarm()) === null) await this.ctx.storage.setAlarm(Date.now() + 3_600_000);
+    await this.wakeAt(Date.now() + 3_600_000);
   }
 
   // ---------------------------------------------------------------- mapas da comunidade
@@ -1367,6 +1545,7 @@ export class Hub extends DurableObject<Env> {
     const others = this.roomsOf(uid).filter((id) => id !== r.id);
     this.sql.exec('INSERT OR REPLACE INTO room_last (user_id, room_id) VALUES (?,?)', uid, r.id);
     for (const id of others) this.leaveRooms(uid, 'Você entrou em outro servidor', id);
+    this.countPlay(String(r.game_id), uid);
     // Enquanto a sala respondia, a conta pode ter sido suspensa ou a sessão encerrada.
     if (this.accountBlock(uid) || (att.th && !this.one('SELECT 1 AS x FROM sessions WHERE token_hash = ?', att.th))) {
       this.leaveRooms(uid, 'Sessão encerrada');
@@ -1725,6 +1904,8 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM room_last WHERE user_id = ?', uid);
+    this.sql.exec('DELETE FROM call_use WHERE user_id = ?', uid);
+    this.sql.exec('DELETE FROM game_plays WHERE who = ?', uid);
     const mailbox = this.one('SELECT email_key FROM users WHERE id = ?', uid)?.email_key;
     if (mailbox) for (const t of ['conta', 'senha']) this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', `mail:h:${t}:${mailbox}`, `mail:d:${t}:${mailbox}`);
     const username = this.one('SELECT username FROM users WHERE id = ?', uid)?.username;
@@ -2299,6 +2480,9 @@ export class Hub extends DurableObject<Env> {
         const ch = this.channel(d.channelId);
         if (ch.type !== 'voice') throw new Fail('Essa sala não é de voz');
         this.memberGroup(uid, ch.group_id);
+        const full = this.callBlock(uid, 'voz');
+        if (full) throw new Fail(full);
+        this.ctx.waitUntil(this.wakeAt(Date.now() + CALL_TICK_MS));
         const prev = att.vc;
         this.setAtt(ws, { ...att, vc: String(ch.id), sid: null, tr: [], ss: null, ct: null, gm: null, gj: 0 });
         if (prev && prev !== ch.id) this.broadcastVoice(prev);
@@ -2314,6 +2498,39 @@ export class Hub extends DurableObject<Env> {
           this.sendTo(others, 'sound.played', { soundId: entrySound, userId: uid, channelId: String(ch.id) });
         }
         return { sfu: Boolean(this.env.SFU_APP_ID && this.env.SFU_APP_SECRET), entrySound };
+      }
+      case 'call.use': {
+        const { voz, tela, apoio } = this.callLimits();
+        return { ...this.callUse(uid), limites: { voz, tela }, apoio };
+      }
+      case 'admin.limites': {
+        this.requireAdmin(uid);
+        if (d.voz !== undefined) {
+          const n = (v: unknown, name: string, min: number, max: number) => {
+            const x = Number(v);
+            if (!Number.isInteger(x) || x < min || x > max) throw new Fail(`${name}: de ${min} a ${max}`);
+            return x;
+          };
+          const apoio = String(d.apoio ?? '').trim();
+          if (apoio && (apoio.length > 300 || !/^https:\/\/[^\s"'<>]+$/.test(apoio))) throw new Fail('O link de apoio precisa começar com https://');
+          const next: CallLimits = { voz: n(d.voz, 'Minutos de voz', 10, 1440), tela: n(d.tela, 'Minutos de tela', 0, 1440), gb: n(d.gb, 'Teto do mês em GB', 1, 100_000), apoio };
+          this.sql.exec("INSERT OR REPLACE INTO hub_kv (k, v) VALUES ('limites', ?)", JSON.stringify(next));
+          this.logAdmin(uid, 'mudou os limites de chamada', '', `voz ${next.voz} min, tela ${next.tela} min, teto ${next.gb} GB`);
+        }
+        return { ...this.callLimits(), usadoGb: this.monthBytes() / 1e9 };
+      }
+      case 'admin.user.apoio': {
+        this.requireAdmin(uid);
+        const target = String(d.userId ?? '');
+        const u = this.one('SELECT apoio_ate FROM users WHERE id = ?', target);
+        if (!u) throw new Fail('Usuário não encontrado');
+        const days = Number(d.days);
+        if (!Number.isInteger(days) || days < 0 || days > 366) throw new Fail('De 0 a 366 dias');
+        const until = days ? Math.max(Date.now(), Number(u.apoio_ate)) + days * 86_400_000 : 0;
+        this.sql.exec('UPDATE users SET apoio_ate = ? WHERE id = ?', until, target);
+        this.logAdmin(uid, days ? `liberou chamada sem limite por ${days} dia(s)` : 'tirou a chamada sem limite', target);
+        this.sendTo([target], 'notice', { text: days ? `Valeu pelo apoio! Chamada e tela sem limite por dia até ${brDay(until).split('-').reverse().join('/')}.` : 'Sua chamada voltou ao limite normal.' });
+        return { apoioAte: until };
       }
       case 'voice.leave': {
         if (!att.vc) return null;
@@ -2438,8 +2655,19 @@ export class Hub extends DurableObject<Env> {
         const other = this.sockets(ws).find((s) => s.att.vc === att.vc && s.att.gm && s.att.gm !== gameId && s.att.uid !== uid);
         if (other) throw new Fail('Já tem outro jogo ativo nesta sala. Entre nele ou espere acabar.');
         if (att.gm !== gameId) this.setAtt(ws, { ...att, gm: gameId, gj: Date.now() });
+        this.countPlay(gameId, uid);
         this.broadcastVoice(att.vc);
         return null;
+      }
+      case 'game.solo': {
+        // Jogar sozinho não passa pelo servidor: o aplicativo só avisa, para a conta dos mais jogados.
+        const gameId = String(d.gameId ?? '');
+        if (this.gameVisible(uid, gameId)) this.countPlay(gameId, uid);
+        return null;
+      }
+      case 'games.stats': {
+        const all = this.gameStats();
+        return Object.fromEntries(Object.entries(all).filter(([id]) => this.gameVisible(uid, id)));
       }
       case 'game.quit': {
         if (!att.gm) return null;
@@ -2915,7 +3143,7 @@ export class Hub extends DurableObject<Env> {
         // O que a pessoa publicou e o que está ligado a isso. Conversa privada não aparece aqui.
         this.requireAdmin(uid);
         const target = String(d.userId ?? '');
-        const u = this.one('SELECT id, username, display_name, created_at, ban, suspended_until, no_upload FROM users WHERE id = ?', target);
+        const u = this.one('SELECT id, username, display_name, created_at, ban, suspended_until, no_upload, apoio_ate FROM users WHERE id = ?', target);
         if (!u) throw new Fail('Usuário não encontrado');
         const games = this.all('SELECT g.*, u.display_name FROM games g LEFT JOIN users u ON u.id = g.owner_id WHERE g.owner_id = ? AND g.ready = 1', target)
           .map((g) => ({
@@ -2927,7 +3155,7 @@ export class Hub extends DurableObject<Env> {
         return {
           id: u.id, username: u.username, displayName: u.display_name, createdAt: u.created_at, banned: Boolean(u.ban),
           suspendedUntil: Number(u.suspended_until) > Date.now() ? u.suspended_until : 0, noUpload: Boolean(u.no_upload),
-          admin: u.username === this.adminUser(), games,
+          apoioAte: Number(u.apoio_ate) > Date.now() ? Number(u.apoio_ate) : 0, admin: u.username === this.adminUser(), games,
           reportsAgainst: this.reportRows(this.all(
             `SELECT * FROM reports WHERE (kind = 'user' AND target = ?) OR (kind = 'message' AND json_extract(snapshot, '$.authorId') = ?)
              OR (kind IN ('game', 'appeal') AND target IN (${gameIds.map(() => '?').join(',') || "''"}))
@@ -3045,8 +3273,14 @@ export class Hub extends DurableObject<Env> {
 
     const body = (d.body ?? {}) as Record<string, unknown>;
 
+    const noScreen = () => {
+      const stop = this.callBlock(att.uid, 'tela');
+      if (stop) throw new Fail(stop);
+    };
+
     // ---- tela capturada pelo app Android (sessão própria)
     if (action === 'screen-session') {
+      noScreen();
       const data = await call('POST', '/sessions/new');
       const ss = String(data.sessionId);
       const cur = ws.deserializeAttachment() as Att | null;
@@ -3085,6 +3319,7 @@ export class Hub extends DurableObject<Env> {
       for (const t of tracks) {
         // Só os dois valores que a API conhece: outro valor passaria por aqui sem a conferência da sala.
         if (t?.location !== 'local' && t?.location !== 'remote') throw new Fail('Faixa inválida');
+        if (t.location === 'local' && String(t.trackName) !== 'mic') noScreen();
         if (t.location === 'remote' && !allowed.has(String(t.sessionId))) throw new Fail('Faixa fora da sua sala');
       }
       const sid = att.sid;

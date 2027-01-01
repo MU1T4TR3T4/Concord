@@ -17,6 +17,8 @@ import { ProfileModal, openProfile } from './Profile';
 import { Badges } from './Badges';
 import { GamePlayer, GamesView } from './Games';
 import { AdminView } from './Admin';
+import { Visita } from './Visita';
+import { LimiteModal } from './Limite';
 import { ReportModal, WarningsModal } from './Safety';
 import { CodeField, EmailGate } from './Email';
 import { AceiteCheck, TERMS_VERSION, TermsGate } from './Legal';
@@ -25,6 +27,7 @@ export function App() {
   const s = useStore();
   const [form, setForm] = useState<FormSpec | null>(null);
   const [settings, setSettings] = useState(false);
+  const [auth, setAuth] = useState<'login' | 'register' | null>(null);
 
   // Atualização automática: só existe no app de computador.
   useEffect(() => {
@@ -54,7 +57,12 @@ export function App() {
   }, []);
 
   const gate = s.updatePrompt !== null && <UpdateGate s={s} />;
-  if (s.status === 'signed-out') return <><AuthScreen />{gate}</>;
+  // No site, quem não tem conta vê os jogos primeiro. Nos aplicativos e em um convite, vai direto para a entrada.
+  const site = !window.concord && !window.ConcordNative;
+  if (s.status === 'signed-out') {
+    if (site && !auth && !s.pendingInvite && !s.authError) return <><Visita onAuth={setAuth} />{gate}</>;
+    return <><AuthScreen key={auth ?? ''} start={auth ?? 'login'} onBack={site ? () => { clearInvite(); patch({ authError: null }); setAuth(null); } : undefined} />{gate}</>;
+  }
   if (!s.me) return <><div className="splash">Conectando ao Concord…</div>{gate}</>;
 
   const group = s.view.kind === 'group' ? s.groups.find((g) => g.id === (s.view as { groupId: string }).groupId) : undefined;
@@ -86,6 +94,7 @@ export function App() {
       {s.profileUserId && <ProfileModal key={s.profileUserId} s={s} userId={s.profileUserId} />}
       {s.pendingInvite && s.status === 'ready' && <InviteModal code={s.pendingInvite} s={s} />}
       <WarningsModal s={s} />
+      <LimiteModal s={s} />
       <TermsGate s={s} />
       <EmailGate s={s} />
       {gate}
@@ -143,9 +152,9 @@ function UpdateGate({ s }: { s: State }) {
 
 // ------------------------------------------------------------------ entrada
 
-function AuthScreen() {
+function AuthScreen({ start, onBack }: { start: 'login' | 'register'; onBack?: () => void }) {
   const st = useStore();
-  const [mode, setMode] = useState<'login' | 'register' | 'confirm' | 'forgot' | 'reset' | 'recover'>('login');
+  const [mode, setMode] = useState<'login' | 'register' | 'confirm' | 'forgot' | 'reset' | 'recover'>(start);
   const [config, setConfig] = useState({ email: false, convite: true });
   const [email, setEmail] = useState('');
   const [mailCode, setMailCode] = useState('');
@@ -203,7 +212,7 @@ function AuthScreen() {
         <img className="logo-img" src="./icon-192.png" alt="" />
         <div className="logo center">Concord</div>
         <p className="muted">{{
-          login: 'Entre para falar com seus amigos.', register: 'Crie sua conta em segundos.', recover: 'Troque a senha com o seu código de recuperação.',
+          login: 'Entre para jogar e falar com seus amigos.', register: 'Crie sua conta em segundos.', recover: 'Troque a senha com o seu código de recuperação.',
           confirm: `Mandamos um código para ${pending.email}. Ele vale por 15 minutos. Veja também a caixa de spam.`,
           forgot: 'Escreva o e-mail da sua conta. Vamos mandar um código para trocar a senha.',
           reset: `Se ${email} tiver uma conta, o código chega em instantes. Veja também a caixa de spam.`,
@@ -265,6 +274,7 @@ function AuthScreen() {
         </button>
         {mode === 'login' && <button type="button" className="link" onClick={() => go(config.email ? 'forgot' : 'recover')}>Esqueci a senha</button>}
         {(mode === 'forgot' || mode === 'reset') && <button type="button" className="link" onClick={() => go('recover')}>Tenho um código de recuperação</button>}
+        {onBack && <button type="button" className="link" onClick={onBack}>Ver os jogos sem conta</button>}
       </form>
     </div>
   );

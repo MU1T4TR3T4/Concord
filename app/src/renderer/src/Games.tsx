@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  MAX_GAME_BYTES, MAX_GAME_FILE_BYTES, MAX_GAME_FILES, MAX_GAME_IMAGE_BYTES, MAX_GAME_VIDEO_BYTES, MAX_GAME_VIDEO_SECONDS, SERVER_URL,
+  MAX_GAME_VIDEO_BYTES, MAX_GAME_VIDEO_SECONDS, SERVER_URL,
   appealGame, approveGame, deleteGame, getMap, listMaps, patch, request, gameHooks, gameLink, gameUrl, hideGame, playGame, quitGame, rejectGame, removeBoneco,
-  removeGameMedia, sendNow, setGameMeta, setGameVisibility, setView, unhideGame, unpublishGame, uploadBoneco, uploadGame, uploadGameMedia,
-  type Boneco, type Game, type GameVisibility, type State, type User,
+  removeGameMedia, sendNow, setGameMeta, setGameVisibility, setView, unhideGame, unpublishGame, uploadBoneco, uploadGameMedia,
+  type Boneco, type Game, type GameStats, type GameVisibility, type State, type User,
 } from './store';
 import { Back, Icon } from './ui';
+import { GameFeed } from './Feed';
+import { GameUpload } from './Envio';
+import { shrinkImage } from './preparo';
 import { ReportModal } from './Safety';
 import { QuickPlay, RoomPanel, ServersSection } from './Rooms';
 import { leaveRoom, roomHooks, roomSend, type RoomPlayer } from './partida';
@@ -361,9 +364,6 @@ export function RoomGame({ s, channelId, inRoom }: { s: State; channelId: string
 
 const VISIBILITY_LABEL: Record<GameVisibility, string> = { private: 'Só você', friends: 'Amigos', public: 'Público' };
 
-/** Sem acento e em minúsculas, para a busca achar "acao" em "Ação". */
-const plain = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-
 function visibilityTag(g: Game, mine: boolean): string | null {
   if (g.builtin || !g.visibility) return null;
   if (g.hidden) return 'Tirado do ar';
@@ -376,11 +376,19 @@ export function GamesView({ s }: { s: State }) {
   const [error, setError] = useState('');
   const [upload, setUpload] = useState(false);
   const [character, setCharacter] = useState(false);
-  const [query, setQuery] = useState('');
-  const [onlyMine, setOnlyMine] = useState(false);
+  const [stats, setStats] = useState<GameStats>({});
   const room = s.myVoice ? s.groups.flatMap((g) => g.channels).find((c) => c.id === s.myVoice!.channelId) : undefined;
   const active = room ? roomGame(s, room.id) : null;
   const openId = s.view.kind === 'games' ? s.view.gameId : undefined;
+
+  const hidden = Boolean(openId || s.play);
+  useEffect(() => {
+    if (hidden) return;
+    const load = () => { if (document.visibilityState === 'visible') request<GameStats>('games.stats').then(setStats).catch(() => undefined); };
+    load();
+    const t = window.setInterval(load, 30_000);
+    return () => window.clearInterval(t);
+  }, [hidden]);
 
   if (openId) return <GamePage s={s} gameId={openId} />;
 
@@ -388,10 +396,6 @@ export function GamesView({ s }: { s: State }) {
     setError('');
     playGame(g.id, solo).catch((e: Error) => setError(e.message));
   };
-  const q = plain(query.trim());
-  const list = s.games.filter((g) => (!onlyMine || g.ownerId === s.me?.id) && (!q || plain(`${g.name} ${g.short ?? g.about} ${g.owner}`).includes(q)));
-  const mineCount = s.games.filter((g) => g.ownerId === s.me?.id).length;
-
   return (
     <>
       <header className="topbar">
@@ -405,6 +409,28 @@ export function GamesView({ s }: { s: State }) {
             : <>Toque em <strong>Jogar agora</strong> para cair em uma partida com outras pessoas. Para jogar só com o seu grupo, entre em uma sala de voz.</>}
         </p>
         {error && <div className="error">{error}</div>}
+        <GameFeed games={s.games} stats={stats} myId={s.me?.id} onOpen={(g) => setView({ kind: 'games', gameId: g.id })}
+          empty={<> <button className="link inline" onClick={() => setUpload(true)}>Enviar o primeiro</button></>}
+          tag={(g) => {
+            const t = visibilityTag(g, g.ownerId === s.me?.id);
+            return t ? <span className={`game-tag ${g.visibility}${g.pending ? ' pending' : ''}`}>{t}</span> : null;
+          }}
+          note={(g) => active?.game.id === g.id && <div className="game-live">Rolando na sua sala: {active.players.map((p) => p.name).join(', ')}</div>}
+          actions={(g) => {
+            const here = active?.game.id === g.id;
+            const many = (g.maxPlayers ?? 1) > 1;
+            return (
+              <>
+                {many
+                  ? <QuickPlay game={g} className="btn primary small" onError={setError} />
+                  : <button className="btn primary small" onClick={() => start(g, true)}><Icon name="play" size={14} /> Jogar</button>}
+                {room && many && (!active || here) && (
+                  <button className="btn ghost small" onClick={() => start(g, false)}>{here ? 'Entrar na partida' : 'Jogar com a sala'}</button>
+                )}
+                <button className="btn ghost small" onClick={() => setView({ kind: 'games', gameId: g.id })}>Ver página</button>
+              </>
+            );
+          }} />
         <section className="my-character">
           <div className="my-character-icon"><Icon name="user" size={24} /></div>
           <div className="grow">
@@ -417,50 +443,6 @@ export function GamesView({ s }: { s: State }) {
           </div>
           <button className="btn primary small" onClick={() => setCharacter(true)}>{s.me?.boneco ? 'Trocar' : 'Enviar boneco'}</button>
         </section>
-        <div className="game-search">
-          <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar jogo pelo nome, descrição ou autor" />
-          <div className="game-filters">
-            <button className={`chip${!onlyMine ? ' on' : ''}`} onClick={() => setOnlyMine(false)}>Todos ({s.games.length})</button>
-            <button className={`chip${onlyMine ? ' on' : ''}`} onClick={() => setOnlyMine(true)}>Meus jogos ({mineCount})</button>
-          </div>
-        </div>
-        {list.length === 0 && <div className="empty-hint">{q ? 'Nenhum jogo com essa busca.' : onlyMine ? 'Você ainda não enviou jogos.' : 'Nenhum jogo ainda.'}</div>}
-        <div className="game-grid">
-          {list.map((g) => {
-            const here = active?.game.id === g.id;
-            const busy = Boolean(active && !here);
-            const mine = g.ownerId === s.me?.id;
-            const tag = visibilityTag(g, mine);
-            const open = () => setView({ kind: 'games', gameId: g.id });
-            return (
-              <div className="game-card" key={g.id}>
-                <button className="game-art" onClick={open} title={`Abrir a página de ${g.name}`}>
-                  {g.cover ? <img src={SERVER_URL + g.cover} alt="" loading="lazy" /> : <Icon name="game" size={34} />}
-                  {tag && <span className={`game-tag ${g.visibility}${g.pending ? ' pending' : ''}`}>{tag}</span>}
-                </button>
-                <button className="game-title" onClick={open}><h2 className="ellipsis">{g.name}</h2></button>
-                <div className="muted game-about">
-                  {g.short || g.about || `Enviado por ${g.owner}`}
-                </div>
-                <div className="game-facts muted">
-                  <span>{g.builtin ? 'Concord' : g.owner}</span>
-                  {g.mobile && <span>· celular</span>}
-                  {(g.maxPlayers ?? 1) > 1 && <span>· até {g.maxPlayers} jogadores</span>}
-                </div>
-                {here && <div className="game-live">Rolando na sua sala: {active!.players.map((p) => p.name).join(', ')}</div>}
-                <div className="game-actions">
-                  {(g.maxPlayers ?? 1) > 1
-                    ? <QuickPlay game={g} className="btn primary small" onError={setError} />
-                    : <button className="btn primary small" onClick={() => start(g, true)}><Icon name="play" size={14} /> Jogar</button>}
-                  {room && !busy && (g.maxPlayers ?? 1) > 1 && (
-                    <button className="btn ghost small" onClick={() => start(g, false)}>{here ? 'Entrar na partida' : 'Jogar com a sala'}</button>
-                  )}
-                  <button className="btn ghost small" onClick={open}>Ver página</button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
         <details className="game-help">
           <summary>Como fazer um jogo funcionar em grupo</summary>
           <p>
@@ -654,7 +636,7 @@ function OwnerPanel({ game, run, onEdit, onVersion, onDelete }: {
         </select>
       </label>
       <div className="muted small">{status}</div>
-      <div className="muted small">Para ficar público, a página precisa de capa, 2 fotos, descrição curta, vídeo e a declaração de direitos.</div>
+      <div className="muted small">Para ficar público, a página precisa de capa, uma frase sobre o jogo e a declaração de direitos. Fotos e vídeo ajudam a chamar gente.</div>
       <div className="game-actions">
         <button className="btn primary small" onClick={onEdit}><Icon name="edit" size={14} /> Editar página</button>
         <button className="btn ghost small" onClick={onVersion}><Icon name="upload" size={14} /> Enviar versão nova</button>
@@ -692,32 +674,6 @@ function AdminPanel({ game, run, onDelete }: { game: Game; run: (p: Promise<unkn
 }
 
 // ------------------------------------------------------------------ editar a página do jogo
-
-/** Reduz a imagem no próprio aparelho. Com `crop`, corta no formato exato (capa 16:9). */
-async function shrinkImage(file: File, w: number, h: number, crop: boolean): Promise<Blob> {
-  if (!/^image\/(jpeg|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.type)) throw new Error('Escolha uma imagem (.jpg, .png ou .webp)');
-  const bmp = await createImageBitmap(file).catch(() => {
-    throw new Error('Não consegui abrir essa imagem. Tente .jpg ou .png.');
-  });
-  let sx = 0, sy = 0, sw = bmp.width, sh = bmp.height, tw = w, th = h;
-  if (crop) {
-    if (sw / sh > w / h) { sw = sh * (w / h); sx = (bmp.width - sw) / 2; } else { sh = sw / (w / h); sy = (bmp.height - sh) / 2; }
-  } else {
-    const k = Math.min(1, w / sw, h / sh);
-    tw = Math.round(sw * k);
-    th = Math.round(sh * k);
-  }
-  const c = document.createElement('canvas');
-  c.width = tw;
-  c.height = th;
-  c.getContext('2d')!.drawImage(bmp, sx, sy, sw, sh, 0, 0, tw, th);
-  for (const q of [0.86, 0.75, 0.6, 0.45]) {
-    const webp = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/webp', q));
-    const out = webp?.type === 'image/webp' ? webp : await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', q));
-    if (out && out.size <= MAX_GAME_IMAGE_BYTES) return out;
-  }
-  throw new Error('A imagem ficou grande demais. Tente outra.');
-}
 
 function videoSeconds(file: Blob): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -803,7 +759,7 @@ function GameEdit({ game, onClose }: { game: Game; onClose: () => void }) {
         </div>
 
         <div className="field">
-          <span className="field-label">Fotos ({photos.length} de 5, mínimo 2 para ficar público)</span>
+          <span className="field-label">Fotos ({photos.length} de 5)</span>
           <div className="media-row wrap">
             {photos.map((p) => (
               <div className="media-thumb" key={p}>
@@ -944,141 +900,6 @@ function Character({ s, onClose }: { s: State; onClose: () => void }) {
       )}
       <iframe ref={frame} title="Meu personagem" src={`${SERVER_URL}/games/${SHOOTER}/assets/bonecos/provador.html`}
         sandbox="allow-scripts" referrerPolicy="no-referrer" />
-    </div>
-  );
-}
-
-// ------------------------------------------------------------------ envio
-
-interface Entry {
-  path: string;
-  data: Blob;
-}
-
-/** Abre um .zip no próprio aparelho (sem bibliotecas): lê o índice e descompacta cada arquivo. */
-async function unzip(file: Blob): Promise<Entry[]> {
-  const buf = await file.arrayBuffer();
-  const v = new DataView(buf);
-  let end = -1;
-  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 66_000); i--) {
-    if (v.getUint32(i, true) === 0x06054b50) {
-      end = i;
-      break;
-    }
-  }
-  if (end < 0) throw new Error('Esse arquivo não é um .zip válido');
-  const count = v.getUint16(end + 10, true);
-  let at = v.getUint32(end + 16, true);
-  if (count === 0xffff || at === 0xffffffff) throw new Error('Zip grande demais para enviar');
-  const utf8 = new TextDecoder();
-  const out: Entry[] = [];
-  for (let n = 0; n < count; n++) {
-    if (v.getUint32(at, true) !== 0x02014b50) throw new Error('Zip corrompido');
-    const method = v.getUint16(at + 10, true);
-    const packed = v.getUint32(at + 20, true);
-    const nameLen = v.getUint16(at + 28, true);
-    const local = v.getUint32(at + 42, true);
-    const path = utf8.decode(new Uint8Array(buf, at + 46, nameLen)).replace(/\\/g, '/');
-    at += 46 + nameLen + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
-    if (path.endsWith('/') || path.startsWith('__MACOSX/') || path.split('/').pop()!.startsWith('.')) continue;
-    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
-    const raw = new Blob([new Uint8Array(buf, start, packed)]);
-    if (method === 0) out.push({ path, data: raw });
-    else if (method === 8) out.push({ path, data: await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob() });
-    else throw new Error(`Compactação não aceita em ${path}. Gere o zip no modo normal.`);
-  }
-  return out;
-}
-
-/** Tira a pasta de fora quando o zip inteiro está dentro de uma só, e acha a página inicial. */
-function arrange(entries: Entry[]): { files: Entry[]; entry: string } {
-  let files = entries;
-  const top = files[0]?.path.split('/')[0];
-  if (top && files.every((f) => f.path.startsWith(top + '/'))) files = files.map((f) => ({ ...f, path: f.path.slice(top.length + 1) }));
-  const pages = files.filter((f) => /\.html?$/i.test(f.path)).sort((a, b) => a.path.split('/').length - b.path.split('/').length);
-  const entry = (files.find((f) => /^index\.html?$/i.test(f.path)) ?? pages[0])?.path;
-  if (!entry) throw new Error('Não achei a página do jogo (index.html) nesse envio');
-  if (files.length > MAX_GAME_FILES) throw new Error(`Arquivos demais (máximo ${MAX_GAME_FILES})`);
-  const big = files.find((f) => f.data.size > MAX_GAME_FILE_BYTES);
-  if (big) throw new Error(`${big.path} passa de 25 MB`);
-  if (files.reduce((n, f) => n + f.data.size, 0) > MAX_GAME_BYTES) throw new Error('O jogo passa de 60 MB');
-  const bad = files.find((f) => !/^[A-Za-z0-9_\-. ()+@]+(\/[A-Za-z0-9_\-. ()+@]+)*$/.test(f.path));
-  if (bad) throw new Error(`Renomeie "${bad.path}": use só letras sem acento, números, espaço, ponto, hífen e sublinhado`);
-  return { files, entry };
-}
-
-/** Envia um jogo novo ou, com `game`, uma versão nova dele (mesmo id e mesmo link). */
-function GameUpload({ onClose, game }: { onClose: () => void; game?: Game }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [name, setName] = useState(game?.name ?? '');
-  const [ready, setReady] = useState<{ files: Entry[]; entry: string } | null>(null);
-  const [error, setError] = useState('');
-  const [progress, setProgress] = useState<number | null>(null);
-
-  async function pick(list: FileList | null) {
-    const file = list?.[0];
-    if (!file) return;
-    setError('');
-    setReady(null);
-    try {
-      const zip = /\.zip$/i.test(file.name);
-      if (!zip && !/\.html?$/i.test(file.name)) throw new Error('Escolha um .zip ou uma página .html');
-      setReady(arrange(zip ? await unzip(file) : [{ path: 'index.html', data: file }]));
-      if (!name && !game) setName(file.name.replace(/\.(zip|html?)$/i, '').replace(/[-_]+/g, ' ').slice(0, 40));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }
-
-  async function send() {
-    if (!ready) return;
-    setError('');
-    setProgress(0);
-    try {
-      const id = await uploadGame(name.trim(), ready.entry, ready.files, (sent, total) => setProgress(total ? sent / total : 1), game?.id);
-      onClose();
-      // Jogo novo: abre a página dele para a pessoa preencher capa, fotos e vídeo.
-      if (!game) setView({ kind: 'games', gameId: id });
-    } catch (e) {
-      setError((e as Error).message);
-      setProgress(null);
-    }
-  }
-
-  const size = ready?.files.reduce((n, f) => n + f.data.size, 0) ?? 0;
-  return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && progress === null && onClose()}>
-      <div className="modal big">
-        <h2>{game ? `Versão nova de "${game.name}"` : 'Enviar jogo'}</h2>
-        <p className="muted">
-          Um <code>.zip</code> com a página <code>index.html</code> e os arquivos do jogo (até 60 MB, contando capa, fotos e vídeo), ou só uma página <code>.html</code>.
-          {game
-            ? game.visibility === 'public'
-              ? ' O link continua o mesmo. Você e seus amigos testam a versão nova na hora; para todo mundo, ela vale depois que o admin liberar.'
-              : ' O link continua o mesmo e a versão nova vale na hora para quem já vê o jogo.'
-            : ' O jogo nasce privado: só você vê. Depois você preenche a página e escolhe quem pode ver.'}
-        </p>
-        <input ref={input} type="file" accept=".zip,.html,.htm" hidden onChange={(e) => { void pick(e.target.files); e.target.value = ''; }} />
-        <div className="drop" onClick={() => progress === null && input.current?.click()}
-          onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (progress === null) void pick(e.dataTransfer.files); }}>
-          <Icon name="upload" size={22} />
-          <span>{ready ? `${ready.files.length} arquivo(s), ${(size / 1e6).toFixed(1)} MB · página inicial: ${ready.entry}` : 'Clique para escolher o arquivo, ou arraste para cá.'}</span>
-        </div>
-        {!game && (
-          <label className="field">
-            <span className="field-label">Nome do jogo</span>
-            <input value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Corrida maluca" />
-          </label>
-        )}
-        {progress !== null && <div className="meter"><div className="meter-bar open" style={{ width: `${Math.round(progress * 100)}%` }} /></div>}
-        {error && <div className="error">{error}</div>}
-        <div className="modal-actions">
-          <button className="btn ghost" disabled={progress !== null} onClick={onClose}>Cancelar</button>
-          <button className="btn primary" disabled={!ready || !name.trim() || progress !== null} onClick={() => void send()}>
-            {progress !== null ? `Enviando ${Math.round(progress * 100)}%` : 'Enviar'}
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

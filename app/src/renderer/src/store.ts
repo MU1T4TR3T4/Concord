@@ -250,6 +250,8 @@ export interface State {
   profileUserId: string | null;
   /** Aviso passageiro no topo (ex.: "você foi removido do grupo"). */
   notice: string | null;
+  /** A chamada ou a tela parou porque o limite acabou (aviso aberto na tela). */
+  limite: { kind: 'voz' | 'tela'; text: string } | null;
   /** Versão nova encontrada: enquanto preenchido, um aviso grande cobre a tela até a pessoa atualizar. */
   updatePrompt: string | null;
   /** Controle remoto em curso neste aparelho: cedi minha tela ('host') ou estou controlando a de alguém. */
@@ -356,6 +358,7 @@ export const voiceHooks = {
   flags: (): void => undefined,
   settings: (_changed: (keyof Settings)[]): void => undefined,
   playSound: (_soundId: string, _userId: string): void => undefined,
+  stopShare: (): void => undefined,
 };
 
 const VOLUMES_KEY = 'concord.volumes';
@@ -396,6 +399,7 @@ const initial: State = {
   warnings: [],
   adminAlerts: 0,
   mapTest: null,
+  limite: null,
   authError: null,
   sounds: [],
   games: [],
@@ -678,6 +682,10 @@ function handleEvent(ev: string, d: any): void {
       // O e-mail da conta foi cadastrado ou trocado em outro aparelho.
       set({ email: d.email, notice: `O e-mail da sua conta agora é ${d.email}. Se não foi você, troque a senha e o e-mail em Configurações → Conta.` });
       break;
+    case 'call.limit':
+      if (d.kind === 'tela') voiceHooks.stopShare();
+      set({ limite: { kind: d.kind, text: d.text }, ...(d.kind === 'voz' ? { myVoice: null } : {}) });
+      break;
     case 'notice':
       set({ notice: d.text });
       break;
@@ -784,6 +792,21 @@ export const resendRegister = (id: string) => postJson('/api/register/resend', {
 export const forgotPassword = (email: string) => postJson('/api/recover/email', { email });
 export const resetByEmail = (email: string, codigo: string, nova: string) => authCall('/api/recover/email/confirm', { email, codigo, nova });
 /** O que o cadastro pede neste servidor. */
+/** Por jogo: quantas pessoas na semana, desde sempre e em partida agora. */
+export type GameStats = Record<string, { semana: number; total: number; agora: number }>;
+export interface Vitrine { games: Game[]; stats: GameStats }
+
+/** Os jogos públicos, para quem ainda não tem conta. */
+export async function vitrine(): Promise<Vitrine> {
+  const res = await fetch(`${SERVER_URL}/api/vitrine`);
+  if (!res.ok) throw new Error('Sem resposta');
+  return res.json();
+}
+
+export async function visitorPlayed(gameId: string): Promise<void> {
+  await fetch(`${SERVER_URL}/api/vitrine/joguei`, { method: 'POST', body: JSON.stringify({ gameId }) }).catch(() => undefined);
+}
+
 export async function serverConfig(): Promise<{ email: boolean; convite: boolean }> {
   const res = await fetch(`${SERVER_URL}/api/config`);
   if (!res.ok) throw new Error('Sem resposta');
@@ -902,7 +925,10 @@ export async function loadHistory(channelId: string, older = false): Promise<voi
 
 export async function joinVoice(channelId: string, keep?: { muted: boolean; deafened: boolean }): Promise<void> {
   if (state.myVoice?.channelId === channelId) return;
-  const joined = await request<{ entrySound?: string | null }>('voice.join', { channelId });
+  const joined = await request<{ entrySound?: string | null }>('voice.join', { channelId }).catch((e: Error) => {
+    if (/^(Você usou|As chamadas do Concord)/.test(e.message)) set({ limite: { kind: 'voz', text: e.message } });
+    throw e;
+  });
   const muted = keep?.muted ?? false;
   const deafened = keep?.deafened ?? false;
   set({ myVoice: { channelId, muted, deafened }, watching: {}, speaking: {}, sharing: false, micError: false });
@@ -989,6 +1015,7 @@ export async function playGame(gameId: string, solo: boolean): Promise<void> {
   } else if (state.play && !state.play.solo) {
     await request('game.quit').catch(() => undefined);
   }
+  if (solo) sendNow('game.solo', { gameId });
   set({ play: { gameId, solo } });
 }
 

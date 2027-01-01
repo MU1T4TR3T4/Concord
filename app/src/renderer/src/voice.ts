@@ -963,6 +963,7 @@ function fakeScreen(w: number, h: number, fps: number, audio: boolean): MediaStr
 
 voiceHooks.start = start;
 voiceHooks.stop = stop;
+voiceHooks.stopShare = () => void stopShare();
 voiceHooks.sync = () =>
   void enqueue(async (g) => {
     try {

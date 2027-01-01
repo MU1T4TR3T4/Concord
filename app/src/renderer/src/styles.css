@@ -695,3 +695,48 @@ button.admin-row:hover { border-color: var(--accent-soft); }
 /* ---------- e-mail da conta ---------- */
 .email-form { display: flex; flex-direction: column; gap: 8px; }
 .code-input { font-size: 24px; letter-spacing: 8px; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------ feed de jogos */
+.feed-bar { display: flex; gap: 10px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.feed-tabs { display: flex; background: var(--bg-2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
+.feed-tabs button { padding: 7px 14px; border-radius: 8px; color: var(--muted); font-size: 13.5px; font-weight: 650; white-space: nowrap; }
+.feed-tabs button:hover { color: var(--text); }
+.feed-tabs button.on { background: var(--accent); color: var(--accent-ink); }
+.game-tag.new { background: var(--peach); color: #2a1310; }
+.game-rank { position: absolute; right: 8px; top: 8px; min-width: 30px; padding: 3px 7px; border-radius: 8px; text-align: center; font-size: 13px; font-weight: 800; background: rgba(7, 5, 12, .8); color: var(--text); }
+.game-rank.top { background: var(--accent); color: var(--accent-ink); font-size: 15px; }
+.game-now { position: absolute; left: 8px; bottom: 8px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: rgba(7, 5, 12, .8); color: var(--ok); }
+.feed-more { align-self: center; }
+@media (max-width: 560px) {
+  .feed-tabs { width: 100%; }
+  .feed-tabs button { flex: 1; padding: 9px 4px; }
+  .game-filters { flex-wrap: wrap; }
+}
+
+/* ------------------------------------------------------------ site sem conta */
+.visita { height: 100%; overflow-y: auto; background: var(--bg-1); }
+.visita-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px; padding: calc(10px + env(safe-area-inset-top)) 20px 10px; background: var(--bg-0); border-bottom: 1px solid var(--line); }
+.visita-logo { display: flex; align-items: center; gap: 9px; font-size: 18px; color: var(--peach); }
+.visita-logo img { width: 30px; height: 30px; border-radius: 8px; }
+.visita-main { max-width: 1160px; margin: 0 auto; padding: 24px 20px 40px; display: flex; flex-direction: column; gap: 16px; }
+.visita-hero { padding: 12px 0 14px; display: flex; flex-direction: column; gap: 12px; }
+.visita-hero h1 { font-size: clamp(27px, 4.4vw, 44px); line-height: 1.1; letter-spacing: -.02em; max-width: 18ch; text-wrap: balance; }
+.visita-hero p { color: var(--muted); font-size: 16px; line-height: 1.5; max-width: 58ch; }
+.visita-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 5px; }
+.visita-foot { display: flex; gap: 8px 16px; flex-wrap: wrap; padding-top: 18px; border-top: 1px solid var(--line); }
+@media (max-width: 560px) { .visita-bar { padding-left: 12px; padding-right: 12px; } .visita-main { padding: 16px 12px 32px; } }
+
+/* ------------------------------------------------------------ envio e limites */
+.drop.ok { border-style: solid; border-color: var(--ok); color: var(--text); }
+.warn-box { border-radius: 8px; padding: 9px 12px; font-size: 13px; line-height: 1.45; background: rgba(255, 184, 77, .12); color: var(--warn); }
+.vis-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.vis-pick button { display: flex; flex-direction: column; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg-3); }
+.vis-pick button.on { border-color: var(--accent-soft); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+@media (max-width: 560px) { .vis-pick { grid-template-columns: 1fr; } }
+.call-use { padding: 0 2px 6px; }
+.admin-limits { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
+.admin-limits h2 { font-size: 15px; }
+.admin-limits > .btn { align-self: flex-start; }
+.visita .game-hero { aspect-ratio: auto; height: min(50vh, 56vw); }
+.visita .game-hero img { object-fit: cover; }
+.game-hero { flex-shrink: 0; }
