@@ -63,7 +63,7 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
  const bloco=(p,u0,u1,y0,y1,w,c)=>{if(u1-u0<.01||y1-y0<.01)return;const s=(p.giro??0)%360>=180?-1:1,a=Math.min(u0*s,u1*s),b=Math.max(u0*s,u1*s);deitado(p)?box(p.x-w,p.x+w,y0,y1,p.z+a,p.z+b,c):box(p.x+a,p.x+b,y0,y1,p.z-w,p.z+w,c);};
  const meia=(p,a,b)=>deitado(p)?[b,a]:[a,b];
  // ---------- cidade grande: so entra quando o mapa tem arranha-ceu ou museu ----------
- const CID=M.pecas.some(p=>p.tipo in{'arranha-ceu':1,museu:1,metro:1,banca:1,'ponto-onibus':1,'luminaria-avenida':1,semaforo:1}||p.material in{'calcada-clara':1,ciclovia:1,'concreto-aparente':1})?metropole({T,scene,box,mesh,mats,rnd,MATB,CEL,barra,cil,placa}):null;if(CID){Object.assign(MATE,CID.MATC);}
+ const CID=M.pecas.some(p=>p.tipo in{'arranha-ceu':1,museu:1,metro:1,banca:1,'ponto-onibus':1,'luminaria-avenida':1,semaforo:1,telao:1}||p.material in{'calcada-clara':1,ciclovia:1,'concreto-aparente':1})?metropole({T,scene,box,mesh,mats,rnd,MATB,CEL,barra,cil,placa}):null;if(CID){Object.assign(MATE,CID.MATC);}
  // ---------- cada tipo de peca ----------
  const F={
   piso(p){const y=p.y??0,c=MATE[p.material]??CAL;if(p.material==='grama'&&y<1){const[a,b,d,e]=[p.x0,p.z0,p.x1,p.z1];mesh(a,d,y-.04,y,b,e,GRA).castShadow=false;GRAMA.push([a,b,d,e]);for(const[x0,x1,z0,z1]of[[a-.12,d+.12,b-.12,b],[a-.12,d+.12,e,e+.12],[a-.12,a,b,e],[d,d+.12,b,e]])mesh(x0,x1,y-.04,y+.11,z0,z1,BRA).castShadow=false;return;}
