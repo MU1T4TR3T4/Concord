@@ -21,6 +21,7 @@ const PEGADA: Record<string, [number, number]> = {
   banco: [1.9, 0.5], barreira: [2, 0.5], sacos: [3, 0.7], carro: [4.1, 1.8], onibus: [9.8, 2.5], conteiner: [6.1, 2.4],
   poste: [0.4, 0.4], luminaria: [0.4, 0.4], placa: [1.5, 0.2], tenda: [3.4, 3.4], lixeira: [0.6, 0.6], torre: [2.2, 2.2],
   pracinha: [35, 12], 'rua-coberta': [27, 56], barril: [0.6, 0.6],
+  museu: [36, 19], metro: [8, 3], banca: [4.3, 2.7], 'ponto-onibus': [4.8, 1.9], 'luminaria-avenida': [0.4, 0.4], semaforo: [0.4, 0.4], telao: [6.2, 0.4],
 };
 const REDONDO: Record<string, (p: Peca) => number> = {
   arvore: (p) => 1.2 * Number(p.escala ?? 1), palmeira: () => 1.5, monumento: () => 5.2, barril: () => 0.3,
@@ -31,10 +32,12 @@ const COR: Record<string, string> = {
   sacos: '#a08e6c', canteiro: '#5f7a3c', banco: '#7a4630', carro: '#2f4a68', onibus: '#e6e4de', conteiner: '#87443a', arvore: '#567a35',
   palmeira: '#6b8a3c', poste: '#97938a', luminaria: '#f2efe6', placa: '#123a7a', tenda: '#e9e7e0', lixeira: '#7a4630', 'rua-coberta': '#6699aa',
   monumento: '#a0705f', pracinha: '#35b3c4', torre: '#d8d4c8', tapume: '#4d7a5a', pintura: '#e8e2d0', 'meio-fio': '#d8d4c8',
+  'arranha-ceu': '#4f6f86', museu: '#b5382f', metro: '#3d5a80', banca: '#3f5a4c', 'ponto-onibus': '#b5ced4', 'luminaria-avenida': '#eceae2', semaforo: '#e8b021', telao: '#7a3cff',
 };
 const MATERIAL: Record<string, string> = {
   reboco: '#b5aea0', tijolo: '#a0705f', concreto: '#97938a', madeira: '#8a6a48', metal: '#8b8f92', vidro: '#1b2830', telha: '#a4583c',
   calcada: '#a39e94', ladrilho: '#8f8d86', asfalto: '#3e3f41', grama: '#5f7a3c', terra: '#8b8379', pedra: '#6b6055',
+  'calcada-clara': '#c9c5bb', ciclovia: '#a8453a', 'concreto-aparente': '#85827a',
 };
 
 type Forma = { k: 'ret'; x0: number; x1: number; z0: number; z1: number } | { k: 'pol'; pts: [number, number][] } | { k: 'circ'; x: number; z: number; r: number };
@@ -45,7 +48,7 @@ const deitado = (p: Peca) => Math.round(n(p.giro) / 90) % 2 !== 0;
 export function formaDe(p: Peca): Forma {
   const t = p.tipo;
   if (t === 'predio' || t === 'estacao') return { k: 'pol', pts: (Array.isArray(p.contorno) ? p.contorno : []) as [number, number][] };
-  if (['piso', 'muro', 'colisor', 'pintura'].includes(t)) return { k: 'ret', x0: n(p.x0), x1: n(p.x1), z0: n(p.z0), z1: n(p.z1) };
+  if (['piso', 'muro', 'colisor', 'pintura', 'arranha-ceu'].includes(t)) return { k: 'ret', x0: n(p.x0), x1: n(p.x1), z0: n(p.z0), z1: n(p.z1) };
   if (t === 'meio-fio') return { k: 'ret', x0: n(p.x0), x1: n(p.x1), z0: n(p.z) - 0.12, z1: n(p.z) + 0.12 };
   if (t === 'tapume') return { k: 'ret', x0: n(p.x) - 0.15, x1: n(p.x) + 0.15, z0: n(p.z0), z1: n(p.z1) };
   if (REDONDO[t]) return { k: 'circ', x: n(p.x), z: n(p.z), r: REDONDO[t](p) };
@@ -240,11 +243,11 @@ type Ferramenta = { k: 'peca'; tipo: string } | { k: 'bloco'; id: string } | { k
 
 const GRUPOS: [string, string[]][] = [
   ['Construção', ['parede', 'parede-porta', 'parede-janela', 'muro', 'piso', 'escada', 'tapume']],
-  ['Prédios', ['predio', 'estacao']],
-  ['Rua', ['meio-fio', 'pintura', 'poste', 'placa', 'carro', 'onibus', 'barreira']],
-  ['Objetos', ['caixa', 'barril', 'sacos', 'conteiner', 'banco', 'canteiro', 'lixeira', 'luminaria', 'tenda']],
+  ['Prédios', ['predio', 'estacao', 'arranha-ceu']],
+  ['Rua', ['meio-fio', 'pintura', 'poste', 'placa', 'carro', 'onibus', 'barreira', 'semaforo', 'luminaria-avenida', 'ponto-onibus', 'metro']],
+  ['Objetos', ['caixa', 'barril', 'sacos', 'conteiner', 'banco', 'canteiro', 'lixeira', 'luminaria', 'tenda', 'banca', 'telao']],
   ['Plantas', ['arvore', 'palmeira']],
-  ['Conjuntos prontos', ['rua-coberta', 'monumento', 'pracinha', 'torre']],
+  ['Conjuntos prontos', ['rua-coberta', 'monumento', 'pracinha', 'torre', 'museu']],
   ['Avançado', ['colisor']],
 ];
 
@@ -266,6 +269,9 @@ function novaPeca(tipo: string, x: number, z: number, ficha: Ficha): Peca {
     tapume: { tipo, x, z0: z - 6, z1: z + 6 },
     predio: { tipo, contorno: rect(10, 8), uso: 'predio', andares: 2 },
     estacao: { tipo, contorno: rect(14, 7), texto: 'ESTAÇÃO' },
+    'arranha-ceu': { tipo, ...ret(16, 14), alt: 45, fachada: 'vidro-azul', terreo: 'saguao' },
+    metro: { tipo, x, z, texto: 'METRÔ' },
+    telao: { tipo, x, z, giro: 0 },
     'meio-fio': { tipo, x0: x - 10, x1: x + 10, z },
     pintura: { tipo, ...ret(3, 0.15), cor: 0, vezes: 6, passo: 6, eixo: 'x' },
     placa: { tipo, x, z, giro: 0, texto: 'RUA' },
