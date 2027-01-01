@@ -1,5 +1,6 @@
 // Monta um mapa de cidade a partir do arquivo de dados (formato 1, ja conferido por conferir.js com ficha.json). Nenhum mapa traz programa: so a lista de pecas.
 // Medidas em metros, x e z no chao, y para cima; giro em graus. Colisao so em caixas alinhadas, por isso o giro das pecas anda de 90 em 90.
+import{metropole,refletir}from'./metropole.js';export{refletir};
 // Tetos para abrir em celular simples (Parobe usa perto da metade): triangulos, bloqueios e pecas com desenho proprio (placas, letreiros, lonas).
 export const TETO={tri:200000,bloqueios:600,avulsas:200};
 export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MATB,CEL}){
@@ -61,6 +62,8 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
  // caixa pelo centro: larg ao longo do giro, prof atravessada; u desloca no comprimento
  const bloco=(p,u0,u1,y0,y1,w,c)=>{if(u1-u0<.01||y1-y0<.01)return;const s=(p.giro??0)%360>=180?-1:1,a=Math.min(u0*s,u1*s),b=Math.max(u0*s,u1*s);deitado(p)?box(p.x-w,p.x+w,y0,y1,p.z+a,p.z+b,c):box(p.x+a,p.x+b,y0,y1,p.z-w,p.z+w,c);};
  const meia=(p,a,b)=>deitado(p)?[b,a]:[a,b];
+ // ---------- cidade grande: so entra quando o mapa tem arranha-ceu ou museu ----------
+ const CID=M.pecas.some(p=>p.tipo in{'arranha-ceu':1,museu:1,metro:1,banca:1,'ponto-onibus':1,'luminaria-avenida':1,semaforo:1}||p.material in{'calcada-clara':1,ciclovia:1,'concreto-aparente':1})?metropole({T,scene,box,mesh,mats,rnd,MATB,CEL,barra,cil,placa}):null;if(CID){Object.assign(MATE,CID.MATC);}
  // ---------- cada tipo de peca ----------
  const F={
   piso(p){const y=p.y??0,c=MATE[p.material]??CAL;if(p.material==='grama'&&y<1){const[a,b,d,e]=[p.x0,p.z0,p.x1,p.z1];mesh(a,d,y-.04,y,b,e,GRA).castShadow=false;GRAMA.push([a,b,d,e]);for(const[x0,x1,z0,z1]of[[a-.12,d+.12,b-.12,b],[a-.12,d+.12,e,e+.12],[a-.12,a,b,e],[d,d+.12,b,e]])mesh(x0,x1,y-.04,y+.11,z0,z1,BRA).castShadow=false;return;}
@@ -122,7 +125,7 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
   torre(33+X,20.6+Z,'#f1c21b','#1f8fc4',1);torre(47.5+X,26.6+Z,'#e2572b','#f1c21b',-1);
   for(const[x,z]of[[41+X,26.8+Z],[41+X,19.2+Z]]){for(const a of[-2.4,2.4])for(const b of[-.8,.8])barra([x+a,.15,z+b],[x+a,2.5,z],.1,'#3a4a3a');barra([x-2.5,2.5,z],[x+2.5,2.5,z],.12,'#3a4a3a');for(const u of[-1.2,1.2]){for(const o of[-.22,.22])barra([x+u+o,2.5,z],[x+u+o,.72,z+.1],.02,FER);mesh(x+u-.26,x+u+.26,.68,.73,z-.05,z+.25,'#c8281f');}}},
  };
- box(-140,140,-3,0,-140,140,ASF);for(const p of M.pecas)F[p.tipo]?.(p);
+ if(CID)Object.assign(F,CID.F);box(-140,140,-3,0,-140,140,CID?CID.ASFN:ASF);if(CID)for(const d of[-1,1])mesh(Math.min(d*140,d*250),Math.max(d*140,d*250),-3,0,-140,140,CID.ASFN);for(const p of M.pecas)F[p.tipo]?.(p);
  // fim da area de jogo: parede invisivel em toda a volta
  box(-mx-1.5,-mx,-5,40,-mz-1.5,mz+1.5,null);box(mx,mx+1.5,-5,40,-mz-1.5,mz+1.5,null);box(-mx,mx,-5,40,-mz-1.5,-mz,null);box(-mx,mx,-5,40,mz,mz+1.5,null);
  // ---------- palmeiras ----------
@@ -139,11 +142,11 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
  const AR=de('arvore').map(p=>[p.x,p.z,p.escala??1.6,p.decoracao?0:1]);
  if(AR.length){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');for(let i=0;i<210;i++){const a=rnd[i*3]*6.283,r=Math.sqrt(rnd[i*3+1])*104,x=128+Math.cos(a)*r,y=128+Math.sin(a)*r,s=9+rnd[i*3+2]*9,l=.55+rnd[(i*5+9)&4095]*.5;g.save();g.translate(x,y);g.rotate(rnd[(i*7+3)&4095]*6.283);g.fillStyle=`rgb(${92*l|0},${122*l|0},${52*l|0})`;g.beginPath();g.ellipse(0,0,s,s*.42,0,0,6.283);g.fill();g.restore();}
   const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;
-  const nf=CEL?46:150,no=CEL?14:24,tot=AR.reduce((s,a)=>s+(a[3]?nf:no),0),im=new T.InstancedMesh(new T.PlaneGeometry(1,1),new T.MeshStandardMaterial({map:t,alphaTest:.5,side:2,roughness:1}),tot),ob=new T.Object3D(),co=new T.Color();let k=0,sd=17;const r=()=>rnd[sd++&4095];
+  const nf=CEL?46:150,no=CEL?14:24,tot=AR.reduce((s,a)=>s+(a[3]?nf:no),0),im=new T.InstancedMesh(new T.PlaneGeometry(1,1),new T.MeshStandardMaterial({map:t,alphaTest:.5,side:2,roughness:1}),tot),CEN=new Float32Array(tot*3),ob=new T.Object3D(),co=new T.Color();let k=0,sd=17;const r=()=>rnd[sd++&4095];
   // as folhas recebem luz como se a copa fosse uma bola: normais para fora
   for(const[x,z,s,perto]of AR){const h=perto?2.6+1.15*s:3.3*s;const tr=new T.Mesh(new T.CylinderGeometry(.13*s,.2*s,h+.6,8),mat(TRO));tr.position.set(x,(h+.6)/2,z);tr.castShadow=tr.receiveShadow=true;tr.userData.s=1;scene.add(tr);if(perto)box(x-.18,x+.18,0,h,z-.18,z+.18,null);
    for(let i=0;i<4;i++){const a=i*1.57+r(),b=new T.Mesh(new T.CylinderGeometry(.04*s,.08*s,1.7*s,5),mat(TRO));b.position.set(x+Math.cos(a)*.5*s,h+.8*s,z+Math.sin(a)*.5*s);b.rotation.set(Math.sin(a)*.7,0,-Math.cos(a)*.7);b.castShadow=true;b.userData.s=1;scene.add(b);}
-   const n=perto?nf:no,e=(perto?CEL?1.6:1.15:2.3)*s;for(let i=0;i<n;i++){const a=r()*6.283,u=r()*2-1,q=Math.cbrt(r())*.55+.42,w=Math.sqrt(1-u*u);ob.position.set(x+Math.cos(a)*w*q*2.35*s,h+1.55*s+u*q*1.5*s,z+Math.sin(a)*w*q*2.35*s);ob.rotation.set(r()*6.283,r()*6.283,r()*6.283);ob.scale.setScalar(e*(.8+r()*.5));ob.updateMatrix();im.setMatrixAt(k,ob.matrix);const l=.72+.36*(u*.5+.5)+r()*.18;im.setColorAt(k++,co.setRGB(l,l*1.02,l*.92));}}
-  im.castShadow=im.receiveShadow=true;im.frustumCulled=false;scene.add(im);}
- return{uso,GRAMA,SITES:Object.entries(M.pontos).map(([n,[x,y,z]])=>({n,x,y,z})),ZONE:M.times.map(q=>({x:q.x,y:q.y??0,z:q.z})),HOT:M.renascer};
+   const n=perto?nf:no,e=(perto?CEL?1.6:1.15:2.3)*s;for(let i=0;i<n;i++){const a=r()*6.283,u=r()*2-1,q=Math.cbrt(r())*.55+.42,w=Math.sqrt(1-u*u);ob.position.set(x+Math.cos(a)*w*q*2.35*s,h+1.55*s+u*q*1.5*s,z+Math.sin(a)*w*q*2.35*s);ob.rotation.set(r()*6.283,r()*6.283,r()*6.283);ob.scale.setScalar(e*(.8+r()*.5));ob.updateMatrix();CEN.set([x,h+1.2*s,z],k*3);im.setMatrixAt(k,ob.matrix);const l=.72+.36*(u*.5+.5)+r()*.18;im.setColorAt(k++,co.setRGB(l,l*1.02,l*.92));}}
+  im.geometry.setAttribute('aC',new T.InstancedBufferAttribute(CEN,3));im.material.onBeforeCompile=s=>{s.vertexShader=s.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 aC;varying vec3 vC;').replace('#include <project_vertex>','#include <project_vertex>\nvC=mat3(viewMatrix)*((instanceMatrix*vec4(transformed,1.)).xyz-aC);');s.fragmentShader=s.fragmentShader.replace('#include <common>','#include <common>\nvarying vec3 vC;').replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal=normalize(normalize(vC)+normal*.25);').replace('#include <map_fragment>','#include <map_fragment>\ndiffuseColor.rgb*=.62+.5*smoothstep(.5,2.6,length(vC));');};im.castShadow=im.receiveShadow=true;im.frustumCulled=false;scene.add(im);}
+ return{uso,vidros:CID?.vidros,GRAMA,SITES:Object.entries(M.pontos).map(([n,[x,y,z]])=>({n,x,y,z})),ZONE:M.times.map(q=>({x:q.x,y:q.y??0,z:q.z})),HOT:M.renascer};
 }

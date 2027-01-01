@@ -12,7 +12,7 @@
   "renascerMin": 4,
   "renascerMax": 40,
   "justo": {"distanciaTimes":40,"diferencaPontos":0.25},
-  "materiais": ["reboco","tijolo","concreto","madeira","metal","vidro","telha","calcada","ladrilho","asfalto","grama","terra","pedra"],
+  "materiais": ["reboco","tijolo","concreto","madeira","metal","vidro","telha","calcada","ladrilho","asfalto","grama","terra","pedra","calcada-clara","ciclovia","concreto-aparente"],
   "regras": ["Os dois times precisam de distâncias parecidas até cada ponto (no máximo 25% de diferença).","Os times nascem a pelo menos 40 m um do outro, sem um ver o outro ao nascer.","Cada ponto precisa de mais de um caminho para chegar.","A área de jogo vai até 124 × 96 m; prédios e árvores de enfeite em volta podem ir até 250 m do centro.","O giro das peças anda de 90 em 90 graus. Só a placa de rua aceita qualquer giro.","Os dois times, os pontos A e B e os lugares de renascer precisam estar ligados por caminho a pé."],
   "proibido": ["Escola, posto de saúde, delegacia, templo ou casa de alguém em jogo de tiro.","Nome de morador, telefone, placa de carro ou marca de loja.","Imagens copiadas do Google Maps.","Conteúdo adulto, ódio ou propaganda."],
   "dicas": ["Escolha um pedaço pequeno e famoso da cidade: a praça, a rua coberta, a estação.","Comece por 3 lugares que um morador reconhece na hora.","Mude as distâncias se precisar: vale mais ficar divertido do que idêntico.","Se usar o OpenStreetMap, escreva o crédito: a licença exige."],
@@ -48,6 +48,14 @@
     "torre": {"nome":"Torre de antena","campos":{"x":"pos","z":"pos","alt":{"tipo":"num","min":8,"max":40,"nome":"altura"}},"obrigatorios":["x","z"]},
     "tapume": {"nome":"Tapume de obra (de norte a sul)","campos":{"x":"pos","z0":"pos","z1":"pos"},"obrigatorios":["x","z0","z1"]},
     "pintura": {"nome":"Pintura no chão","campos":{"x0":"pos","x1":"pos","z0":"pos","z1":"pos","cor":{"tipo":"escolha","opcoes":[0,1],"nome":"cor (0 branca, 1 amarela)"},"vezes":{"tipo":"num","min":1,"max":60,"nome":"repetições"},"passo":{"tipo":"num","min":0.1,"max":20,"nome":"distância entre repetições"},"eixo":{"tipo":"escolha","opcoes":["x","z"],"nome":"direção da repetição"}},"obrigatorios":["x0","x1","z0","z1"]},
-    "meio-fio": {"nome":"Meio-fio (de oeste a leste)","campos":{"x0":"pos","x1":"pos","z":"pos"},"obrigatorios":["x0","x1","z"]}
+    "meio-fio": {"nome":"Meio-fio (de oeste a leste)","campos":{"x0":"pos","x1":"pos","z":"pos"},"obrigatorios":["x0","x1","z"]},
+    "arranha-ceu": {"nome":"Arranha-céu","campos":{"x0":"pos","x1":"pos","z0":"pos","z1":"pos","y":{"tipo":"num","min":0,"max":30,"nome":"altura da base"},"alt":{"tipo":"num","min":3,"max":110,"nome":"altura"},"fachada":{"tipo":"escolha","opcoes":["vidro-azul","vidro-verde","vidro-preto","faixas","colunas","brise","marrom"],"nome":"fachada"},"terreo":{"tipo":"escolha","opcoes":["saguao","loja"],"nome":"térreo"},"antena":{"tipo":"num","min":6,"max":60,"nome":"altura da antena"}},"obrigatorios":["x0","x1","z0","z1","alt"]},
+    "museu": {"nome":"Museu suspenso (conjunto pronto)","campos":{"x":"pos","z":"pos"},"obrigatorios":["x","z"]},
+    "metro": {"nome":"Entrada de metrô","campos":{"x":"pos","z":"pos","texto":{"tipo":"texto","max":40,"nome":"nome da estação"}},"obrigatorios":["x","z"]},
+    "banca": {"nome":"Banca de jornal","campos":{"x":"pos","z":"pos"},"obrigatorios":["x","z"]},
+    "ponto-onibus": {"nome":"Ponto de ônibus","campos":{"x":"pos","z":"pos"},"obrigatorios":["x","z"]},
+    "luminaria-avenida": {"nome":"Luminária de avenida","campos":{"x":"pos","z":"pos"},"obrigatorios":["x","z"]},
+    "telao": {"nome":"Telão de show","campos":{"x":"pos","z":"pos","giro":{"tipo":"escolha","opcoes":[0,90,180,270],"nome":"giro"}},"obrigatorios":["x","z"]},
+    "semaforo": {"nome":"Semáforo","campos":{"x":"pos","z":"pos"},"obrigatorios":["x","z"]}
   }
 }
