@@ -153,7 +153,7 @@ body.toque #menu .folha,body.toque #lista,body.toque #ficha{touch-action:pan-y;-
   <div id="pEq" role="group" aria-label="Escolha a equipe" hidden></div>
   <button id="pVolta">Voltar ao jogo</button></div>
 <div id="principal">
-  <div class="folha" id="tJogar"><h2 id="sub">5 contra 5 com robôs</h2><div id="sala" hidden></div><div id="mapas" class="opc" role="group" aria-label="Mapa"><span>Mapa</span><button data-m="casa" style="background-image:url(assets/jogo/mapa-casa.webp)"><b>Casa de Matar</b></button><button data-m="farol" style="background-image:url(assets/jogo/mapa-farol.webp)"><b>Trilho do Farol</b></button><button data-m="parobe" style="background-image:url(assets/jogo/mapa-parobe.webp)"><b>Parobé (teste)</b></button></div><details id="comum" hidden><summary></summary><input id="comumBusca" type="search" placeholder="Procurar por nome, cidade ou autor" aria-label="Procurar mapa" autocomplete="off"><div id="comumLista"></div></details><p id="mapaErro" role="alert" hidden></p><p id="cred" hidden>Contornos dos prédios: © colaboradores do OpenStreetMap (openstreetmap.org/copyright) e Microsoft Building Footprints, licença ODbL.</p>
+  <div class="folha" id="tJogar"><h2 id="sub">5 contra 5 com robôs</h2><div id="sala" hidden></div><div id="mapas" class="opc" role="group" aria-label="Mapa"><span>Mapa</span><button data-m="casa" style="background-image:url(assets/jogo/mapa-casa.webp)"><b>Casa de Matar</b></button><button data-m="farol" style="background-image:url(assets/jogo/mapa-farol.webp)"><b>Trilho do Farol</b></button><button data-m="paulista" style="background-image:url(assets/jogo/mapa-paulista.webp)"><b>Avenida Paulista</b></button><button data-m="parobe" style="background-image:url(assets/jogo/mapa-parobe.webp)"><b>Parobé (teste)</b></button></div><details id="comum" hidden><summary></summary><input id="comumBusca" type="search" placeholder="Procurar por nome, cidade ou autor" aria-label="Procurar mapa" autocomplete="off"><div id="comumLista"></div></details><p id="mapaErro" role="alert" hidden></p><p id="cred" hidden>Contornos dos prédios: © colaboradores do OpenStreetMap (openstreetmap.org/copyright) e Microsoft Building Footprints, licença ODbL.</p>
   <div id="robos" class="opc"><span></span><button data-r="0">Sem</button><button data-r="1">1</button><button data-r="2">2</button><button data-r="3">3</button><button data-r="4">4</button><button data-r="5">5</button></div>
   <div id="bonus" class="opc" role="group" aria-label="Bônus de eliminação"><span>Bônus de eliminação</span><button data-b="1">Com bônus</button><button data-b="0">Sem bônus</button></div>
   <div id="times" role="group" aria-label="Escolha seu time" hidden><button data-t="0"></button><button data-t="1"></button><button data-t="-1"></button></div>
@@ -179,26 +179,26 @@ const $=id=>document.getElementById(id), R=Math.random, clamp=(v,a,b)=>Math.max(
 const esc=s=>s.replace(/[<>&"]/g,c=>'&#'+c.charCodeAt(0)+';');
 
 // mapa escolhido no menu; trocar recarrega a pagina
-const MAPAS_JOGO={casa:'Casa de Matar',farol:'Trilho do Farol',parobe:'Parobé (teste)'};
+const MAPAS_JOGO={casa:'Casa de Matar',farol:'Trilho do Farol',parobe:'Parobé (teste)',paulista:'Avenida Paulista'};
 // dentro do Concord (iframe sem armazenamento) mapa, qualidade e armas vem pela URL: ?mapa=casa|farol&q=leve|alta&arma=<id>&pist=<id>
 const QS=(()=>{try{return new URLSearchParams(location.search);}catch{return new URLSearchParams('');}})();
 // mapa da comunidade: 'c.<id>.<versao>'. O arquivo vem do aplicativo (mapa.pedir); a versao vai junto para todos da sala abrirem o mesmo
 const COMUM=/^c\.([A-Za-z0-9-]{2,64})\.([1-9]\d{0,8})$/,COMUNID=new Map(),mapaVale=m=>typeof m==='string'&&(Object.hasOwn(MAPAS_JOGO,m)||COMUM.test(m)),nomeMapa=k=>MAPAS_JOGO[k]||COMUNID.get(k)?.nome||(k===MAPA&&CID?.nome)||'mapa da comunidade';
-let CID=null,montarMapa=null;
+let CID=null,montarMapa=null,refletir=null;
 function pedeMapa(k){const[,id,v]=COMUM.exec(k),versao=+v;return new Promise((ok,nao)=>{const fim=(f,x)=>{removeEventListener('message',ouve);clearInterval(rep);clearTimeout(lim);f(x);},falha=x=>fim(nao,Object.assign(new Error(x),{frase:x}));
   const ouve=ev=>{const m=ev.data;if(ev.source!==window.parent||!m||m.concord!==1||m.id!==id||m.versao!==undefined&&m.versao!==versao)return;if(m.t==='mapa'&&m.versao===versao)typeof m.dados==='string'?fim(ok,m.dados):falha('O arquivo do mapa veio vazio.');else if(m.t==='mapa.erro')falha(String(m.motivo||'O arquivo do mapa não abriu.').replace(/\s+/g,' ').slice(0,200));};
   const pede=()=>window.parent.postMessage({concord:1,t:'mapa.pedir',id,versao},'*'),rep=setInterval(pede,8000),lim=setTimeout(()=>falha('O arquivo do mapa demorou demais. Confira a internet e tente de novo.'),25000);addEventListener('message',ouve);pede();});}
 let MAPA='casa';try{const m=localStorage.getItem('ldf_mapa');if(MAPAS_JOGO[m])MAPA=m;}catch{}{const m=QS.get('mapa');if(mapaVale(m)&&(Object.hasOwn(MAPAS_JOGO,m)||window.parent!==window))MAPA=m;}
 // mapas que vem de arquivo de dados (assets/mapas/<id>.json): conferidos antes de montar; com erro, o jogo avisa e abre a Casa de Matar
-const ARQUIVO={parobe:'assets/mapas/parobe.json'},ERRO_MAPA={id:'',txt:'',lista:null};
+const ARQUIVO={parobe:'assets/mapas/parobe.json',paulista:'assets/mapas/paulista.json'},ERRO_MAPA={id:'',txt:'',lista:null};
 try{const m=/^ldfmapaerro=([\w.-]+):([^\n]*)\n/.exec(window.name);if(m){window.name=window.name.slice(m[0].length);if(m[1]!==MAPA){ERRO_MAPA.id=m[1];ERRO_MAPA.txt=m[2];}}}catch{} // recusado depois de montado (sem caminho a pe): a pagina recarregou na Casa de Matar
 if(ARQUIVO[MAPA]||COMUM.test(MAPA))try{const le=async u=>{const r=await fetch(new URL(u,location.href),{signal:AbortSignal.timeout?.(20000)});if(!r.ok)throw new Error('O arquivo do mapa não abriu.');return r.text();};
   const[a,f,c,o]=await Promise.all([ARQUIVO[MAPA]?le(ARQUIVO[MAPA]):pedeMapa(MAPA),le('assets/mapas/ficha.json'),import('./assets/mapas/conferir.js'),import('./assets/mapas/montar.js')]),r=c.conferirMapa(a,JSON.parse(f));
-  if(!r.ok)throw Object.assign(new Error(r.erros[0]+(r.erros.length>1?` (e mais ${r.erros.length-1})`:'')),{lista:r.erros});CID=r.mapa;montarMapa=o.montarMapa;
+  if(!r.ok)throw Object.assign(new Error(r.erros[0]+(r.erros.length>1?` (e mais ${r.erros.length-1})`:'')),{lista:r.erros});CID=r.mapa;montarMapa=o.montarMapa;refletir=o.refletir;
 }catch(e){console.warn('mapa recusado:',MAPA,e.lista||e);ERRO_MAPA.id=MAPA;ERRO_MAPA.lista=e.lista||null;ERRO_MAPA.txt=e.lista?e.message:e.frase||'O arquivo do mapa não abriu. Confira a internet e tente de novo.';MAPA='casa';}
 // erro que so aparece depois de comecar a montar: recarrega na Casa de Matar levando o aviso
 function recusaMapa(txt){const u=new URL(location.href);u.searchParams.set('mapa','casa');window.name=`ldfmapaerro=${MAPA}:${txt}\n`+window.name;location.replace(u);return new Promise(()=>{});}
-const CASA=MAPA==='casa',PRB=!!CID;{const c=document.getElementById('cred');c.hidden=!CID?.creditos;if(CID?.creditos)c.textContent=CID.creditos;const e=document.getElementById('mapaErro');e.hidden=!ERRO_MAPA.id;e.textContent=ERRO_MAPA.id?`Não deu para abrir ${MAPAS_JOGO[ERRO_MAPA.id]||'o mapa da comunidade'}: ${ERRO_MAPA.txt}`:'';}
+const CASA=MAPA==='casa',PRB=!!CID,METRO=!!CID?.pecas.some(p=>p.tipo==='arranha-ceu');{const c=document.getElementById('cred');c.hidden=!CID?.creditos;if(CID?.creditos)c.textContent=CID.creditos;const e=document.getElementById('mapaErro');e.hidden=!ERRO_MAPA.id;e.textContent=ERRO_MAPA.id?`Não deu para abrir ${MAPAS_JOGO[ERRO_MAPA.id]||'o mapa da comunidade'}: ${ERRO_MAPA.txt}`:'';}
 // toque: ?toque=1 liga, ?toque=0 desliga; sem parametro vale a capacidade do aparelho (ponteiro grosso com toque, ou iPad que se diz Mac). CEL: perfil de video e memoria do celular, decidido na carga
 const QT=QS.get('toque'),TOQUE0=QT==='1'||QT!=='0'&&(()=>{try{return navigator.maxTouchPoints>0&&matchMedia('(pointer:coarse)').matches||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;}catch{return false;}})(),CEL=TOQUE0;
 // video no celular. Perfil novo ('celular'): ate 2x de proporcao de pixels e 1,3 milhao de pontos, texturas de relevo/brilho das armas inteiras (1024), anisotropia 4.
@@ -224,10 +224,10 @@ const scene=new T.Scene(); scene.fog=new T.Fog('#bcbfc1',30,230);
  C.fog_fragment=C.fog_fragment.replace(de,'float fs=pow(max(dot(normalize(vFogV),vec3(-.630,.529,.567)),0.),6.);gl_FragColor.rgb=mix(gl_FragColor.rgb,mix(fogColor,fogColor*vec3(1.35,1.18,.95),fs),min(1.,fogFactor*(1.+.5*fs)));');}
 const FOV=62,cam=new T.PerspectiveCamera(FOV,1,.05,400); /* FOV: campo de visao vertical no quadril (~94 graus de lado em 16:9) */ cam.rotation.order='YXZ'; scene.add(cam);
 const skyMat=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,fog:false,vertexShader:'varying vec3 p;void main(){p=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-uniforms:{uS:{value:1}},fragmentShader:`uniform float uS;varying vec3 p;float h(vec2 v){return fract(sin(dot(v,vec2(41.3,289.1)))*43758.5);}
+uniforms:{uS:{value:1},uD:{value:METRO?new T.Vector3(-28,62,34):new T.Vector3(-50,42,45)},uM:{value:METRO?1:0}},fragmentShader:`uniform float uS,uM;uniform vec3 uD;varying vec3 p;float h(vec2 v){return fract(sin(dot(v,vec2(41.3,289.1)))*43758.5);}
 float n(vec2 v){vec2 i=floor(v),f=fract(v);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
-void main(){vec3 d=normalize(p);float y=max(d.y,0.),s=max(dot(d,normalize(vec3(-50.,42.,45.))),0.);
-vec3 c=mix(vec3(.5,.52,.53),mix(vec3(.25,.27,.30),vec3(.15,.27,.47),uS),pow(y,.52)); /* gradiente: horizonte claro e leitoso, azul no alto */ c=mix(c,vec3(.74,.62,.46),pow(1.-y,5.)*(.12+.3*s*s));
+void main(){vec3 d=normalize(p);float y=max(d.y,0.),s=max(dot(d,normalize(uD)),0.);
+vec3 c=mix(vec3(.5,.52,.53),mix(vec3(.25,.27,.30),mix(vec3(.15,.27,.47),vec3(.07,.2,.5),uM),uS),pow(y,.52)); /* gradiente: horizonte claro e leitoso, azul no alto */ c=mix(c,vec3(.74,.62,.46),pow(1.-y,5.)*(.12+.3*s*s));
 vec2 u=d.xz/(y+.16)*1.3;float f=n(u)*.5+n(u*2.1)*.27+n(u*4.3)*.15+n(u*9.)*.08;float k=smoothstep(.5,.8,f)*smoothstep(.02,.26,y); /* nuvens leves: base cinza-azulada, topo claro, mais quentes perto do sol */
 c=mix(c,mix(vec3(.5,.53,.58),vec3(1.02,.98,.9)+vec3(.2,.1,0.)*s*s,smoothstep(.5,.92,f)),k*.82);c+=vec3(1.,.72,.42)*(pow(s,350.)*3.+pow(s,9.)*.2);gl_FragColor=vec4(c,1.);
 #include <tonemapping_fragment>
@@ -237,7 +237,7 @@ function ceuLeve(){{const ss=new T.Scene();ss.add(new T.Mesh(new T.SphereGeometr
 {const es=new T.Scene();es.add(new T.Mesh(new T.SphereGeometry(50,32,20),skyMat));const pm=new T.PMREMGenerator(renderer);skyMat.uniforms.uS.value=0;scene.environment=pm.fromScene(es,.03).texture;skyMat.uniforms.uS.value=1;pm.dispose();}}ceuLeve(); // uS=0: a luz ambiente sai de um ceu de zenite neutro, para a sombra nao azular; // refeito se o aparelho perder o contexto de video
 const hemi=new T.HemisphereLight('#b6c5d8','#5b4c3d',.85);scene.add(hemi);
 const sun=new T.DirectionalLight('#ffd9ad',4); sun.position.set(-50,42,45); sun.castShadow=true;
-sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-60,right:60,top:45,bottom:-45,far:170}); if(CASA){sun.shadow.mapSize.set(4096,4096);Object.assign(sun.shadow.camera,{left:-32,right:32,top:22,bottom:-22,far:130});}if(PRB){sun.position.multiplyScalar(1.7);sun.shadow.mapSize.set(4096,4096);Object.assign(sun.shadow.camera,{left:-78,right:78,top:58,bottom:-58,far:260});}if(CEL)sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.0004; sun.shadow.normalBias=.03; scene.add(sun);
+sun.shadow.mapSize.set(2048,2048); Object.assign(sun.shadow.camera,{left:-60,right:60,top:45,bottom:-45,far:170}); if(CASA){sun.shadow.mapSize.set(4096,4096);Object.assign(sun.shadow.camera,{left:-32,right:32,top:22,bottom:-22,far:130});}if(PRB){sun.position.multiplyScalar(1.7);sun.shadow.mapSize.set(4096,4096);Object.assign(sun.shadow.camera,{left:-78,right:78,top:58,bottom:-58,far:260});}if(METRO){sun.position.set(-28,62,34).multiplyScalar(1.9);sun.shadow.camera.far=300;}if(CEL)sun.shadow.mapSize.set(2048,2048);sun.shadow.bias=-.0004; sun.shadow.normalBias=.03; scene.add(sun);
 // margens seguras (px de CSS) vindas do Concord ou de ?st=&sr=&sb=&sl=: so mexem em variaveis CSS; o 3D continua na tela inteira
 function margens(o){const n=k=>{const v=+o?.[k];return v>0&&v<=200?Math.round(v):0;},s=document.documentElement.style,i=TQ.ins;i[0]=n('top');i[1]=n('right');i[2]=n('bottom');i[3]=n('left');s.setProperty('--st',i[0]+'px');s.setProperty('--sr',i[1]+'px');s.setProperty('--sb',i[2]+'px');s.setProperty('--sl',i[3]+'px');TQ.sujo=true;}
 if(['st','sr','sb','sl'].some(k=>QS.has(k)))margens({top:QS.get('st'),right:QS.get('sr'),bottom:QS.get('sb'),left:QS.get('sl')});else if(window.parent!==window)margens(null); // dentro de um quadro, sem aviso de margens: zero
@@ -472,7 +472,7 @@ function path(from,to,seed=R()*99){const s=near(from),g=near(to);if(!s||!g)retur
 {const L=[...main],o=new T.Object3D(),gr=new T.InstancedMesh(new T.ConeGeometry(.018,.42,3),new T.MeshStandardMaterial({color:'#7c7a4c',roughness:1}),3600),st=new T.InstancedMesh(new T.DodecahedronGeometry(.1,0),mat('#8c8074'),700);let k=0;
 const wild=L.filter(n=>PRB?CID.pronto.GRAMA.some(g=>n.x>g[0]+.5&&n.x<g[2]-.5&&n.z>g[1]+.5&&n.z<g[3]-.5):n.y>=0&&n.e.length<8&&(n.y!==0||n.z<20)&&Math.abs(n.y%3)<.01);
 while(k<3600&&wild.length){const n=wild[R()*wild.length|0],cx=n.x+(R()-.5)*.8,cz=n.z+(R()-.5)*.8;for(let i=0;i<12&&k<3600;i++){o.position.set(cx+(R()-.5)*.3,n.y+.15,cz+(R()-.5)*.3);o.rotation.set((R()-.5)*.7,R()*6,(R()-.5)*.7);o.scale.setScalar(.6+R()*.7);o.updateMatrix();gr.setMatrixAt(k++,o.matrix);}}
-for(let i=0;i<700;i++){const n=L[R()*L.length|0];o.position.set(n.x+(R()-.5),n.y+.02,n.z+(R()-.5));o.rotation.set(R()*6,R()*6,0);o.scale.set(.4+R(),.3+R()*.6,.4+R());o.updateMatrix();st.setMatrixAt(i,o.matrix);}
+for(let i=0;i<700;i++){const n=L[R()*L.length|0];o.position.set(n.x+(R()-.5),n.y+.02,n.z+(R()-.5));o.rotation.set(R()*6,R()*6,0);o.scale.set(.4+R(),.3+R()*.6,.4+R());if(METRO)o.scale.multiplyScalar(i%5?0:.28);o.updateMatrix();st.setMatrixAt(i,o.matrix);}
 gr.receiveShadow=st.receiveShadow=true;gr.frustumCulled=st.frustumCulled=false;scene.add(gr,st);}
 
 /* ---------- armas e jogadores ---------- */
@@ -1040,7 +1040,9 @@ function bot(e,dt){e.think-=dt;e.olharT-=dt;e.sup*=Math.exp(-dt*1.6);const g=GUN
         if(e.burst>=e.bN){e.burst=0;e.shot=Math.max(e.shot,.15+R()*.18+.005*dh+(g.cls==='lmg'?.1:0));}
         _mira.x=dx/l-dz/dh*e.ex;_mira.y=dy/l+e.ey;_mira.z=dz/l+dx/dh*e.ex;fire(e,_mira,g.balas?g.hip*.8:.004);e.safe=0;}}}
     // movimento de combate pela arma: perto demais recua, longe demais avanca pelo caminho, no meio anda de lado ou para para atirar (agachado se o alvo esta longe)
-    if((e.cmT-=dt)<=0){e.cmT=.45+R()*.6+.25*(1-e.sk);e.cmF=dh<P.d0?-1:dh>P.d1*(P.d1<15?1:1.3)?1:0;e.strafe=R()<.5?1:-1;e.parado=!e.cmF&&R()<P.par;agachar(e,e.parado&&dh>15);e.path=e.cmF>0?rota(e,t):[];}
+    if((e.cmT-=dt)<=0){e.cmT=.45+R()*.6+.25*(1-e.sk);e.cmF=dh<P.d0?-1:dh>P.d1*(P.d1<15?1:1.3)?1:0;e.strafe=R()<.5?1:-1;e.parado=!e.cmF&&R()<P.par;agachar(e,e.parado&&dh>15);e.path=e.cmF>0?rota(e,t):[];
+      // mapa aberto: quem leva a bomba nao fica trocando tiro de longe; segue para o ponto atirando
+      if(PRB&&!tdm&&G.carrier===e&&dh>9){e.parado=false;agachar(e,false);e.path=rota(e,G.site);}}
     if(seguir(e)){const v=P.d1<15?5.6:P.vel*1.2;wx=_dir.x*v;wz=_dir.z*v;}
     else if(!e.parado){const fx=dx/dh,fz=dz/dh,ux=-fz*e.strafe+fx*e.cmF*.8,uz=fx*e.strafe+fz*e.cmF*.8,m=Math.hypot(ux,uz);
       if(chao(e.x+ux/m*.9,e.z+uz/m*.9,e.y)){wx=ux/m*P.vel;wz=uz/m*P.vel;}else{e.strafe=-e.strafe;if(e.cmF<0)e.cmF=0;}}} // nao pisa fora do piso andavel (beirada de posto, agua funda)
@@ -1265,6 +1267,8 @@ let last=performance.now();function loop(n){if(n-last<250)quality(n-last);if(fra
 /* ---------- qualidade: Leve (visual original) e Alta (canto central com luz pre-calculada) ---------- */
 const LUZ={leve:{bg:scene.background,env:scene.environment,hemi:.85,sun:4,cor:'#ffd9ad',fog:'#bcbfc1',nf:[30,230],exp:1.05},
   alta:{bg:null,env:null,hemi:.1,sun:5.4,cor:'#ffe0bb',fog:'#b3b6b8',nf:CASA?[14,190]:[30,230],exp:1.02}}; /* nf: onde a neblina comeca e fecha (m) */
+if(METRO)for(const l of[LUZ.leve,LUZ.alta])Object.assign(l,{cor:'#ffedd2',fog:'#aebccb',nf:[70,420]});
+const reflexo=()=>{if(CID?.pronto?.vidros)refletir({T,renderer,scene,vidros:CID.pronto.vidros,CEL});};reflexo(); // cidade grande: dia claro, ar mais limpo
 let ALTA=null,qual='leve',qPedido='leve';
 // desgaste por posicao no mundo (o mesmo ruido DESG da qualidade Leve, lido com a posicao): quebra a repeticao das texturas. W2: parede usa (x+z, altura); face deitada usa o chao
 const W2='vec2 w=vB.y>50.?vW.xz:vec2(vW.x+vW.z,vW.y);'+DG_INI,GASTO={
@@ -1650,7 +1654,7 @@ $('tqSm').onclick=()=>tqOpc('sens',TQ.sens-.1);$('tqSM').onclick=()=>tqOpc('sens
 Object.assign(TQ,{liga:tqLiga,solta:tqSolta,opc:tqOpc,botoes:TB,dedos:TD,estado:()=>({on:TQ.on,f:TQ.f,s:TQ.s,corr:TQ.corr,trig,ads,semi,atrito:TQ.atrito,pe:TQ.pe,mov:tqPapel(1)?.id??-1,olh:tqPapel(2)?.id??-1,dedos:TD.filter(d=>d.papel).map(d=>[d.id,d.papel,d.b?.id||'']),botoes:Object.fromEntries(TB.map(b=>[b.id,{vis:b.vis,dono:b.dono,x:Math.round(b.x),y:Math.round(b.y),r:Math.round(b.r)}]))})});
 // perda do contexto de video (o iPhone tira de quem ficou no fundo): o Three reenvia texturas e geometrias; o ceu e o ambiente, desenhados uma vez, sao refeitos aqui
 cv.addEventListener('webglcontextlost',()=>{$('ctx').style.display='flex';VID.perdas++;VID.sobe=0;});
-cv.addEventListener('webglcontextrestored',()=>{$('ctx').style.display='none';try{if(CEL&&!SEGURO)degrauVid(VID.degrau+1);ceuLeve();estudio();LUZ.leve.bg=scene.background;if(LUZ.alta.bg)LUZ.alta.bg=LUZ.leve.bg;LUZ.leve.env=scene.environment;qualidade(qual);renderer.shadowMap.needsUpdate=true;}catch(e){console.error(e);$('ctx').style.display='flex';}});
+cv.addEventListener('webglcontextrestored',()=>{$('ctx').style.display='none';try{if(CEL&&!SEGURO)degrauVid(VID.degrau+1);ceuLeve();estudio();reflexo();LUZ.leve.bg=scene.background;if(LUZ.alta.bg)LUZ.alta.bg=LUZ.leve.bg;LUZ.leve.env=scene.environment;qualidade(qual);renderer.shadowMap.needsUpdate=true;}catch(e){console.error(e);$('ctx').style.display='flex';}});
 $('ctxR').onclick=()=>location.reload();
 if(CEL)document.body.classList.add('cel'); // no celular os graficos ficam em Leve: a Alta gasta memoria demais para o Safari do iPhone
 if(TOQUE0)tqLiga(true,false);else tqOpcUI();
