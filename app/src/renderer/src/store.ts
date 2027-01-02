@@ -223,7 +223,8 @@ export interface State {
   /** Pessoas que eu bloqueei: as mensagens delas ficam escondidas e a voz, muda. */
   blocked: string[];
   /** Avisos do admin que eu ainda não li. */
-  warnings: { text: string; at: number }[];
+  /** Avisos guardados até a pessoa confirmar. Com `game`, é a boa notícia de um jogo aprovado. */
+  warnings: { text: string; at: number; game?: string | null }[];
   /** Coisas novas para o admin olhar (fila, denúncias). Só conta para a conta do admin. */
   adminAlerts: number;
   /** Motivo de a conta ter sido fechada (suspensa ou banida), mostrado na tela de entrada. */

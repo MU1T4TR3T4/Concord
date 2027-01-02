@@ -12,7 +12,8 @@ async function conta(username, code) {
   ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) w.get(m.id)?.(m); else ev.push(m); };
   const op = (o, d = {}) => new Promise((f) => { const id = ++n; w.set(id, f); ws.send(JSON.stringify({ id, op: o, d })); });
   await op('auth', { token: r.token });
-  return { op, ev, ws, up: (p, body = '') => fetch(H + p, { method: 'POST', headers: { Authorization: `Bearer ${r.token}` }, body }).then((x) => x.json()) };
+  const entrar = async () => { const s = new WebSocket(`${H.replace('http', 'ws')}/ws`); await new Promise((f) => { s.onopen = f; }); const a = new Promise((f) => { s.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id === 1) f(m.d); }; }); s.send(JSON.stringify({ id: 1, op: 'auth', d: { token: r.token } })); const d = await a; s.close(); return d; };
+  return { op, ev, ws, entrar, up: (p, body = '') => fetch(H + p, { method: 'POST', headers: { Authorization: `Bearer ${r.token}` }, body }).then((x) => x.json()) };
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 async function jogo(p, name, html) {
@@ -48,7 +49,11 @@ t('script lista', script('fila').includes(limpo));
 const b = script('baixar', limpo); t('script baixa, antivírus limpo, 5 fotos', b.includes('"antivirus": "limpo"') && b.includes('jogo-5') && b.includes('"falhas": []'), b);
 t('script libera', script('liberar', limpo, 'Jogo simples, sem risco').includes('Liberado'));
 await new Promise((f) => setTimeout(f, 300));
-t('criador avisado', ana.ev.some((m) => m.ev === 'notice' && m.d.text.includes('"Limpo" foi liberado')));
+t('criador avisado', ana.ev.some((m) => m.ev === 'admin.warning' && m.d.game === limpo && m.d.text.includes('"Limpo" foi aprovado')));
+t('quem estava fora vê ao entrar', (await ana.entrar()).warnings.some((w) => w.game === limpo));
+await ana.op('warning.ack'); t('depois de ler, some', !(await ana.entrar()).warnings.length);
+await ana.up(`/api/games/${limpo}/version`); await ana.up(`/api/games/${limpo}/file?path=index.html&i=0`, 'versao 2'); await ana.up(`/api/games/${limpo}/done?entry=index.html`);
+await adm.op('admin.game.approve', { gameId: limpo, v: 2 }); t('versão nova: texto próprio', (await ana.entrar()).warnings.some((w) => w.text.includes('versão nova') && w.game === limpo));
 t('histórico registra', JSON.stringify((await adm.op('admin.log')).d ?? '').includes('revisão automática liberou'));
 t('script não libera sem baixar', script('liberar', mau, 'teste').startsWith('ERRO'));
 console.log(`${ok} certos, ${bad} errados`); for (const p of [adm, ana, bia]) p.ws.close(); process.exitCode = bad ? 1 : 0;
