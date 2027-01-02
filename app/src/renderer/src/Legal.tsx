@@ -117,6 +117,7 @@ export function JogosTexto() {
       <h3>Não envie o projeto, só o jogo pronto</h3>
       <ul>
         <li>O Concord precisa apenas do jogo exportado para navegador. O projeto do Unity, do Godot, do Blender ou de outra ferramenta fica com você.</li>
+        <li>Se o seu jogo é feito direto em HTML e JavaScript, o arquivo que você envia já é o código do jogo, e ele fica guardado no nosso servidor. Com "Embaralhar o código" marcado, isso é feito no seu aparelho, e só a versão embaralhada chega aqui.</li>
         <li>Pastas de projeto e arquivos de código-fonte comuns (TypeScript, .git, .blend, .psd e parecidos) são tirados no seu aparelho, antes do envio.</li>
         <li>Os mapas de código (.map), que mostram o código original, também são tirados.</li>
         <li>Nunca deixe senha ou chave de acesso dentro do jogo.</li>
