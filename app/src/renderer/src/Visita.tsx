@@ -12,6 +12,7 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
   const [data, setData] = useState<Vitrine | null>(null);
   const [error, setError] = useState('');
   const [playing, setPlaying] = useState<Game | null>(null);
+  const [saiu, setSaiu] = useState<Game | null>(null);
   const [ask, setAsk] = useState<Game | null>(null);
   const [text, setText] = useState<'regras' | 'privacidade' | null>(null);
   const load = () => { setError(''); vitrine().then(setData).catch(() => setError('Não consegui carregar os jogos. Confira a internet.')); };
@@ -22,9 +23,11 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
     if (localStorage.getItem(ADULTO)) setPlaying(g);
     else setAsk(g);
   };
+  const criar = () => { setWantsPublish(false); onAuth('register'); };
+  const publicar = () => { setWantsPublish(true); onAuth('register'); };
   const many = (g: Game) => (g.maxPlayers ?? 1) > 1;
 
-  if (playing) return <VisitaJogo game={playing} onClose={() => { setPlaying(null); load(); }} onAuth={onAuth} />;
+  if (playing) return <VisitaJogo game={playing} onClose={() => { setSaiu(playing); setPlaying(null); load(); }} onAuth={onAuth} />;
   return (
     <div className="visita">
       <header className="visita-bar">
@@ -66,19 +69,36 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
         )}
         {data && !s.pendingGame && (
           <>
-            <section className="visita-hero">
-              <h1>Jogue o que a galera está criando.</h1>
-              <p>Abra um jogo e jogue na hora, sem instalar nada. Com uma conta você chama os amigos, conversa por voz e publica o seu.</p>
-              <div className="game-actions">
-                <button className="btn primary" onClick={() => { setWantsPublish(false); onAuth('register'); }}>Criar conta grátis</button>
-                <button className="btn ghost" onClick={() => { setWantsPublish(true); onAuth('register'); }}><Icon name="upload" size={15} /> Publicar meu jogo</button>
+            {saiu && (
+              <div className="visita-convite">
+                <p><strong>Gostou de {saiu.name}?</strong> Com uma conta grátis você joga com os amigos e conversa por voz.</p>
+                <button className="btn primary small" onClick={() => onAuth('register')}>Criar conta grátis</button>
+                <button className="btn ghost small" onClick={() => setSaiu(null)}>Agora não</button>
               </div>
-            </section>
+            )}
+            <Palco games={destaques(data)} onPlay={play} onPublish={publicar} />
             <GameFeed games={data.games} stats={data.stats} onOpen={setOpen}
               actions={(g) => <>
                 <button className="btn primary small" onClick={() => play(g)}><Icon name="play" size={14} /> Jogar</button>
                 <button className="btn ghost small" onClick={() => setOpen(g)}>Ver página</button>
               </>} />
+            <section className="visita-partes">
+              <div>
+                <h2>Jogue com os amigos</h2>
+                <p>Crie um grupo, mande o convite e conversem por voz na mesma partida.</p>
+                <button className="btn primary" onClick={criar}>Criar conta grátis</button>
+              </div>
+              <div>
+                <h2>Publique o seu jogo</h2>
+                <p>Solte a pasta do jogo e ele ganha uma página própria, com link para mandar a quem quiser.</p>
+                <button className="btn ghost" onClick={publicar}>Publicar meu jogo</button>
+              </div>
+              <div>
+                <h2>Construa com a gente</h2>
+                <p>Monte um mapa para o Bala City no editor e envie. Depois da conferência, todo mundo pode jogar nele.</p>
+                <button className="btn ghost" onClick={criar}>Criar um mapa</button>
+              </div>
+            </section>
           </>
         )}
         <footer className="visita-foot muted small">
@@ -101,6 +121,46 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
       )}
       {text && <LegalModal kind={text} onClose={() => setText(null)} />}
     </div>
+  );
+}
+
+/** Os jogos do palco: só os que têm capa, os mais jogados da semana primeiro. */
+function destaques({ games, stats }: Vitrine): Game[] {
+  const n = (g: Game) => stats[g.id]?.semana ?? 0;
+  return games.filter((g) => g.cover).sort((a, b) => n(b) - n(a)).slice(0, 4);
+}
+
+/** Abertura do site: a imagem grande é de um jogo de verdade, e o botão já abre esse jogo. */
+function Palco({ games, onPlay, onPublish }: { games: Game[]; onPlay: (g: Game) => void; onPublish: () => void }) {
+  const [i, setI] = useState(0);
+  const [parado, setParado] = useState(false);
+  const g = games[i % (games.length || 1)];
+  useEffect(() => {
+    if (parado || games.length < 2 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const t = setInterval(() => setI((x) => (x + 1) % games.length), 6000);
+    return () => clearInterval(t);
+  }, [parado, games.length]);
+  return (
+    <section className="palco" onMouseEnter={() => setParado(true)} onMouseLeave={() => setParado(false)} onFocus={() => setParado(true)}>
+      {games.map((x) => <img key={x.id} className={`palco-fundo${x === g ? ' on' : ''}`} src={SERVER_URL + x.cover!} alt="" />)}
+      <div className="palco-texto">
+        <h1>Jogue o que a galera está criando.</h1>
+        <p>Escolha um jogo e entre na hora. Sem instalar nada e sem criar conta.</p>
+        <div className="game-actions">
+          {g && <button className="btn primary" onClick={() => onPlay(g)}><Icon name="play" size={16} /> Jogar {g.name}</button>}
+          <button className="btn palco-publicar" onClick={onPublish}><Icon name="upload" size={15} /> Publicar meu jogo</button>
+        </div>
+      </div>
+      {games.length > 1 && (
+        <div className="palco-jogos" role="group" aria-label="Jogos em destaque">
+          {games.map((x, n) => (
+            <button key={x.id} className={x === g ? 'on' : ''} aria-pressed={x === g} onClick={() => { setParado(true); setI(n); }}>
+              <img src={SERVER_URL + x.cover!} alt="" /><span className="ellipsis">{x.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
