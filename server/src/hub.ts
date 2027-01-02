@@ -104,7 +104,7 @@ const MAP_FICHAS: Record<string, Ficha> = { 'linha-de-fogo': fichaBalaCity as un
 const MAX_MAPS = 300;
 const MAX_MAPS_PER_USER = 10;
 const BUILTIN_GAMES = [
-  { id: 'linha-de-fogo', mapas: true, name: 'Bala City', about: 'Tiro em primeira pessoa, 5 contra 5. Quem está na sala joga a mesma partida.', url: '/games/linha-de-fogo/', cover: '/games/concord/capas/bala-city.jpg' },
+  { id: 'linha-de-fogo', mapas: true, name: 'Bala City', about: 'Jogo de tiro em mapas reais, 5 contra 5: entre com quem estiver online, e robôs completam os times. Dá para criar o mapa da sua cidade.', url: '/games/linha-de-fogo/', cover: '/games/concord/capas/bala-city.jpg' },
   { id: 'sinuca', name: 'Sinuca do Boteco', about: 'Sinuca em primeira pessoa num boteco, com ficha, cerveja e aposta. Dois jogam e o resto da sala assiste. No computador, com mouse; no celular, com botões na tela.', url: '/games/sinuca/', cover: '/games/concord/capas/sinuca.jpg' },
 ];
 const GAME_CHUNK_BYTES = 1_500_000; // cada pedaço cabe com folga no limite de 2 MB por linha do banco

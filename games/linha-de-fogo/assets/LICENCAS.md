@@ -20,6 +20,17 @@ Baixados em 2026-12-28. Texturas 2K JPG, modelos glTF 1K, céu HDR 2K.
 
 Os arquivos em `modelos/` são versões simplificadas por nós a partir de `originais/`.
 
+### Avenida Paulista (`jogo/cidade/`)
+
+Também do Poly Haven, CC0 1.0. Texturas 2K JPG, reduzidas por nós para 1024 pontos.
+
+| Item | Autoria | Licença |
+|---|---|---|
+| [asphalt_04](https://polyhaven.com/a/asphalt_04) | Jenelle van Heerden, Sergej Majboroda | CC0 1.0 |
+| [concrete_pavement](https://polyhaven.com/a/concrete_pavement) | Charlotte Baglioni | CC0 1.0 |
+| [concrete_wall_008](https://polyhaven.com/a/concrete_wall_008) | Dario Barresi, Charlotte Baglioni | CC0 1.0 |
+| [granite_tile_03](https://polyhaven.com/a/granite_tile_03) | Charlotte Baglioni | CC0 1.0 |
+
 ## Bonecos
 
 Os soldados (`bonecos/soldados.bin`) são nossos, gerados por código. `bonecos/imp/reduzir.js` é o redutor de malha do [meshoptimizer](https://github.com/zeux/meshoptimizer) 0.20 (Arseny Kapoulkine), licença MIT.

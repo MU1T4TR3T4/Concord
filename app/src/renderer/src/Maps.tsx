@@ -151,7 +151,8 @@ export function MapsSection({ s, game }: { s: State; game: Game }) {
   const [data, setData] = useState<{ public: GameMap[]; mine: GameMap[] } | null>(null);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
-  const [edit, setEdit] = useState<{ map?: GameMap; data?: string } | null>(null);
+  const [edit, setEdit] = useState<{ map?: GameMap; data?: string; importado?: boolean } | null>(null);
+  const [ia, setIa] = useState(false);
   const [reporting, setReporting] = useState<GameMap | null>(null);
   const [rev, setRev] = useState(0);
   const reload = () => setRev((r) => r + 1);
@@ -184,9 +185,11 @@ export function MapsSection({ s, game }: { s: State; game: Game }) {
         <h2>Mapas da comunidade</h2>
         <span className="grow" />
         {wide
-          ? <button className="btn primary small" onClick={() => setEdit({})}><Icon name="plus" size={14} /> Criar mapa</button>
+          ? <><button className="btn ghost small" onClick={() => setIa(true)}>Montar com o Claude</button>
+            <button className="btn primary small" onClick={() => setEdit({})}><Icon name="plus" size={14} /> Criar mapa</button></>
           : <span className="muted small">O editor de mapas abre no computador.</span>}
       </div>
+      <p>Jogue em lugares de verdade: monte um pedaço da sua cidade, teste no jogo e mande para a gente. Se for aprovado, entra no jogo com o seu nome.</p>
       <p className="muted small">Para jogar um mapa da comunidade, escolha ele no menu do jogo, na lista de mapas.</p>
       {error && <div className="error">{error}</div>}
       <input type="search" placeholder="Buscar pela cidade, nome ou autor" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -231,6 +234,7 @@ export function MapsSection({ s, game }: { s: State; game: Game }) {
       {edit && fichaDe(game.id) && (
         <MapEditor s={s} game={game} ficha={fichaDe(game.id)!} start={edit} onClose={() => { setEdit(null); reload(); }} />
       )}
+      {ia && fichaDe(game.id) && <MapaComIA game={game} ficha={fichaDe(game.id)!} onClose={() => setIa(false)} onReady={(data) => { setIa(false); setEdit({ data, importado: true }); }} />}
       {reporting && <ReportModal kind="map" targetId={reporting.id} label={`o mapa "${reporting.name}"`} onClose={() => setReporting(null)} />}
     </section>
   );
@@ -329,13 +333,84 @@ function mapaNovo(gameId: string): Mapa {
 const slug = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'meu-mapa';
 const DRAFT = (gameId: string, id?: string) => `concord.mapa.${gameId}.${id ?? 'novo'}`;
 
-function MapEditor({ s, game, ficha, start, onClose }: { s: State; game: Game; ficha: Ficha; start: { map?: GameMap; data?: string }; onClose: () => void }) {
+/** O pedido que a pessoa cola no Claude: o formato, as peças que o jogo aceita e um exemplo que passa na conferência. */
+const pedidoIA = (game: Game, ficha: Ficha, lugar: string) => `Monte um mapa para o jogo "${game.name}", um jogo de tiro 5 contra 5 em lugares reais.
+Lugar: ${lugar}
+
+Como fazer:
+1. Use o que você sabe do lugar (ruas, praça, prédios conhecidos). Se puder pesquisar na internet, pesquise antes. Se não souber como é, me pergunte em vez de inventar.
+2. Faça um pedaço pequeno que um morador reconheça na hora. Coloque prédios de fundo em volta.
+3. Espalhe proteção (muros, carros, caixas, canteiros) e deixe pelo menos dois caminhos até cada ponto, A e B.
+4. Um time nasce de cada lado, com distâncias parecidas até A e até B, e sem um ver o outro ao nascer.
+5. Responda só com o arquivo JSON completo, sem comentários.
+
+Medidas em metros: x e z no chão, com o centro do mapa em 0,0; y para cima. "pontos" e "renascer" são [x, y, z]. "renascer" são os lugares onde os jogadores voltam.
+"id" usa letras minúsculas, números e hífen. "estado" é a sigla.
+
+Regras e peças aceitas (use só estes tipos, campos e limites):
+${JSON.stringify(ficha)}
+
+Exemplo do formato:
+${JSON.stringify(mapaNovo(game.id))}`;
+
+/** Montar o mapa fora daqui, no Claude, e trazer o arquivo. Ele passa pela mesma conferência, teste e aprovação. */
+function MapaComIA({ game, ficha, onClose, onReady }: { game: Game; ficha: Ficha; onClose: () => void; onReady: (data: string) => void }) {
+  const [lugar, setLugar] = useState('');
+  const [texto, setTexto] = useState('');
+  const [note, setNote] = useState('');
+  const [erros, setErros] = useState<string[]>([]);
+  const copiar = (t: string, ok: string) => {
+    const falhou = () => setNote('Não deu para copiar. Libere a área de transferência para o Concord e tente de novo.');
+    if (!navigator.clipboard) return falhou();
+    navigator.clipboard.writeText(t).then(() => setNote(ok), falhou);
+  };
+  const abrir = () => {
+    // O Claude costuma devolver o arquivo dentro de um bloco de código: fica só o que está entre as chaves.
+    const a = texto.indexOf('{'), b = texto.lastIndexOf('}');
+    const limpo = a >= 0 && b > a ? texto.slice(a, b + 1) : texto;
+    const r = conferirMapa(limpo, ficha);
+    setNote('');
+    if (!r.ok) return setErros(r.erros);
+    let rascunho = false;
+    try { rascunho = Boolean(localStorage.getItem(DRAFT(game.id))); } catch { /* sem rascunho */ }
+    if (rascunho && !window.confirm('Você tem um mapa novo começado neste aparelho. Trocar por este? O começado se perde.')) return;
+    onReady(JSON.stringify(r.mapa));
+  };
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal">
+        <h2>Montar com o Claude</h2>
+        <label className="field"><span className="field-label">1. Que lugar?</span>
+          <input value={lugar} maxLength={120} onChange={(e) => setLugar(e.target.value)} placeholder="Ex.: praça central de Taquara, RS" /></label>
+        <button className="btn primary small" disabled={lugar.trim().length < 4} onClick={() => copiar(pedidoIA(game, ficha, lugar.trim()), 'Pedido copiado. Cole no Claude (claude.ai) e espere o arquivo.')}><Icon name="copy" size={14} /> Copiar o pedido</button>
+        <label className="field"><span className="field-label">2. Cole aqui o que o Claude respondeu</span>
+          <textarea rows={6} value={texto} onChange={(e) => { setTexto(e.target.value); setErros([]); }} placeholder="{ &quot;formato&quot;: 1, … }" /></label>
+        <label className="muted small">Ou escolha o arquivo: <input type="file" accept=".json,application/json,text/plain" onChange={(e) => { const f = e.target.files?.[0]; if (f) void f.text().then((t) => { setTexto(t); setErros([]); }); }} /></label>
+        {note && <div className="success small">{note}</div>}
+        {erros.length > 0 && (
+          <div className="error small">
+            <b>O mapa ainda tem {erros.length === 1 ? 'um erro' : `${erros.length} erros`}:</b>
+            <ul>{erros.slice(0, 8).map((e) => <li key={e}>{e}</li>)}</ul>
+            <button className="btn ghost small" onClick={() => copiar(`O mapa não passou na conferência. Corrija e mande o JSON completo de novo:\n- ${erros.join('\n- ')}`, 'Erros copiados. Cole na mesma conversa com o Claude.')}>Copiar os erros para o Claude</button>
+          </div>
+        )}
+        <p className="muted small">O mapa é montado com as peças do nosso jogo. Modelos 3D prontos (GLB, OBJ) ainda não entram.</p>
+        <div className="modal-actions">
+          <button className="btn ghost" onClick={onClose}>Cancelar</button>
+          <button className="btn primary" disabled={!texto.trim()} onClick={abrir}>Abrir no editor</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MapEditor({ s, game, ficha, start, onClose }: { s: State; game: Game; ficha: Ficha; start: { map?: GameMap; data?: string; importado?: boolean }; onClose: () => void }) {
   const [mapId, setMapId] = useState(start.map?.id);
   const [info, setInfo] = useState<GameMap | undefined>(start.map);
   const [mapa, setMapaRaw] = useState<Mapa>(() => {
     // Rascunho guardado neste aparelho (mais novo que o do servidor) ou o do servidor ou um mapa novo.
     try {
-      const local = localStorage.getItem(DRAFT(game.id, start.map?.id));
+      const local = start.importado ? null : localStorage.getItem(DRAFT(game.id, start.map?.id));
       if (local) return JSON.parse(local) as Mapa;
     } catch { /* sem rascunho */ }
     if (start.data) {
@@ -352,7 +427,7 @@ function MapEditor({ s, game, ficha, start, onClose }: { s: State; game: Game; f
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(Boolean(start.importado));
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<{ kind: 'pan' | 'obj'; sx: number; sz: number; px: number; py: number; orig: string; sel: Sel } | null>(null);
 

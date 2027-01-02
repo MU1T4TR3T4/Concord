@@ -10,6 +10,7 @@ import { GameUpload } from './Envio';
 import { shrinkImage } from './preparo';
 import { ReportModal } from './Safety';
 import { QuickPlay, RoomPanel, ServersSection } from './Rooms';
+import { quickPlay } from './partida';
 import { leaveRoom, roomHooks, roomSend, type RoomPlayer } from './partida';
 import { MapsSection } from './Maps';
 
@@ -22,6 +23,8 @@ import { MapsSection } from './Maps';
  *   jogo -> app   { concord: 1, t: 'ready', boneco? }           a página carregou; `boneco: true` pede os bonecos 3D
  *                 { concord: 1, t: 'send', d, to? }             entrega `d` aos outros jogadores
  *                 { concord: 1, t: 'close' }                    pede para fechar
+ *                 { concord: 1, t: 'online' }                   (jogo da casa, sozinho) entra num servidor aberto ou abre um
+ *                 { concord: 1, t: 'mapas' }                    (jogo da casa) fecha e mostra os mapas da comunidade
  *                 { concord: 1, t: 'salvar', d }                guarda `d` neste aparelho (volta em `init.salvo`)
  *   (nos jogos que pedem, cada jogador pode trazer `boneco: { url, tipo, v }`, o "Meu personagem" da pessoa)
  *   app -> jogo   { concord: 1, t: 'init', me, hostId, players, solo }
@@ -97,6 +100,8 @@ export function roomGame(s: State, channelId: string): { game: Game; players: Pl
 /** O quadro do jogo não tem armazenamento próprio: miras, adesivos e escolhas dele ficam aqui, por conta e por jogo. */
 const saveKey = (gameId: string, userId: string) => `jogo:${gameId}:${userId}`;
 const MAX_SAVE = 20_000;
+/** Jogos da casa guardam mais: os adesivos de arma que a pessoa manda (até 8 imagens pequenas). */
+const MAX_SAVE_BUILTIN = 600_000;
 
 function readSave(gameId: string, userId: string): unknown {
   try {
@@ -106,10 +111,10 @@ function readSave(gameId: string, userId: string): unknown {
   }
 }
 
-function writeSave(gameId: string, userId: string, d: unknown) {
+function writeSave(gameId: string, userId: string, d: unknown, max: number) {
   try {
     const text = JSON.stringify(d);
-    if (d && typeof d === 'object' && text.length <= MAX_SAVE) localStorage.setItem(saveKey(gameId, userId), text);
+    if (d && typeof d === 'object' && text.length <= max) localStorage.setItem(saveKey(gameId, userId), text);
   } catch { /* sem espaço ou bloqueado: o jogo segue sem guardar */ }
 }
 
@@ -137,6 +142,9 @@ export function GamePlayer({ s }: { s: State }) {
   // Em um servidor de jogo, quem está na partida vem da própria sala, não da chamada de voz.
   const room = play.roomId && s.room?.info.id === play.roomId ? s.room : null;
   const solo = play.solo && !play.roomId;
+  const maxSave = game?.builtin ? MAX_SAVE_BUILTIN : MAX_SAVE;
+  /** Servidor aberto: o jogo começa a partida sozinho, sem esperar alguém apertar. */
+  const auto = room?.info.vis === 'aberto';
   const [panel, setPanel] = useState(false);
   const [seen, setSeen] = useState(0);
   const heard = room?.chat.filter((c) => c.from !== s.me!.id && !s.blocked.includes(c.from)).at(-1)?.em ?? 0;
@@ -163,7 +171,7 @@ export function GamePlayer({ s }: { s: State }) {
     waiting.current = false;
     started.current = true;
     const extra = game?.mapas || play.teste ? { mapas: maps.current.list, ...(maps.current.teste ? { teste: maps.current.teste } : {}) } : {};
-    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id), ...extra });
+    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id), maxSalvo: maxSave, auto, online: Boolean(game?.builtin), ...extra });
   };
 
   useEffect(() => {
@@ -182,9 +190,16 @@ export function GamePlayer({ s }: { s: State }) {
         if (play.roomId) roomSend(m.d, typeof m.to === 'string' ? m.to : undefined);
         else if (!latest.current.solo) sendNow('game.msg', typeof m.to === 'string' ? { d: m.d, to: m.to } : { d: m.d });
       } else if (m.t === 'salvar') {
-        writeSave(play.gameId, latest.current.me.id, m.d);
+        writeSave(play.gameId, latest.current.me.id, m.d, maxSave);
       } else if (m.t === 'close') {
         quitGame();
+      } else if (m.t === 'online' && game?.builtin && latest.current.solo && !play.teste) {
+        // Dá certo: a tela do jogo é trocada pela da partida. Não dá: o jogo continua aberto e avisa.
+        quickPlay(play.gameId).catch((err: Error) => post({ t: 'online.erro', motivo: err.message }));
+      } else if (m.t === 'mapas' && game?.builtin) {
+        quitGame();
+        setView({ kind: 'games', gameId: play.gameId });
+        window.setTimeout(() => document.querySelector('.maps-section')?.scrollIntoView({ behavior: 'smooth' }), 400);
       } else if (m.t === 'mapa.pedir') {
         const q = m as unknown as { id?: unknown; versao?: unknown };
         const id = String(q.id ?? '');

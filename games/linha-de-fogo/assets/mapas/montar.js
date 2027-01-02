@@ -1,18 +1,18 @@
 // Monta um mapa de cidade a partir do arquivo de dados (formato 1, ja conferido por conferir.js com ficha.json). Nenhum mapa traz programa: so a lista de pecas.
 // Medidas em metros, x e z no chao, y para cima; giro em graus. Colisao so em caixas alinhadas, por isso o giro das pecas anda de 90 em 90.
-import{metropole,refletir}from'./metropole.js';export{refletir};
+import{metropole,refletir}from'./metropole.js';import{objetos}from'./objetos.js';export{refletir};
 // Tetos para abrir em celular simples (Parobe usa perto da metade): triangulos, bloqueios e pecas com desenho proprio (placas, letreiros, lonas).
 export const TETO={tri:200000,bloqueios:600,avulsas:200};
 export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MATB,CEL}){
  const uso={tri:0,bloqueios:0,avulsas:0},frase={tri:'O mapa ficou pesado demais para celular. Tire prédios, andares ou árvores.',bloqueios:'O mapa tem bloqueios demais. Tire muros e peças pequenas ou use prédios de contorno mais simples.',avulsas:'O mapa tem placas, tendas e letreiros demais. Tire alguns ou use menos prédios perto da área de jogo.'};
  const gasta=(k,n)=>{if((uso[k]+=n)>TETO[k])throw Object.assign(new Error('mapa pesado: '+k),{frase:frase[k]});};
- const scene={add(m){const g=m.geometry;if(g)gasta('tri',(g.index?g.index.count:g.attributes.position.count)/3*(m.isInstancedMesh?m.count:1));if(!m.userData.s)gasta('avulsas',1);cena.add(m);}};
+ const scene={add(m){const g=m.geometry;if(g)gasta('tri',m.userData.peso??(g.index?g.index.count:g.attributes.position.count)/3*(m.isInstancedMesh?m.count:1));if(!m.userData.s)gasta('avulsas',1);cena.add(m);}};
  const mesh=(...a)=>{gasta('tri',12);return malha(...a);},box=(...a)=>{gasta('bloqueios',1);if(a[6])gasta('tri',12);return caixa(...a);};
  const ASF='#3e3f41',CAL='#a39e94',GRA='#5f7a3c',PISO='#b59f8c',CON='#97938a',TEL='#a4583c',MUR='#b5aea0',VID='#1b2830',FER='#5d6164',BRA='#d8d4c8',TAP='#4d7a5a',MAD='#8a6a48',TRO='#6b6055',HEX='#8f8d86',AZU='#6699aa',RIPA='#7a4630',PED='#a0705f',BEG='#cbb59b',VER='#9c3d36',TME='#8d8072',CX=['#87443a','#4a656c','#a08550','#8b8f92'];
  const TOM=['#d9cfb8','#cfd3cc','#dcc7a4','#c9b7a0','#b9c7c9','#d8b9a0','#c7cdb4','#e0dbcf','#b7a99b','#d2b270','#a9b8b0','#c79a86'];
  const cor=(c,o)=>mats[c]??=new T.MeshStandardMaterial({color:c,...o});
  cor(VID,{roughness:.12,metalness:.55});cor('#e8e2d0',{roughness:.5});
- ['#c8281f','#1f8fc4','#e2572b','#1c3f8f','#f1c21b','#2c7d45','#f2efe6','#2b2e33'].forEach(c=>cor(c,{roughness:.55}));const LAT=['#c9ccce','#2b2f33','#7c1f1c','#e6e4de','#2f4a68','#8b8f92'];LAT.forEach(c=>cor(c,{roughness:.32,metalness:.35}));cor('#121314',{roughness:.9});cor('#d8a11c',{roughness:.5});cor('#2c6b3f',{roughness:.5});
+ ['#c8281f','#1f8fc4','#e2572b','#1c3f8f','#f1c21b','#2c7d45','#f2efe6','#2b2e33'].forEach(c=>cor(c,{roughness:.55}));const LAT=['#c9ccce','#2b2f33','#7c1f1c','#e6e4de','#2f4a68','#8b8f92'];LAT.forEach(c=>cor(c,{roughness:.24,metalness:.3}));cor('#121314',{roughness:.9});cor('#d8a11c',{roughness:.5});cor('#2c6b3f',{roughness:.5});
  const MATE={reboco:MUR,tijolo:'#a0705f',concreto:CON,madeira:MAD,metal:'#8b8f92',vidro:VID,telha:TEL,calcada:CAL,ladrilho:HEX,asfalto:ASF,grama:GRA,terra:'#8b8379',pedra:TRO};
  const mx=M.tamanho.x/2,mz=M.tamanho.z/2,GRAMA=[],deitado=p=>(p.giro??0)%180!==0,de=t=>M.pecas.filter(q=>q.tipo===t),grau=Math.PI/180;
  const casca=(p,h,c,base=0)=>{const P=[],U=[],A=[],N=[];p.forEach((a,i)=>{const b=p[(i+1)%p.length],l=Math.hypot(b[0]-a[0],b[1]-a[1]);if(l<.05)return;const nx=(b[1]-a[1])/l,nz=-(b[0]-a[0])/l;
@@ -48,14 +48,11 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
  const barra=(a,b,e,c)=>{const p=new T.Vector3(...a),q=new T.Vector3(...b),d=q.clone().sub(p),l=d.length(),m=new T.Mesh(new T.BoxGeometry(e,l,e),mat(c));m.position.copy(p.add(q).multiplyScalar(.5));m.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),d.normalize());m.castShadow=true;m.receiveShadow=true;m.userData.s=1;scene.add(m);};
  const extr=(pts,w,c,x,y,z,ry,bv=.05)=>{const s=new T.Shape(pts.map(p=>new T.Vector2(...p))),g=new T.ExtrudeGeometry(s,{depth:w-2*bv,bevelEnabled:true,bevelSize:bv,bevelThickness:bv,bevelSegments:2,steps:1});g.translate(0,0,-(w-2*bv)/2);const m=new T.Mesh(g,mat(c));m.position.set(x,y,z);m.rotation.y=ry;m.castShadow=m.receiveShadow=true;m.userData.s=1;scene.add(m);};
  const roda=(x,y,z,ry,r=.31)=>{const g=new T.CylinderGeometry(r,r,.2,18);g.rotateX(Math.PI/2);const m=new T.Mesh(g,mat('#121314'));m.position.set(x,y,z);m.rotation.y=ry;m.castShadow=true;m.userData.s=1;scene.add(m);const h=new T.CylinderGeometry(r*.6,r*.6,.215,12);h.rotateX(Math.PI/2);const n=new T.Mesh(h,mat('#8b8f92'));n.position.copy(m.position);n.rotation.y=ry;n.userData.s=1;scene.add(n);};
- const carro=(x,z,ao,c,inv)=>{const ry=(ao==='x'?0:Math.PI/2)+(inv?Math.PI:0),C=Math.cos(ry),S=Math.sin(ry),em=(u,d)=>[x+u*C+d*S,z-u*S+d*C];
-  extr([[-1.95,.3],[-2,.62],[-1.93,.92],[-1.2,.98],[.85,.95],[1.75,.82],[2,.62],[1.98,.3]],1.72,c,x,0,z,ry);extr([[-1.88,.9],[-1.45,1.4],[-1.1,1.46],[.05,1.46],[.95,.92]],1.5,VID,x,0,z,ry,.06);extr([[-1.5,1.42],[-1.1,1.51],[.05,1.51],[.22,1.42]],1.46,c,x,0,z,ry,.03);
-  extr([[-.62,.92],[-.6,1.46],[-.5,1.46],[-.52,.92]],1.62,c,x,0,z,ry,.02);for(const u of[-1.25,1.25])for(const d of[-.8,.8]){const[a,b]=em(u,d);roda(a,.31,b,ry);}
-  for(const d of[-.6,.6]){const[a,b]=em(2.02,d),[e,f]=em(-2.02,d),w=ao==='x'?[.03,.17]:[.17,.03];mesh(a-w[0],a+w[0],.6,.74,b-w[1],b+w[1],'#e8e2d0');mesh(e-w[0],e+w[0],.66,.84,f-w[1],f+w[1],'#7c1f1c');}
-  const[a,b]=ao==='x'?[2.03,.88]:[.88,2.03];MATB.set(box(x-a,x+a,0,.96,z-b,z+b,null),1);const q=inv?.35:-.35,[e,f]=ao==='x'?[1.15,.78]:[.78,1.15];MATB.set(ao==='x'?box(x+q-e,x+q+e,.96,1.52,z-f,z+f,null):box(x-e,x+e,.96,1.52,z-q-f,z-q+f,null),1);};
+ const carro=(x,z,ao,c,inv)=>{const ry=(ao==='x'?0:Math.PI/2)+(inv?Math.PI:0);
+  OB.carro(x,z,ry,c,fino('carro',18));
+  const[a,b]=ao==='x'?[2.03,.88]:[.88,2.03];const bx=box(x-a,x+a,0,.96,z-b,z+b,null);bx.oco=1;MATB.set(bx,1);const q=inv?.35:-.35,[e,f]=ao==='x'?[1.15,.78]:[.78,1.15];MATB.set(ao==='x'?box(x+q-e,x+q+e,.96,1.52,z-f,z+f,null):box(x-e,x+e,.96,1.52,z-q-f,z-q+f,null),1);};
  const onibus=(x,z,ry,c)=>{const l=4.9,ao=ry?'z':'x',[a,b]=ry?[1.25,l]:[l,1.25];box(x-a,x+a,.35,3.1,z-b,z+b,null);extr([[-l,.4],[-l,2.9],[-l+.15,3.05],[l-.25,3.05],[l,2.6],[l,.4]],2.5,c,x,0,z,ry);const v=(u0,u1,y0,y1,d)=>{const[p,q,r,s]=ry?[x+d-.02,x+d+.02,z-u1,z-u0]:[x+u0,x+u1,z+d-.02,z+d+.02];mesh(p,q,y0,y1,r,s,VID);};for(const d of[-1.26,1.26])for(let k=0;k<7;k++)v(-l+.35+k*1.32,-l+1.5+k*1.32,1.55,2.55,d);for(const d of[-1.265,1.265]){const[p,q,r,s]=ry?[x+d-.01,x+d+.01,z-l,z+l]:[x-l,x+l,z+d-.01,z+d+.01];mesh(p,q,.95,1.2,r,s,'#2c6b3f');}
   for(const u of[-3,3])for(const d of[-1.12,1.12])roda(ry?x+d:x+u,.45,ry?z+u:z+d,ry,.45);const w=ry?[x-1.05,x+1.05,z-l-.07,z-l-.03]:[x+l+.03,x+l+.07,z-1.05,z+1.05];mesh(w[0],w[1],1.35,2.6,w[2],w[3],VID);box(x-a,x+a,0,.35,z-b,z+b,null);};
- const lona=new T.MeshStandardMaterial({color:'#e9e7e0',roughness:.9,side:2}),lonaA=new T.MeshStandardMaterial({color:'#2a5596',roughness:.9,side:2});
  // bloqueio de um contorno: faixas de meio metro, juntando as iguais; fora da area de jogo ninguem chega, entao nao entra
  const solido=(p,h)=>{let z0=Math.max(-mz-1,Math.min(...p.map(q=>q[1]))),z1=Math.min(mz+1,Math.max(...p.map(q=>q[1]))),ant=[];const e=Math.max(.5,(z1-z0)/24);for(let z=z0;z<z1-.01;z+=e){const c=Math.min(z+e/2,z1),X=[];p.forEach((a,i)=>{const b=p[(i+1)%p.length];if(a[1]>c!==b[1]>c)X.push(a[0]+(b[0]-a[0])*(c-a[1])/(b[1]-a[1]));});X.sort((a,b)=>a-b);const novo=[];
    for(let i=0;i+1<X.length;i+=2){const[a,b]=[X[i],X[i+1]];if(b<-mx-1||a>mx+1)continue;const j=ant.find(q=>Math.abs(q.x0-a)<.05&&Math.abs(q.x1-b)<.05);if(j){j.z1=Math.min(z+e,z1);novo.push(j);}else novo.push(box(a,b,-1,h,z,Math.min(z+e,z1),null));}ant=novo;}};
@@ -64,6 +61,8 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
  const meia=(p,a,b)=>deitado(p)?[b,a]:[a,b];
  // ---------- cidade grande: so entra quando o mapa tem arranha-ceu ou museu ----------
  const CID=M.pecas.some(p=>p.tipo in{'arranha-ceu':1,museu:1,metro:1,banca:1,'ponto-onibus':1,'luminaria-avenida':1,semaforo:1,telao:1}||p.material in{'calcada-clara':1,ciclovia:1,'concreto-aparente':1})?metropole({T,scene,box,mesh,mats,rnd,MATB,CEL,barra,cil,placa}):null;if(CID){Object.assign(MATE,CID.MATC);}
+ // objetos detalhados so com poucos de cada e fora do celular; o teto de peso conta do mesmo jeito
+ const OB=objetos({T,scene,mats,mat,rnd,CEL}),fino=(k,n)=>!CEL&&de(k).length<=n;if(CID)for(const c of[...LAT,...OB.PINT])CID.vidros.push(mats[c]);
  // ---------- cada tipo de peca ----------
  const F={
   piso(p){const y=p.y??0,c=MATE[p.material]??CAL;if(p.material==='grama'&&y<1){const[a,b,d,e]=[p.x0,p.z0,p.x1,p.z1];mesh(a,d,y-.04,y,b,e,GRA).castShadow=false;GRAMA.push([a,b,d,e]);for(const[x0,x1,z0,z1]of[[a-.12,d+.12,b-.12,b],[a-.12,d+.12,e,e+.12],[a-.12,a,b,e],[d,d+.12,b,e]])mesh(x0,x1,y-.04,y+.11,z0,z1,BRA).castShadow=false;return;}
@@ -81,7 +80,7 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
   predio(q){const p=q.contorno,n=Math.round(q.andares??1),s=q.estilo??.5,c=TOM[Math.round(q.cor??0)%TOM.length],h=q.uso==='casa'?3.3:n*3.3+.9;casca(p,h,c);
    if(q.uso==='casa'&&p.length===4)telhado(p,h,1.7);else if(q.uso!=='predio')tampa(p,h-.5,'#8b8f92');else tampa(p,h-.55,s<.5?'#8b8f92':'#7d7a74');
    p.forEach((a,i)=>{const b=p[(i+1)%p.length],l=Math.hypot(b[0]-a[0],b[1]-a[1]);if(l<2.2)return;const X=(a[0]+b[0])/2,Z=(a[1]+b[1])/2,nx=(b[1]-a[1])/l,nz=-(b[0]-a[0])/l,fx=X+nx*1.5,fz=Z+nz*1.5,perto=l>4&&fx>-mx&&fx<mx+13&&fz>-mz-1&&fz<mz-2;if(perto||Math.hypot(X,Z)<130)fachada(a,b,h,q.uso==='casa'?1:n,s,perto,c);});if(q.solido!==false)solido(p,Math.max(h,9));},
-  caixa(p){const s=(p.tam??1.2)/2;box(p.x-s,p.x+s,0,s*2,p.z-s,p.z+s,'#b9834a');},
+  caixa(p){const s=(p.tam??1.2)/2;MATB.set(box(p.x-s,p.x+s,0,s*2,p.z-s,p.z+s,null),2);OB.caixa(p.x,p.z,s*2,0,fino('caixa',40));},
   barril(p){MATB.set(box(p.x-.3,p.x+.3,0,.95,p.z-.3,p.z+.3,null),1);cil(p.x,p.z,0,.95,.3,'#87443a');},
   conteiner(p){const[a,b]=meia(p,3.03,1.22);box(p.x-a,p.x+a,0,2.6,p.z-b,p.z+b,CX[Math.round(p.cor??0)]);},
   canteiro({x,z,larg,prof}){const a=larg/2,b=prof/2;box(x-a,x+a,.15,1.05,z-b,z+b,CON);mesh(x-a+.15,x+a-.15,1.05,1.12,z-b+.15,z+b-.15,GRA);},
@@ -90,8 +89,7 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
   sacos(p){const[a,b]=meia(p,1.5,.35);box(p.x-a,p.x+a,0,1.05,p.z-b,p.z+b,'#a08e6c');},
   carro(p){carro(p.x,p.z,deitado(p)?'z':'x',LAT[Math.round(p.cor??0)],(p.giro??0)%360>=180);},
   onibus(p){onibus(p.x,p.z,deitado(p)?Math.PI/2:0,'#e6e4de');},
-  tenda({x,z,cor:k}){box(x-1.5,x+1.5,.15,1.05,z-.45,z+.45,k?'#dcd8cc':'#c9c4b6');mesh(x-1.54,x+1.54,1.05,1.09,z-.5,z+.5,'#f2efe6');for(const a of[-1.7,1.7])for(const b of[-1.6,1.6])mesh(x+a-.03,x+a+.03,.15,2.45,z+b-.03,z+b+.03,BRA);
-    const g=new T.ConeGeometry(2.62,1.05,4,1,true);g.rotateY(Math.PI/4);const m=new T.Mesh(g,k?lonaA:lona);m.position.set(x,2.45+.68,z);m.castShadow=m.receiveShadow=true;scene.add(m);for(const[a,b,c,d]of[[-1.85,1.85,-1.85,-1.81],[-1.85,1.85,1.81,1.85],[-1.85,-1.81,-1.85,1.85],[1.81,1.85,-1.85,1.85]]){const e=new T.Mesh(new T.BoxGeometry(b-a,.28,d-c),k?lonaA:lona);e.position.set(x+(a+b)/2,2.5,z+(c+d)/2);e.castShadow=true;scene.add(e);}},
+  tenda({x,z,cor:k}){box(x-1.5,x+1.5,.15,1.05,z-.45,z+.45,null);OB.tenda(x,z,k,fino('tenda',14));},
   lixeira({x,z}){box(x-.28,x+.28,.15,1,z-.28,z+.28,null);for(let i=0;i<12;i++){const a=i/12*6.283;mesh(x+Math.cos(a)*.28-.045,x+Math.cos(a)*.28+.045,.22,.95,z+Math.sin(a)*.28-.045,z+Math.sin(a)*.28+.045,RIPA);}cil(x,z,.92,.98,.31,FER);},
   luminaria({x,z}){box(x-.07,x+.07,.15,6.4,z-.07,z+.07,BRA);for(const d of[-1,1]){barra([x,6.3,z],[x+d*1.5,6.75,z],.06,BRA);mesh(x+d*1.5-.35,x+d*1.5+.35,6.7,6.8,z-.13,z+.13,'#f2efe6');}},
   placa({x,z,giro=0,texto}){box(x-.05,x+.05,0,2.75,z-.05,z+.05,FER);for(const v of[giro*grau,giro*grau+Math.PI])placa(x+.07*Math.sin(v),2.55,z+.07*Math.cos(v),v,1.5,.34,texto,'#123a7a','#ffffff',72);},
