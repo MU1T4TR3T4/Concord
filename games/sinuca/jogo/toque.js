@@ -1,6 +1,6 @@
 // Controles de toque: alavanca que nasce onde o dedo encosta, arrastar para olhar e botões para o resto.
 const $ = (id) => document.getElementById(id);
-const RAIO = 50, FOLGA = 0.14;
+const RAIO = 50, FOLGA = 0.14, MINIMO = 0.05; // MINIMO: puxada menor que isto não taca
 
 /** Botão que responde mesmo com o outro polegar na alavanca (o `click` do navegador só vale para o primeiro dedo). `rola`: só ao soltar, para poder rolar a lista. */
 export function aoTocar(b, faz, rola) {
@@ -37,18 +37,32 @@ export function criarToque(tela, a) {
   const botao = (id, desce) => { const b = $(id); b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.classList.add('aperta'); desce(e); }); for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, () => b.classList.remove('aperta')); return b; };
   botao('tPula', a.pular); botao('tCorre', () => corre(!a.mando.corre)); botao('tBebe', a.beber); botao('tSai', () => { a.largarMira(); }); botao('tPausa', a.pausar);
 
-  // Mirar vira Tacar: segurar dá força, soltar taca, e soltar longe do botão cancela. Um toque rápido demais (dois toques em Mirar) não taca.
-  let dedo = null, longe = false; let desde = 0; const fimAcao = () => { dedo = null; longe = false; segura = false; acao.classList.remove('cancela'); acao.textContent = mirando ? 'Tacar' : 'Mirar'; };
-  botao('tAcao', (e) => { if (!mirando) return a.mirar(); if (dedo !== null) return; dedo = e.pointerId; segura = true; desde = performance.now(); try { acao.setPointerCapture(dedo); } catch { /* segue sem captura */ } a.carregar(); });
-  acao.addEventListener('pointermove', (e) => { if (e.pointerId !== dedo) return; const r = acao.getBoundingClientRect(); longe = Math.hypot(e.clientX - r.x - r.width / 2, e.clientY - r.y - r.height / 2) > 105; acao.classList.toggle('cancela', longe); acao.textContent = longe ? 'Cancelar' : 'Tacar'; });
-  acao.addEventListener('pointerup', (e) => { if (e.pointerId !== dedo) return; if (longe || performance.now() - desde < 130) a.cancelar(); else a.soltarTaco(); fimAcao(); });
-  acao.addEventListener('pointercancel', (e) => { if (e.pointerId !== dedo) return; a.cancelar(); fimAcao(); });
+  botao('tAcao', () => { if (!mirando) a.mirar(); });
+
+  // Régua da tacada: o taco desce junto com o dedo. Quanto mais baixo, mais força; puxar e soltar depressa dá uma tacada mais seca.
+  // Devolver o taco para cima e soltar cancela.
+  const regua = $('regua'); let dedo = null, y0 = 0, curso = 1, puxa = 0, desde = 0;
+  const mostrar = (k) => { puxa = k; regua.style.setProperty('--k', k); };
+  const fimPuxada = () => { dedo = null; segura = false; regua.classList.remove('puxa'); mostrar(0); };
+  const puxar = (e) => { const k = Math.max(0, Math.min(1, (e.clientY - y0) / curso)); if (k < MINIMO) desde = e.timeStamp; mostrar(k); a.puxar(k); };
+  regua.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); if (!mirando || dedo !== null || !a.carregar()) return; dedo = e.pointerId; segura = true; y0 = e.clientY; desde = e.timeStamp;
+    // Quem pega o taco já embaixo ainda precisa conseguir chegar à força toda antes do fim da tela.
+    const cabe = regua.clientHeight - 74; regua.style.setProperty('--curso', `${cabe}px`); curso = Math.max(70, Math.min(cabe, innerHeight - 14 - y0));
+    try { regua.setPointerCapture(dedo); } catch { /* segue sem captura */ } regua.classList.add('puxa'); puxar(e);
+  });
+  regua.addEventListener('pointermove', (e) => { if (e.pointerId === dedo) puxar(e); });
+  regua.addEventListener('pointerup', (e) => {
+    if (e.pointerId !== dedo) return; puxar(e); const k = puxa, s = Math.max(0.03, (e.timeStamp - desde) / 1000);
+    fimPuxada(); if (k < MINIMO) a.cancelar(); else a.soltarTaco(Math.max(0, Math.min(1, (k / s - 1.5) / 3.5)));
+  });
+  regua.addEventListener('pointercancel', (e) => { if (e.pointerId !== dedo) return; a.cancelar(); fimPuxada(); });
 
   // Efeito: tocar na bola do canto escolhe onde o taco bate. Perto do meio, volta ao centro.
   const ef = $('efeito'), marcar = (e) => { e.preventDefault(); const r = ef.getBoundingClientRect(); let x = (e.clientX - r.x - r.width / 2) / (r.width * 0.28), y = -(e.clientY - r.y - r.height / 2) / (r.height * 0.28); const l = Math.hypot(x, y); if (l < 0.22) x = y = 0; else if (l > 1) { x /= l; y /= l; } a.efeito(x, y); };
   ef.addEventListener('pointerdown', (e) => { try { ef.setPointerCapture(e.pointerId); } catch { /* idem */ } marcar(e); }); ef.addEventListener('pointermove', (e) => { if (e.buttons || e.pressure) marcar(e); });
 
-  const soltar = () => { dedos.clear(); parar(); corre(false); if (segura) a.cancelar(); fimAcao(); };
+  const soltar = () => { dedos.clear(); parar(); corre(false); if (segura) a.cancelar(); fimPuxada(); };
   addEventListener('blur', soltar); addEventListener('orientationchange', soltar);
   let deitado = innerWidth > innerHeight; addEventListener('resize', () => { const d = innerWidth > innerHeight; if (d !== deitado) { deitado = d; soltar(); } });
   // Segurar o dedo não pode abrir menu, dar zoom nem selecionar texto.
@@ -59,8 +73,8 @@ export function criarToque(tela, a) {
     soltar,
     beber(tem) { $('tBebe').classList.toggle('off', !tem); },
     estado(mira, vez, ocupado) {
-      const k = `${mira}${vez}${Boolean(ocupado)}`; if (k === antes) return; antes = k; mirando = mira; if (!mira && segura) fimAcao(); if (!segura) acao.textContent = mira ? 'Tacar' : 'Mirar';
-      acao.className = mira ? '' : vez ? 'vez' : 'off'; $('tSai').hidden = !mira; for (const id of ['tPula', 'tCorre', 'tBebe']) $(id).hidden = mira;
+      const k = `${mira}${vez}${Boolean(ocupado)}`; if (k === antes) return; antes = k; mirando = mira; if (!mira && segura) fimPuxada();
+      acao.className = vez ? 'vez' : 'off'; acao.hidden = mira; $('tSai').hidden = regua.hidden = !mira; for (const id of ['tPula', 'tCorre', 'tBebe']) $(id).hidden = mira;
     },
   };
 }
