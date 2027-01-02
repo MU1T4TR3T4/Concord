@@ -11,6 +11,10 @@ type Filtro = 'grupo' | 'celular' | 'meus';
 const PAGE = 24;
 
 const people = (n: number) => `${n} ${n === 1 ? 'pessoa' : 'pessoas'}`;
+/** Na página do jogo: quantas pessoas estão jogando. Sem ninguém, não mostra nada. */
+export function JogandoAgora({ n }: { n?: number }) {
+  return n ? <div className="jogando-agora"><i /> {people(n)} jogando agora</div> : null;
+}
 /** Saiu há menos de 14 dias. Os jogos da casa não têm data. */
 const isNew = (g: Game) => g.createdAt > 0 && Date.now() - g.createdAt < 14 * 86_400_000;
 
@@ -87,7 +91,7 @@ export function GameFeed({ games, stats, myId, tag, note, actions, onOpen, empty
                 {g.cover ? <img src={SERVER_URL + g.cover} alt="" loading="lazy" /> : <Icon name="game" size={34} />}
                 {tag?.(g) ?? (isNew(g) && <span className="game-tag new">Novo</span>)}
                 {pos && <span className={`game-rank${pos <= 3 ? ' top' : ''}`} title={n.pontos ? 'Posição no ranking de notas da semana' : 'Posição na semana, por mais jogados'}>{pos}º</span>}
-                {n.agora > 0 && <span className="game-now">{people(n.agora)} agora</span>}
+                {n.agora > 0 && <span className="game-now">{n.agora} jogando agora</span>}
               </button>
               <button className="game-title" onClick={() => onOpen(g)}><h2 className="ellipsis">{g.name}</h2></button>
               <div className="muted game-about">{g.short || g.about || `Enviado por ${g.owner}`}</div>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { SERVER_URL, patch, setPendingCommunity, vitrine, visitorPlayed, useStore, type Game, type Vitrine, setWantsPublish } from './store';
-import { GameFeed, byRank } from './Feed';
+import { SERVER_URL, patch, setPendingCommunity, vitrine, visitorAlive, visitorPlayed, useStore, type Game, type Vitrine, setWantsPublish } from './store';
+import { GameFeed, JogandoAgora, byRank } from './Feed';
 import { Avaliacoes } from './Avaliacoes';
 import { LegalModal, type LegalKind } from './Legal';
 import { Icon } from './ui';
@@ -18,6 +18,12 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
   const [text, setText] = useState<LegalKind | null>(null);
   const load = () => { setError(''); vitrine().then(setData).catch(() => setError('Não consegui carregar os jogos. Confira a internet.')); };
   useEffect(load, []);
+  // Renova a lista (e quem está jogando agora) enquanto a página está à vista.
+  useEffect(() => {
+    if (playing) return;
+    const t = setInterval(() => { if (document.visibilityState === 'visible') vitrine().then(setData).catch(() => undefined); }, 60_000);
+    return () => clearInterval(t);
+  }, [playing]);
   const open = s.pendingGame ? data?.games.find((g) => g.id === s.pendingGame) : undefined;
   const setOpen = (g: Game | null) => patch({ pendingGame: g?.id ?? null });
   const play = (g: Game) => {
@@ -51,6 +57,7 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
                 : open.cover ? <img src={SERVER_URL + open.cover} alt="" /> : <div className="game-art big"><Icon name="game" size={48} /></div>}
             </div>
             <h1>{open.name}</h1>
+            <JogandoAgora n={data.stats[open.id]?.agora} />
             <div className="game-actions">
               <button className="btn primary" onClick={() => play(open)}><Icon name="play" size={15} /> Jogar agora, sem conta</button>
               {many(open) && <button className="btn ghost" onClick={() => onAuth('register')}>Jogar com outras pessoas</button>}
@@ -174,6 +181,7 @@ function VisitaJogo({ game, onClose, onAuth }: { game: Game; onClose: () => void
   const safe = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void visitorPlayed(game.id);
+    const parar = visitorAlive(game.id);
     const key = `jogo:${game.id}:visita`;
     const post = (m: Record<string, unknown>) => frame.current?.contentWindow?.postMessage({ concord: 1, ...m }, '*');
     const insets = () => {
@@ -201,7 +209,7 @@ function VisitaJogo({ game, onClose, onAuth }: { game: Game; onClose: () => void
     const onResize = () => post({ t: 'insets', ...insets() });
     window.addEventListener('message', onMessage);
     window.addEventListener('resize', onResize);
-    return () => { window.removeEventListener('message', onMessage); window.removeEventListener('resize', onResize); };
+    return () => { parar(); window.removeEventListener('message', onMessage); window.removeEventListener('resize', onResize); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

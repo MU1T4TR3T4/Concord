@@ -66,7 +66,7 @@ export function PrivacidadeTexto() {
         <li>A conversa por texto dos servidores de jogo, só enquanto o servidor está aberto. Se alguém denunciar, o que a pessoa denunciada escreveu fica guardado com a denúncia.</li>
         <li>Quais jogos você abriu nos últimos 8 dias, para contar os mais jogados. Ninguém vê quem jogou o quê. Depois fica só o número total de cada jogo.</li>
         <li>Os minutos de chamada e de tela de hoje e de ontem, por causa do limite diário.</li>
-        <li>Na lista aberta de jogos, quem visita sem conta vê os jogos públicos e o nome de quem os enviou. Do visitante, guardamos o endereço de internet por até um dia, para não contar o mesmo jogo duas vezes.</li>
+        <li>Na lista aberta de jogos, quem visita sem conta vê os jogos públicos e o nome de quem os enviou. Do visitante, guardamos o endereço de internet por até um dia, para não contar o mesmo jogo duas vezes e para mostrar quantas pessoas estão jogando agora. Só o número aparece.</li>
         <li>A data em que você confirmou ter 18 anos ou mais e aceitou as regras.</li>
         <li>O endereço de internet de quem tenta entrar ou se cadastrar, por pouco tempo, só para barrar tentativas em excesso.</li>
       </ul>

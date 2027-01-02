@@ -876,6 +876,16 @@ export async function visitorPlayed(gameId: string): Promise<void> {
   await fetch(`${SERVER_URL}/api/vitrine/joguei`, { method: 'POST', body: JSON.stringify({ gameId }) }).catch(() => undefined);
 }
 
+/** Visitante com o jogo aberto: avisa de tempo em tempo, para a conta de quem está jogando agora. */
+export function visitorAlive(gameId: string): () => void {
+  const manda = (fim: boolean) => void fetch(`${SERVER_URL}/api/vitrine/jogando`, { method: 'POST', body: JSON.stringify({ gameId, fim }), keepalive: true }).catch(() => undefined);
+  const sair = () => manda(true);
+  manda(false);
+  const t = window.setInterval(() => { if (document.visibilityState === 'visible') manda(false); }, 90_000);
+  window.addEventListener('pagehide', sair);
+  return () => { clearInterval(t); window.removeEventListener('pagehide', sair); sair(); };
+}
+
 export async function serverConfig(): Promise<{ email: boolean; convite: boolean }> {
   const res = await fetch(`${SERVER_URL}/api/config`);
   if (!res.ok) throw new Error('Sem resposta');

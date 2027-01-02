@@ -711,6 +711,8 @@ button.admin-row:hover { border-color: var(--accent-soft); }
 .game-rank { position: absolute; right: 8px; top: 8px; min-width: 30px; padding: 3px 7px; border-radius: 8px; text-align: center; font-size: 13px; font-weight: 800; background: rgba(7, 5, 12, .8); color: var(--text); }
 .game-rank.top { background: var(--accent); color: var(--accent-ink); font-size: 15px; }
 .game-now { position: absolute; left: 8px; bottom: 8px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: rgba(7, 5, 12, .8); color: var(--ok); }
+.jogando-agora { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--ok); }
+.jogando-agora i { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
 .feed-more { align-self: center; }
 @media (max-width: 560px) {
   .feed-tabs { width: 100%; }

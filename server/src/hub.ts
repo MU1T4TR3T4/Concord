@@ -31,6 +31,8 @@ interface Att {
   /** Jogo que esta pessoa está jogando com a sala (id do jogo) e desde quando: o mais antigo é o anfitrião. */
   gm?: string | null;
   gj?: number;
+  /** Jogo aberto sozinho nesta conexão: só para contar quantos jogam agora. */
+  gs?: string | null;
   /** Marca (hash) da sessão desta conexão. */
   th?: string;
   /** Faixas de tela abertas de verdade no SFU (e 'ss' para a sessão do Android): é o que conta no limite de tela. */
@@ -90,6 +92,8 @@ type Row = Record<string, SqlStorageValue>;
 /** Jogos que vêm com o servidor (arquivos em /games/<id>/, publicados junto com a versão web). */
 /** Versão das regras de uso e da política de privacidade. Mudou o texto, muda aqui: todos aceitam de novo. */
 const TERMS_VERSION = '2026-12-31';
+/** Visitante sem aviso há mais tempo que isto não está mais jogando. */
+const VISITA_VIVA_MS = 200_000;
 /** Código de e-mail: vale 15 minutos e aceita poucas tentativas. */
 const MAIL_CODE_MS = 900_000;
 const MAIL_TRIES = 5;
@@ -465,6 +469,8 @@ export class Hub extends DurableObject<Env> {
         id TEXT PRIMARY KEY, game_id TEXT NOT NULL, ver INTEGER NOT NULL, name TEXT NOT NULL, owner_id TEXT NOT NULL,
         vis TEXT NOT NULL, code TEXT NOT NULL, max INTEGER NOT NULL, players TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS room_last (user_id TEXT PRIMARY KEY, room_id TEXT NOT NULL);
+      -- Visitantes sem conta com um jogo aberto neste momento.
+      CREATE TABLE IF NOT EXISTS visitando (lugar TEXT PRIMARY KEY, jogo TEXT NOT NULL, em INTEGER NOT NULL);
       -- Quem jogou o quê em cada dia: cada pessoa conta uma vez por jogo por dia. Some depois de 8 dias; fica só o total.
       CREATE TABLE IF NOT EXISTS game_plays (day TEXT NOT NULL, game_id TEXT NOT NULL, who TEXT NOT NULL, PRIMARY KEY (day, game_id, who));
       CREATE TABLE IF NOT EXISTS game_totals (game_id TEXT PRIMARY KEY, n INTEGER NOT NULL);
@@ -612,6 +618,7 @@ export class Hub extends DurableObject<Env> {
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
       const body = await readJson(req);
       const ip = place;
+      if (url.pathname === '/api/vitrine/jogando') return json(this.visitorAlive(String(body.gameId ?? ''), ip, body.fim === true));
       if (url.pathname === '/api/vitrine/joguei') return json(this.visitorPlayed(String(body.gameId ?? ''), ip));
       if (url.pathname === '/api/register/confirm') return json(await this.confirmRegister(body, ip));
       if (url.pathname === '/api/register/resend') return json(await this.resendRegister(body, ip));
@@ -923,8 +930,15 @@ export class Hub extends DurableObject<Env> {
     const at = (id: string) => (out[id] ??= { semana: 0, total: 0, agora: 0, media: 0, votos: 0, pontos: 0 });
     for (const r of this.all('SELECT game_id, n FROM game_totals')) at(String(r.game_id)).total = Number(r.n);
     for (const r of this.all('SELECT game_id, COUNT(*) AS n FROM game_plays WHERE day > ? GROUP BY game_id', brDay(Date.now() - 7 * 86_400_000))) at(String(r.game_id)).semana = Number(r.n);
-    for (const r of this.all("SELECT game_id, players FROM rooms WHERE players != '[]'")) at(String(r.game_id)).agora += this.roomPlayers(r).length;
-    for (const s of this.sockets()) if (s.att.gm) at(s.att.gm).agora++;
+    // Jogando agora: em servidor de jogo, com a sala de voz, sozinho ou sem conta. Cada pessoa conta uma vez por jogo.
+    const agora = new Map<string, Set<string>>();
+    const conta = (id: string, quem: string) => { const q = agora.get(id) ?? new Set<string>(); q.add(quem); agora.set(id, q); };
+    for (const r of this.all("SELECT game_id, players FROM rooms WHERE players != '[]'")) for (const p of this.roomPlayers(r)) conta(String(r.game_id), p);
+    for (const s of this.sockets()) for (const id of [s.att.gm, s.att.gs]) if (id) conta(id, s.att.uid);
+    const vence = Date.now() - VISITA_VIVA_MS;
+    if (this.one('SELECT 1 AS x FROM visitando WHERE em < ? LIMIT 1', vence)) this.sql.exec('DELETE FROM visitando WHERE em < ?', vence);
+    for (const v of this.all('SELECT lugar, jogo FROM visitando')) conta(String(v.jogo), `v:${v.lugar}`);
+    for (const [id, q] of agora) at(id).agora = q.size;
     const week = inicioDaSemana(Date.now());
     for (const r of this.all('SELECT * FROM game_scores WHERE n > 0')) {
       Object.assign(at(String(r.game_id)), {
@@ -947,6 +961,13 @@ export class Hub extends DurableObject<Env> {
       .map((g) => ({ ...g, ownerId: null, testUrl: null, pending: false, latest: g.version, rejected: null, hidden: null }));
     const all = this.gameStats();
     return { games, stats: Object.fromEntries(games.filter((g) => all[g.id]).map((g) => [g.id, all[g.id]])) };
+  }
+
+  /** Visitante com jogo aberto, pelo endereço. Fica no banco por minutos: a memória se perde quando o servidor descansa. O aparelho avisa a cada 90 s. */
+  private visitorAlive(gameId: string, ip: string, fim: boolean) {
+    if (fim) this.sql.exec('DELETE FROM visitando WHERE lugar = ?', ip);
+    else if (this.gameVisible('', gameId)) this.sql.exec('INSERT OR REPLACE INTO visitando (lugar, jogo, em) VALUES (?,?,?)', ip, gameId, Date.now());
+    return { ok: true };
   }
 
   /** Visitante abriu um jogo: um endereço conta uma vez por dia em cada jogo. O endereço não fica junto do jogo. */
@@ -3155,6 +3176,12 @@ export class Hub extends DurableObject<Env> {
         // Jogar sozinho não passa pelo servidor: o aplicativo só avisa, para a conta dos mais jogados.
         const gameId = String(d.gameId ?? '');
         if (this.gameVisible(uid, gameId)) this.countPlay(gameId, uid);
+        return null;
+      }
+      case 'game.vivo': {
+        // Abriu (ou fechou, sem gameId) um jogo sozinho. Sai da conta também quando a conexão cai.
+        const gameId = String(d.gameId ?? '');
+        this.setAtt(ws, { ...att, gs: gameId && this.gameVisible(uid, gameId) ? gameId : null });
         return null;
       }
       case 'games.stats': {

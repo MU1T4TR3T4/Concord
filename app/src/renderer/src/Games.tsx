@@ -5,7 +5,7 @@ import {
   removeGameMedia, removeSticker, sendNow, setGameMeta, setGameVisibility, setView, unhideGame, unpublishGame, uploadBoneco, uploadGameMedia, uploadSticker,
   type Boneco, type Game, type GameStats, type GameVisibility, type State, type User, takeWantsPublish } from './store';
 import { Back, Icon } from './ui';
-import { GameFeed } from './Feed';
+import { GameFeed, JogandoAgora } from './Feed';
 import { Avaliacoes } from './Avaliacoes';
 import { GameUpload } from './Envio';
 import { shrinkImage } from './preparo';
@@ -139,6 +139,13 @@ function dataBlob(d: unknown): Blob | null {
 export function GamePlayer({ s }: { s: State }) {
   const play = s.play!;
   const game = s.games.find((g) => g.id === play.gameId);
+  // Sozinho, o servidor não vê a partida: avisa, para a conta de quem joga agora (de novo se a conexão voltar).
+  const sozinho = play.solo && !play.roomId && s.status === 'ready';
+  useEffect(() => {
+    if (!sozinho) return;
+    sendNow('game.vivo', { gameId: play.gameId });
+    return () => sendNow('game.vivo', {});
+  }, [sozinho, play.gameId]);
   const frame = useRef<HTMLIFrameElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const safe = useRef<HTMLDivElement>(null);
@@ -527,8 +534,22 @@ if (p.boneco) {
 
 // ------------------------------------------------------------------ página do jogo
 
+/** Quantas pessoas estão neste jogo, renovado a cada 15 s com a página à vista. */
+function useAgora(gameId: string, pausado: boolean): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (pausado) return;
+    const load = () => { if (document.visibilityState === 'visible') request<GameStats>('games.stats').then((x) => setN(x[gameId]?.agora ?? 0)).catch(() => undefined); };
+    load();
+    const t = window.setInterval(load, 15_000);
+    return () => window.clearInterval(t);
+  }, [gameId, pausado]);
+  return n;
+}
+
 function GamePage({ s, gameId }: { s: State; gameId: string }) {
   const game = s.games.find((g) => g.id === gameId);
+  const agora = useAgora(gameId, Boolean(s.play));
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [edit, setEdit] = useState(false);
@@ -590,6 +611,7 @@ function GamePage({ s, gameId }: { s: State; gameId: string }) {
         )}
         {error && <div className="error">{error}</div>}
         {note && <div className="success">{note}</div>}
+        <JogandoAgora n={agora} />
         {game.fechado && <div className="muted">Jogo privado: só quem enviou pode abrir. O admin só abre se houver uma denúncia.</div>}
         {!game.fechado && <div className="game-actions">
           {multi && <QuickPlay game={game} onError={setError} />}
