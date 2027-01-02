@@ -3,7 +3,7 @@
 import{metropole,refletir}from'./metropole.js';import{objetos}from'./objetos.js';export{refletir};
 // Tetos para abrir em celular simples (Parobe usa perto da metade): triangulos, bloqueios e pecas com desenho proprio (placas, letreiros, lonas).
 export const TETO={tri:200000,bloqueios:600,avulsas:200};
-export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MATB,CEL}){
+export async function montarMapa(M,{folga=()=>{},T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MATB,CEL}){
  const uso={tri:0,bloqueios:0,avulsas:0},frase={tri:'O mapa ficou pesado demais para celular. Tire prédios, andares ou árvores.',bloqueios:'O mapa tem bloqueios demais. Tire muros e peças pequenas ou use prédios de contorno mais simples.',avulsas:'O mapa tem placas, tendas e letreiros demais. Tire alguns ou use menos prédios perto da área de jogo.'};
  const gasta=(k,n)=>{if((uso[k]+=n)>TETO[k])throw Object.assign(new Error('mapa pesado: '+k),{frase:frase[k]});};
  const scene={add(m){const g=m.geometry;if(g)gasta('tri',m.userData.peso??(g.index?g.index.count:g.attributes.position.count)/3*(m.isInstancedMesh?m.count:1));if(!m.userData.s)gasta('avulsas',1);cena.add(m);}};
@@ -60,7 +60,7 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
  const bloco=(p,u0,u1,y0,y1,w,c)=>{if(u1-u0<.01||y1-y0<.01)return;const s=(p.giro??0)%360>=180?-1:1,a=Math.min(u0*s,u1*s),b=Math.max(u0*s,u1*s);deitado(p)?box(p.x-w,p.x+w,y0,y1,p.z+a,p.z+b,c):box(p.x+a,p.x+b,y0,y1,p.z-w,p.z+w,c);};
  const meia=(p,a,b)=>deitado(p)?[b,a]:[a,b];
  // ---------- cidade grande: so entra quando o mapa tem arranha-ceu ou museu ----------
- const CID=M.pecas.some(p=>p.tipo in{'arranha-ceu':1,museu:1,metro:1,banca:1,'ponto-onibus':1,'luminaria-avenida':1,semaforo:1,telao:1}||p.material in{'calcada-clara':1,ciclovia:1,'concreto-aparente':1})?metropole({T,scene,box,mesh,mats,rnd,MATB,CEL,barra,cil,placa}):null;if(CID){Object.assign(MATE,CID.MATC);}
+ const CID=M.pecas.some(p=>p.tipo in{'arranha-ceu':1,museu:1,metro:1,banca:1,'ponto-onibus':1,'luminaria-avenida':1,semaforo:1,telao:1}||p.material in{'calcada-clara':1,ciclovia:1,'concreto-aparente':1})?metropole({T,scene,box,mesh,mats,rnd,MATB,CEL,barra,cil,placa}):null;await folga();if(CID){Object.assign(MATE,CID.MATC);}
  // objetos detalhados so com poucos de cada e fora do celular; o teto de peso conta do mesmo jeito
  const OB=objetos({T,scene,mats,mat,rnd,CEL}),fino=(k,n)=>!CEL&&de(k).length<=n;if(CID)for(const c of[...LAT,...OB.PINT])CID.vidros.push(mats[c]);
  // ---------- cada tipo de peca ----------
@@ -123,7 +123,7 @@ export function montarMapa(M,{T,scene:cena,box:caixa,mesh:malha,mat,mats,rnd,MAT
   torre(33+X,20.6+Z,'#f1c21b','#1f8fc4',1);torre(47.5+X,26.6+Z,'#e2572b','#f1c21b',-1);
   for(const[x,z]of[[41+X,26.8+Z],[41+X,19.2+Z]]){for(const a of[-2.4,2.4])for(const b of[-.8,.8])barra([x+a,.15,z+b],[x+a,2.5,z],.1,'#3a4a3a');barra([x-2.5,2.5,z],[x+2.5,2.5,z],.12,'#3a4a3a');for(const u of[-1.2,1.2]){for(const o of[-.22,.22])barra([x+u+o,2.5,z],[x+u+o,.72,z+.1],.02,FER);mesh(x+u-.26,x+u+.26,.68,.73,z-.05,z+.25,'#c8281f');}}},
  };
- if(CID)Object.assign(F,CID.F);box(-140,140,-3,0,-140,140,CID?CID.ASFN:ASF);if(CID)for(const d of[-1,1])mesh(Math.min(d*140,d*250),Math.max(d*140,d*250),-3,0,-140,140,CID.ASFN);for(const p of M.pecas)F[p.tipo]?.(p);
+ if(CID)Object.assign(F,CID.F);box(-140,140,-3,0,-140,140,CID?CID.ASFN:ASF);if(CID)for(const d of[-1,1])mesh(Math.min(d*140,d*250),Math.max(d*140,d*250),-3,0,-140,140,CID.ASFN);for(const p of M.pecas){F[p.tipo]?.(p);await folga();}
  // fim da area de jogo: parede invisivel em toda a volta
  box(-mx-1.5,-mx,-5,40,-mz-1.5,mz+1.5,null);box(mx,mx+1.5,-5,40,-mz-1.5,mz+1.5,null);box(-mx,mx,-5,40,-mz-1.5,-mz,null);box(-mx,mx,-5,40,mz,mz+1.5,null);
  // ---------- palmeiras ----------

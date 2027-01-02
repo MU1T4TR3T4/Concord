@@ -46,6 +46,7 @@ button:disabled{opacity:.45;cursor:default}button:disabled:hover{background:#5fe
 /* ---------- toque: so vale com body.toque (celular e tablet); no PC nada daqui aparece ---------- */
 :root{--v:1vh;--st:env(safe-area-inset-top,0px);--sr:env(safe-area-inset-right,0px);--sb:env(safe-area-inset-bottom,0px);--sl:env(safe-area-inset-left,0px)} /* margens seguras: o 3D vai ate a borda; HUD, botoes e menus recuam. Dentro do Concord quem manda e a mensagem insets (margens()) */
 #tq,#deite,#ctx,#tqOpc,.soToque{display:none}
+#prep{position:fixed;inset:0;z-index:60;background:#10252d;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font-size:20px}#prep[hidden]{display:none}#prep div{width:min(320px,70vw);height:8px;background:#ffffff26;border-radius:4px;overflow:hidden}#prep i{display:block;height:100%;width:0;background:#ffd166;transition:width .2s}
 #ctx{position:fixed;inset:0;z-index:70;background:#10252df0;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:max(20px,var(--st)) max(20px,var(--sr)) max(20px,var(--sb)) max(20px,var(--sl))}#ctx button{width:auto;padding:12px 24px}
 body.toque{overscroll-behavior:none;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 body.toque canvas{touch-action:none}body.toque img{-webkit-touch-callout:none;pointer-events:none}
@@ -144,6 +145,7 @@ body.toque #menu .folha,body.toque #lista,body.toque #ficha{touch-action:pan-y;-
   <div id="life"></div><div id="ammo"></div><div id="board"></div>
 </div>
 <div id="deite"><i></i><b>Deite o telefone</b><span>O jogo é em tela deitada. Se a tela não girar, desligue a Trava de Orientação na Central de Controle.</span><button id="deiteM" class="sec">Abrir o menu</button></div>
+<div id="prep" hidden role="status"><b>Preparando o mapa…</b><div><i></i></div></div>
 <div id="ctx"><b>O vídeo do jogo foi interrompido</b><span>Tentando recuperar…</span><button id="ctxR">Recarregar o jogo</button></div>
 <div id="menu">
 <nav id="trilho" aria-label="Menu"><h1><i></i>Bala<br>City<small>Jogo de tiro em mapas reais</small></h1>
@@ -177,9 +179,13 @@ body.toque #menu .folha,body.toque #lista,body.toque #ficha{touch-action:pan-y;-
 <script>setTimeout(()=>{if(window.LDF)return;var t=false,m=true;try{t=matchMedia('(pointer:coarse)').matches;m=!HTMLScriptElement.supports||HTMLScriptElement.supports('importmap');}catch(e){}document.getElementById('err').textContent=!m?'Este aparelho precisa de um navegador mais novo para abrir o jogo (no iPhone: iOS 16.4 ou mais novo).':t?'O jogo ainda está carregando… Se não abrir, confira a internet e abra de novo.':'O jogo não carregou: esta janela está sem acesso à internet. Abra o arquivo no Chrome ou no Edge.';},6000);</script>
 <script type="module">
 import * as T from 'three';
+// letreiros e texturas feitos por codigo: pintar no processador. Na placa, o navegador traduz as receitas dele na mesma fila do jogo e segura a tela ~2 s
+{const g=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(t,o){return g.call(this,t,t==='2d'?{willReadFrequently:true,...o}:o);};}
 const $=id=>document.getElementById(id), R=Math.random, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const esc=s=>s.replace(/[<>&"]/g,c=>'&#'+c.charCodeAt(0)+';');
 
+// montagem em pedacos: devolve a vez ao navegador a cada ~25 ms, para a pagina nao congelar
+let folgaT=performance.now();const folga=async()=>{if(performance.now()-folgaT>25){await new Promise(r=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();r();};c.port2.postMessage(0);});folgaT=performance.now();}};
 // mapa escolhido no menu; trocar recarrega a pagina
 const MAPAS_JOGO={paulista:'Avenida Paulista',parobe:'Parobé',casa:'Kill House'};
 // dentro do Concord (iframe sem armazenamento) mapa, qualidade e armas vem pela URL: ?mapa=casa|paulista|parobe&q=leve|alta&arma=<id>&pist=<id>
@@ -212,9 +218,11 @@ const tetoR=()=>CEL&&!SEGURO?VID.degrau>1?1.25:VID.degrau?1.5:2:1.5,texArma=cor=
 const TQ={on:false,hib:false,cel:CEL,f:0,s:0,corr:false,sens:1,canhoto:false,mirar:true,mAuto:false,recAuto:true,ins:[0,0,0,0],atrito:1,pe:false,ult:-1e9,sujo:true,masc:-1,ajT:0,bp:0,W:0,H:0,R:52,bx:0,by:0};
 
 /* ---------- cena ---------- */
+await folga();
 const renderer=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});
-renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.capabilities.getMaxAnisotropy(); // perguntar agora, com a placa livre: depois a resposta espera a fila inteira
 renderer.shadowMap.enabled=true; renderer.shadowMap.type=CEL?T.PCFShadowMap:T.PCFSoftShadowMap; renderer.toneMapping=T.CustomToneMapping; renderer.toneMappingExposure=1.05; document.body.prepend(renderer.domElement);
+await folga();
 const NOME_GPU=(()=>{const gl=renderer.getContext(),x=gl.getExtension('WEBGL_debug_renderer_info');return x?gl.getParameter(x.UNMASKED_RENDERER_WEBGL):'';})();
 // acabamento da cor: ACES com mais contraste (curva em S) e cor um pouco mais viva
 {const C=T.ShaderChunk,de='vec3 CustomToneMapping( vec3 color ) { return color; }';if(!C.tonemapping_pars_fragment.includes(de))console.error('cor: o trecho do Three mudou');
@@ -247,6 +255,7 @@ function resize(){if(TQ.on)document.documentElement.style.setProperty('--v',inne
 addEventListener('resize',resize); resize();
 
 /* ---------- mapa: tudo em caixas alinhadas ---------- */
+await folga();
 const LEGADO=new T.Group();scene.add(LEGADO);let noCanto=false;const canto=f=>{noCanto=true;f();noCanto=false;}; // pecas que a qualidade Alta substitui
 const boxes=[], mats={}, unit=new T.BoxGeometry(1,1,1);
 // texturas geradas por codigo: ruido que se repete sem emenda
@@ -358,7 +367,8 @@ function casaDeMatar(){
   for(const x of[-25.4,25.4])for(const z of[-14.6,14.6]){mesh(x-.08,x+.08,0,8,z-.08,z+.08,FE);mesh(x-.5,x+.5,7.7,8,z-.2,z+.2,FE);}
 }
 let sea=null;
-if(CASA)casaDeMatar();else if(PRB){try{CID.pronto=montarMapa(CID,{T,scene,box,mesh,mat,mats,rnd,MATB,CEL});}catch(e){console.warn('mapa:',e);await recusaMapa(e.frase||'Uma das peças não pôde ser montada.');}}else{
+await folga();
+if(CASA)casaDeMatar();else if(PRB){try{CID.pronto=await montarMapa(CID,{folga,T,scene,box,mesh,mat,mats,rnd,MATB,CEL});}catch(e){console.warn('mapa:',e);await recusaMapa(e.frase||'Uma das peças não pôde ser montada.');}}else{
 // tres trechos da encosta
 box(-45,45,-3,0,7.5,21,CONC); box(-45,45,-3,3,-7.5,7.5,ROCK); box(-45,45,-3,3,-21,-7.5,ROCK2);
 // trecho alto com galeria escavada
@@ -415,6 +425,7 @@ for(const s of SITES){const g=new T.Mesh(new T.RingGeometry(2.2,2.5,32),new T.Me
   const cv=document.createElement('canvas');cv.width=cv.height=64;const c=cv.getContext('2d');c.fillStyle='#ffd166';c.font='bold 56px sans-serif';c.textAlign='center';c.fillText(s.n,32,52);
   s.sprite=new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(cv),depthTest:false}));s.sprite.position.set(s.x,s.y+3,s.z);s.sprite.scale.set(1.3,1.3,1);scene.add(s.sprite);s.ring=g;}
 const bombMesh=mesh(0,.5,0,.3,0,.35,'#22272b');bombMesh.visible=false;bombMesh.userData.s=0;
+await folga();
 // sombra de contato no chao (G3): saia escura e suave em volta de tudo que se apoia no chao ou em outra caixa, nos dois mapas; a saia nao passa da borda do apoio
 {const V=[],C=[],L=.55,K=.5;for(const b of boxes){const h=b.y1-b.y0;if(h<=.6||h>=8||b.x1-b.x0>=50||b.z1-b.z0>=50)continue;const s=boxes.find(o=>o!==b&&Math.abs(o.y1-b.y0)<.03&&o.x0<b.x1&&o.x1>b.x0&&o.z0<b.z1&&o.z1>b.z0);if(!s)continue;
   const{x0,x1,z0,z1}=b,y=s.y1+.006,n=[K,K,0,0],q=(a,e,c,d,A)=>{for(const k of[0,1,2,0,2,3]){const p=[a,e,c,d][k];V.push(clamp(p[0],s.x0,s.x1),y,clamp(p[1],s.z0,s.z1));C.push(0,0,0,A[k]);}};
@@ -425,8 +436,10 @@ const bombMesh=mesh(0,.5,0,.3,0,.35,'#22272b');bombMesh.visible=false;bombMesh.u
 const PE=(()=>{const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d'),r=g.createRadialGradient(32,32,2,32,32,31);r.addColorStop(0,'rgba(0,0,0,.6)');r.addColorStop(.45,'rgba(0,0,0,.34)');r.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=r;g.fillRect(0,0,64,64);
   const m=new T.InstancedMesh(new T.PlaneGeometry(1,1).rotateX(-Math.PI/2),new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3}),12);m.count=0;m.frustumCulled=false;m.renderOrder=1;scene.add(m);return m;})(),PEM=new T.Matrix4();
 function peTick(){let n=0;for(const e of ents){if(n>11||!e.alive||e.ground<=0)continue;const s=e.crouch?1.3:1.1;PE.setMatrixAt(n++,PEM.makeScale(s,1,s).setPosition(e.x,e.y+.02,e.z));}PE.count=n;PE.instanceMatrix.needsUpdate=true;}
+await folga();
 merge(scene,scene.children.filter(m=>m.isMesh&&m.userData.s));merge(LEGADO,LEGADO.children.filter(m=>m.userData.s));
 
+await folga();
 /* ---------- colisao e raios ---------- */
 const E=1e-4;
 function solid(x,y,z,h=1.8,r=.35){for(const b of boxes)if(x+r>b.x0+E&&x-r<b.x1-E&&z+r>b.z0+E&&z-r<b.z1-E&&y+h>b.y0+E&&y<b.y1-E)return b;return null;}
@@ -1073,6 +1086,7 @@ function bot(e,dt){e.think-=dt;e.olharT-=dt;e.sup*=Math.exp(-dt*1.6);const g=GUN
 /* ---------- jogador ---------- */
 const key={};let trig=false,ads=false,adsT=0,paused=true,semi=false,tip='',CHAO=null,pegar=false,chaoT=-1;
 const CLAROES=[[15,26,36,24,7],[7,34,28,20,9],[22,18,30,28,5],[5,40,22,17,11]].map(([np,l0,l1,rm,lg])=>{const c=document.createElement('canvas');c.width=c.height=128;const g=c.getContext('2d');g.globalCompositeOperation='lighter';for(let i=0;i<np;i++){const a=i*6.3/np+R()*.3,l=l0+R()*l1;g.save();g.translate(64,64);g.rotate(a);const q=g.createLinearGradient(0,0,l,0);q.addColorStop(0,'rgba(255,214,140,.5)');q.addColorStop(1,'rgba(255,90,10,0)');g.fillStyle=q;g.beginPath();g.moveTo(0,-lg);g.quadraticCurveTo(l*.6,-lg*.55,l,0);g.quadraticCurveTo(l*.6,lg*.55,0,lg);g.fill();g.restore();}const r=g.createRadialGradient(64,64,1,64,64,rm);r.addColorStop(0,'rgba(255,255,240,1)');r.addColorStop(.4,'rgba(255,205,120,.7)');r.addColorStop(1,'rgba(255,120,20,0)');g.fillStyle=r;g.fillRect(0,0,128,128);const x=new T.CanvasTexture(c);x.colorSpace=T.SRGBColorSpace;return x;}),CLARAO=CLAROES[0];
+await folga();
 const gunView=new T.Group(),flash=new T.PointLight('#ffb45e',0,6),flashP=V3(),flare=new T.Sprite(new T.SpriteMaterial({map:CLARAO,color:'#ffe2b0',blending:T.AdditiveBlending,depthWrite:false}));let kick=0;
 SEG=3;const group=list=>{const g=new T.Group();for(const k of['m','p','c']){const l=list.filter(p=>(p.k||'p')===k);if(l.length)g.add(new T.Mesh(fuse(l),VM[k]));}return g;};
 // lh/rh: maos em repouso; mh: mao no carregador; bh: mao no ferrolho; mz: boca do cano; sy: altura da mira
@@ -1185,6 +1199,7 @@ function step(dt){time+=dt;orc=1;if(!G)return;if(sea){tide=-1.05-.55*Math.cos(ti
   if(!G.over&&!(G.mode==='bomb'&&!me.alive&&false))for(const e of ents)if(e.alive){e.ag+=clamp((e.crouch?1:0)-e.ag,-dt/.22,dt/.18);if(e.rem)netMove(e,dt);else{gunTick(e,dt);e.bot?bot(e,dt):player(dt);}rastro(e,dt);if(ac)somPasso(e,dt);}if(NET.sala)netStep();if(!G.over)PREMIO?.tick(dt);if(chaoT!==time)CHAO?.passo(dt,false,false);rules(dt);
   if((sayT-=dt)<=0)$('msg').textContent='';for(let i=feeds.length;i--;)if((feeds[i].t-=dt)<=0)feeds.splice(i,1);}
 // Alta: a cena vai para um quadro com profundidade; dele saem a sombra de contato, o brilho do que estoura (ceu forte, clarao, faisca) e o acabamento (nitidez, cor, grao)
+await folga();
 const POS=(()=>{const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType,samples:4}),ao=new T.WebGLRenderTarget(2,2),b1=new T.WebGLRenderTarget(2,2,{type:T.HalfFloatType,depthBuffer:false}),b2=b1.clone();rt.depthTexture=new T.DepthTexture(4,4,T.UnsignedIntType);
   const V='varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}',c=new T.OrthographicCamera(-1,1,1,-1,0,1),q=new T.Mesh(new T.PlaneGeometry(2,2)),e=new T.Scene();q.frustumCulled=false;e.add(q);
   const U={tD:{value:rt.depthTexture},tC:{value:rt.texture},tA:{value:ao.texture},tB:{value:b1.texture},k:{value:new T.Vector2()},px:{value:new T.Vector2()},s:{value:0},e:{value:1},cM:{value:cam.matrixWorld},cP:{value:cam.position},ag:{value:-99},tp:{value:0},sD:{value:new T.Vector3()},sC:{value:new T.Color()},fC:{value:scene.fog.color},sS:{value:null},sM:{value:sun.shadow.matrix},vp:{value:0}},UG={t:{value:null},d:{value:new T.Vector2()}};
@@ -1223,13 +1238,16 @@ const POS=(()=>{const rt=new T.WebGLRenderTarget(4,4,{type:T.HalfFloatType,sampl
     const f=Math.tan(cam.fov*Math.PI/360);U.k.value.set(f*cam.aspect,f);U.px.value.set(1/tam.x,1/tam.y);U.s.value=performance.now()%997;U.tp.value=performance.now()/1000%3600;U.ag.value=sea?sea.position.y:-99;if(sea){sea.material.opacity=.42;sea.material.depthWrite=false;}U.sS.value=sun.shadow.map?.texture||null;U.vp.value=U.sS.value?1:0;U.sD.value.copy(sun.position).sub(sun.target.position).normalize();U.sC.value.copy(sun.color);renderer.setRenderTarget(rt);renderer.render(scene,cam);const at=renderer.shadowMap.needsUpdate;
     q.material=A;renderer.setRenderTarget(ao);renderer.render(e,c);U.e.value=renderer.toneMappingExposure;q.material=H;renderer.setRenderTarget(b1);renderer.render(e,c);
     q.material=G;UG.t.value=b1.texture;UG.d.value.set(6/tam.x,0);renderer.setRenderTarget(b2);renderer.render(e,c);UG.t.value=b2.texture;UG.d.value.set(0,6/tam.y);renderer.setRenderTarget(b1);renderer.render(e,c);q.material=B;renderer.setRenderTarget(null);renderer.render(e,c);renderer.shadowMap.needsUpdate=at;}};})();
-function render3D(){if(bonLimpa&&bonTira--<=0){bonLimpa();bonLimpa=null;}if(qual==='alta')POS.desenha();else{if(sea){sea.material.opacity=.9;sea.material.depthWrite=true;}renderer.render(scene,cam);}}
+let prepT=0;function render3D(){if(!PREP.quali){capa();return;} // a qualidade ainda esta chegando: nao prepara o mapa na outra a toa
+  prepConfere();prepDesenha(desenha3D);capa();if(!PREP.pul&&PREP.quali){if(!prepT){prepT=1;prepTudo();}else if(!refFeito&&prepFim())reflexo();}}
+function desenha3D(){if(bonLimpa&&bonTira--<=0){bonLimpa();bonLimpa=null;}if(qual==='alta')POS.desenha();else{if(sea){sea.material.opacity=.9;sea.material.depthWrite=true;}renderer.render(scene,cam);}}
 const HUDS={cross:$('cross'),hit:$('hit'),abate:$('abate'),hurt:$('hurt'),dano:$('dano')},hudV={},poe=(id,h)=>{if(hudV[id]!==h){hudV[id]=h;$(id).innerHTML=h;}},mostra=(id,v)=>{if(hudV['_'+id]!==v){hudV['_'+id]=v;$(id).style.display=v?'block':'none';}}; /* poe/mostra: o DOM so e tocado quando o valor muda */let camFixa=null; // camera de teste: LDF.foto([x,y,z],[alvo])
 function draw(dt){
   if(camFixa){adaptar(Math.max(dt,.05));const[p,a]=camFixa;cam.position.set(...p);cam.lookAt(...a);cam.fov=70;cam.updateProjectionMatrix();gunView.visible=false;for(const e of ents){e.mesh.visible=e.alive||e.diedAt>0;if(e.mesh.visible)pose(e,pz()?0:dt);}trTick(dt);fxTick(dt);inimTick(Math.max(dt,.05));peTick();renderer.shadowMap.needsUpdate=true;render3D();return;}
   // o palco do menu cobre o jogo, mas o mapa segue sendo desenhado de vez em quando por tras: e o que deixa os materiais prontos (senao a entrada na partida trava)
-  if(OFI?.cobre()&&(G||performance.now()<preparaT)){OFI.quadro();return;}
-  if(!G){preparaT=performance.now()+(performance.now()<30000?500:2500);const a=performance.now()/9000;CASA?cam.position.set(Math.sin(a)*24,17,30):PRB?cam.position.set(Math.sin(a)*45,26,58):cam.position.set(Math.sin(a)*20,22,52);cam.lookAt(0,CASA?0:2,0);gunView.visible=false;render3D();OFI?.quadro();return;}
+  if(OFI?.cobre()&&(G||!PREP.quali||performance.now()<preparaT)){prepConfere();prepDesenha(()=>OFI.quadro());return;}
+  if(!G&&!PREP.quali)return;
+  if(!G){preparaT=performance.now()+(prepT&&refFeito&&prepFim()?2500:250);const a=performance.now()/9000;CASA?cam.position.set(Math.sin(a)*24,17,30):PRB?cam.position.set(Math.sin(a)*45,26,58):cam.position.set(Math.sin(a)*20,22,52);cam.lookAt(0,CASA?0:2,0);gunView.visible=false;render3D();if(OFI)prepDesenha(()=>OFI.quadro());return;}
   if(me.mesh.bon)me.mesh.bon.modo(me.alive?'sombra':'normal');else{const m=me.mesh,s=me.alive?SOMBRA:soldierMat;if(m.material!==s){m.material=s;m.rig.gun.material=me.alive?SOMBRA:lodMat;}} // vivo, o corpo do jogador so faz sombra
   for(const e of ents){e.mesh.visible=e.alive||e.diedAt>0;if(e.mesh.visible)pose(e,pz()?0:dt);}
   const g=GUNS[me.gun],tm=time-me.diedAt,spec=me.alive||tm<1.2?null:ents.find(e=>e.alive&&e.team===me.team); // morto: 1,2 s no lugar da morte antes de assistir a um companheiro
@@ -1267,11 +1285,33 @@ let teste=null,trava=0;function quality(ms){fAcc+=ms;if(++fN<40)return;fps=1000*
 function degrauVid(n){VID.degrau=clamp(n|0,0,2);try{window.name=window.name.replace(/ ?ldfdeg=\d/,'')+' ldfdeg='+VID.degrau;}catch{}if(ratio>tetoR()){ratio=tetoR();renderer.setPixelRatio(ratio);resize();}if(CEL&&VID.degrau>1&&sun.shadow.mapSize.x>1024){sun.shadow.mapSize.set(1024,1024);sun.shadow.map?.dispose();sun.shadow.map=null;renderer.shadowMap.needsUpdate=true;}}
 let last=performance.now();function loop(n){if(n-last<250)quality(n-last);if(frame++%(CEL||fps<48?4:2)===0)renderer.shadowMap.needsUpdate=true;const dt=Math.min(.1,(n-last)/1000);last=n;if(!pz()){const k=Math.ceil(dt/.0167);for(let i=0;i<k;i++)step(dt/k);}draw(dt);if(TQ.on)tqQuadro(dt);audioTick(dt);netTick();requestAnimationFrame(loop);}requestAnimationFrame(loop);
 
+/* ---------- preparo dos materiais: a placa de video traduz cada um em paralelo; ate ficar pronto, a peca so nao aparece (antes a tela congelava) ---------- */
+const PREP={max:+QS.get('prep')||(CEL?8:16),vis:new WeakMap(),fila:[],esp:[],tot:0,fei:0,pul:0,lig:false,cena:null,capa:false,t0:0,quali:false,par:!!renderer.getContext().getExtension('KHR_parallel_shader_compile'),el:$('prep')};
+{const rbd=renderer.renderBufferDirect;renderer.renderBufferDirect=(c,s,g,m,o,gr)=>{if(PREP.lig&&s?.isScene&&!prepVe(m,o,s,renderer.getRenderTarget(),g)){PREP.pul++;return;}const l=PREP.lig;PREP.lig=false;rbd(c,s,g,m,o,gr);PREP.lig=l;};}
+// o que muda a receita de um material: versao, lado, alvo do desenho, tipo da peca e tamanho do reflexo. Devolve se ja pode desenhar
+function prepVe(m,o,s,rt,g=o.geometry){const d=m.transparent&&!m.forceSinglePass,a=g.attributes,am=m.isMeshStandardMaterial?(m.envMap||s.environment)?.image?.height||0:0;
+  const k=(d?0:m.version*8+m.side)*65536+am*16+(rt?1:0)+(o.isInstancedMesh?o.instanceColor?4:2:0)+(o.isSkinnedMesh?8:0)+(a.color?.itemSize===4?.5:0)+(a.tangent?.25:0);let q=PREP.vis.get(m);if(!q)PREP.vis.set(m,q=new Map());let r=q.get(k);if(!r){q.set(k,r={ok:false,m,o,s,rt,ps:null,t:0});PREP.fila.push(r);PREP.tot++;}return r.ok;}
+// poucas por vez: a placa segue livre para desenhar e o aparelho esquenta menos
+function prepara(){const t=performance.now();let vaga;while(PREP.fila.length&&(vaga=PREP.max-PREP.esp.length)>0&&performance.now()-t<12){const rt=renderer.getRenderTarget(),G2=new Map(),vai=PREP.fila.splice(0,vaga);for(const r of vai){const k=r.s.uuid+(r.rt?1:0);G2.has(k)?G2.get(k).push(r):G2.set(k,[r]);}
+    for(const l of G2.values()){renderer.setRenderTarget(l[0].rt);const ps=l.map(r=>Object.create(r.o,{material:{value:r.m}}));renderer.compile({traverse:f=>ps.forEach(f),traverseVisible(){}},cam,l[0].s);for(const r of l){r.ps=[...renderer.properties.get(r.m).programs?.values()??[]];r.t=performance.now();r.o=r.s=r.rt=null;PREP.esp.push(r);}}renderer.setRenderTarget(rt);if(PREP.par)prepVeem();}}
+// uma vez por quadro: ve o que ficou pronto, sem esperar. Navegador que nao traduz em paralelo: um por quadro
+function prepConfere(){prepVeem();if(PREP.fila.length)prepara();}
+function prepVeem(){let n=0;if(PREP.esp.length)PREP.esp=PREP.esp.filter(r=>{if(!PREP.par?n++<1:r.ps.every(p=>p.isReady())||performance.now()-r.t>30000){r.ok=true;r.ps=r.m=null;PREP.fei++;return false;}return true;});}
+const prepFim=()=>!PREP.fila.length&&!PREP.esp.length,prepDesenha=f=>{PREP.pul=0;PREP.lig=true;try{f();}finally{PREP.lig=false;}prepara();};
+// no menu: deixa pronto tambem o que so aparece na partida (armas, maos, soldados, efeitos)
+function prepTudo(){const rt=qual==='alta'?POS.rt:null,ve=o=>{if(o===LEGADO&&qual==='alta'||o===ALTA?.g&&qual!=='alta')return;if(o.material&&o.geometry)for(const m of[].concat(o.material))if(m.visible)prepVe(m,o,scene,rt);for(const f of o.children)ve(f);};ve(scene);prepara();}
+function capa(){const t=performance.now(),q=!!G&&(!PREP.quali||PREP.pul>12||PREP.capa&&PREP.pul>0);if(q&&!PREP.capa){PREP.capa=true;PREP.t0=t;}else if(PREP.capa&&(!q||t-PREP.t0>12000&&PREP.quali))PREP.capa=false;PREP.el.hidden=!PREP.capa;if(PREP.capa){const p=PREP.quali&&PREP.tot?Math.round(100*PREP.fei/PREP.tot):0;PREP.el.querySelector('i').style.width=p+'%';PREP.el.querySelector('b').textContent=PREP.quali?`Preparando o mapa… ${p}%`:'Baixando o mapa…';}}
+
 /* ---------- qualidade: Leve (visual original) e Alta (canto central com luz pre-calculada) ---------- */
 const LUZ={leve:{bg:scene.background,env:scene.environment,hemi:.85,sun:4,cor:'#ffd9ad',fog:'#bcbfc1',nf:[30,230],exp:1.05},
   alta:{bg:null,env:null,hemi:.1,sun:5.4,cor:'#ffe0bb',fog:'#b3b6b8',nf:CASA?[14,190]:[30,230],exp:1.02}}; /* nf: onde a neblina comeca e fecha (m) */
 if(METRO)for(const l of[LUZ.leve,LUZ.alta])Object.assign(l,{cor:'#ffedd2',fog:'#aebccb',nf:[70,420]});
-const reflexo=()=>{if(CID?.pronto?.vidros)refletir({T,renderer,scene,vidros:CID.pronto.vidros,CEL});};reflexo(); // cidade grande: dia claro, ar mais limpo
+let refFeito=false,refEnv=null; // o retrato da cidade nos vidros sai quando tudo o que aparece nele esta pronto, com a luz da qualidade Leve (igual nas duas)
+function reflexo(){if(!CID?.pronto?.vidros){refFeito=true;return;}if(!refEnv){if(LUZ.alta.env&&LUZ.alta.env.image.height!==LUZ.leve.env.image.height){const n=512,rt=new T.WebGLCubeRenderTarget(n,{type:T.HalfFloatType}),es=new T.Scene();es.add(new T.Mesh(new T.SphereGeometry(50,32,20),skyMat));skyMat.uniforms.uS.value=0;new T.CubeCamera(.1,100,rt).update(renderer,es);skyMat.uniforms.uS.value=1;const pm=new T.PMREMGenerator(renderer);refEnv=pm.fromCubemap(rt.texture).texture;pm.dispose();rt.dispose();}else refEnv=LUZ.leve.env;}
+  const l=LUZ.leve,a=[scene.environment,scene.background,hemi.intensity,sun.intensity,sun.color.clone(),scene.fog.color.clone(),scene.fog.near,scene.fog.far],v=gunView.visible,es=ents.map(e=>e.mesh.visible);
+  scene.environment=refEnv;scene.background=l.bg;hemi.intensity=l.hemi;sun.intensity=l.sun;sun.color.set(l.cor);scene.fog.color.set(l.fog);scene.fog.near=l.nf[0];scene.fog.far=l.nf[1];gunView.visible=false;for(const e of ents)e.mesh.visible=false;
+  prepDesenha(()=>{refFeito=refletir({T,renderer,scene,vidros:CID.pronto.vidros,CEL,completo:()=>!PREP.pul});});
+  [scene.environment,scene.background,hemi.intensity,sun.intensity]=a;sun.color.copy(a[4]);scene.fog.color.copy(a[5]);scene.fog.near=a[6];scene.fog.far=a[7];gunView.visible=v;ents.forEach((e,i)=>e.mesh.visible=es[i]);renderer.shadowMap.needsUpdate=true;} // cidade grande: dia claro, ar mais limpo
 let ALTA=null,qual='leve',qPedido='leve';
 // desgaste por posicao no mundo (o mesmo ruido DESG da qualidade Leve, lido com a posicao): quebra a repeticao das texturas. W2: parede usa (x+z, altura); face deitada usa o chao
 const W2='vec2 w=vB.y>50.?vW.xz:vec2(vW.x+vW.z,vW.y);'+DG_INI,GASTO={
@@ -1416,7 +1456,7 @@ for(const b of $('trilho').querySelectorAll('[data-tela]'))b.onclick=()=>mudaTel
 $('bVolta').onclick=principal;$('bEntra').onclick=()=>{const m=entrar;principal();if(m)start(m);else if(emJogo())voltar();};
 rotulo();carregarArma(armaEscolhida);carregarArma(pistEscolhida);
 for(const b of document.querySelectorAll('[data-q]'))b.onclick=()=>qualidade(b.dataset.q);
-{let q=QS.get('q');if(q!=='leve'&&q!=='alta')q=null;try{q??=localStorage.getItem('ldf_q');}catch{}if(!q){q=/nvidia|geforce|radeon rx|apple m/i.test(NOME_GPU)?'alta':'leve';}if(CEL)q='leve';qualidade(q);} // celular: sempre comeca em Leve (memoria)
+{let q=QS.get('q');if(q!=='leve'&&q!=='alta')q=null;try{q??=localStorage.getItem('ldf_q');}catch{}if(!q){q=/nvidia|geforce|radeon rx|apple m/i.test(NOME_GPU)?'alta':'leve';}if(CEL)q='leve';const pronta=()=>{PREP.quali=true;};qualidade(q).then(pronta,pronta);setTimeout(pronta,10000);} // celular: sempre comeca em Leve (memoria)
 try{$('nick').value=localStorage.getItem('ldf_nick')||'';}catch{}
 $('bT').onclick=()=>arsenal('tdm');$('bB').onclick=()=>arsenal('bomb');$('bResume').onclick=retornar;$('pArma').onclick=()=>arsenal();$('pTime').onclick=()=>pausa(true);$('pSai').onclick=sair;$('pAd').onclick=adesivosUI;$('pVolta').onclick=()=>$('pEq').hidden&&$('pAdL').hidden?voltar():pausa();
 $('bSair').onclick=()=>{try{window.parent.postMessage({concord:1,t:'close'},'*');}catch{}};
@@ -1448,7 +1488,7 @@ let oS=[],oH=[],oK=[],bS=[],bH=[],bK=[],oKa=[],bKa=[],filaN=0; // oKa, bKa: as m
 const souHost=()=>NET.sala&&NET.host===NET.id,nomeDe=id=>{for(const p of NET.players)if(p.id===id)return p.name;return'';},limpaN=n=>String(n??'').replace(/[\u0000-\u001f<>]/g,'').trim().slice(0,20)||'Jogador';
 const nNum=(v,a,b)=>{if(typeof v!=='number'||!(v>=a&&v<=b))throw new Error('numero fora da faixa');return v;},int=(v,a,b)=>{if(!Number.isInteger(v))throw new Error('nao e inteiro');return nNum(v,a,b);},arr=v=>{if(!Array.isArray(v))throw new Error('nao e lista');return v;};
 const r2=v=>Math.round(v*100),r3=v=>Math.round(v*1000),ang=a=>Math.atan2(Math.sin(a),Math.cos(a)),bits=(e,mira)=>(e.alive?1:0)|(e.crouch?2:0)|(e.reload>0?8:0)|(e.ground>0?16:0)|(time<e.safe?32:0)|(mira?64:0)|(e.use>0&&G?.mode==='bomb'?128:0);
-let congela=false;function pz(){return congela||!G||!NET.sala&&(TQ.pe||G.over&&paused);} // abrir o menu nao para a partida, nem sozinho. So para com o telefone em pe, jogando sozinho. congela: so os testes
+let congela=false;function pz(){return congela||!G||!NET.sala&&(PREP.capa||TQ.pe||G.over&&paused);} // abrir o menu nao para a partida, nem sozinho. So para com o telefone em pe, jogando sozinho. congela: so os testes
 function envia(d,to){if(!NET.sala||NET.solo)return 0;let s;try{s=JSON.stringify(d);}catch{return 0;}if(s.length>1950){NET.grandes++;return 0;}const n=performance.now(),j=NET.jan;while(j.length&&n-j[0]>1000)j.shift();if(j.length>=28){NET.cortadas++;return 0;}j.push(n);NET.env++;if(j.length>NET.pico)NET.pico=j.length;if(s.length>NET.maior)NET.maior=s.length;
   const m={concord:1,t:'send',d};if(to)m.to=to;try{window.parent.postMessage(m,'*');}catch{}return s.length;}
 // mensagem avulsa durante a partida: vai no lugar do meu proximo estado, para a taxa nunca passar de 12/s (22/s no anfitriao)
@@ -1675,7 +1715,7 @@ $('tqSm').onclick=()=>tqOpc('sens',TQ.sens-.1);$('tqSM').onclick=()=>tqOpc('sens
 Object.assign(TQ,{liga:tqLiga,solta:tqSolta,opc:tqOpc,botoes:TB,dedos:TD,estado:()=>({on:TQ.on,f:TQ.f,s:TQ.s,corr:TQ.corr,trig,ads,semi,atrito:TQ.atrito,pe:TQ.pe,mov:tqPapel(1)?.id??-1,olh:tqPapel(2)?.id??-1,dedos:TD.filter(d=>d.papel).map(d=>[d.id,d.papel,d.b?.id||'']),botoes:Object.fromEntries(TB.map(b=>[b.id,{vis:b.vis,dono:b.dono,x:Math.round(b.x),y:Math.round(b.y),r:Math.round(b.r)}]))})});
 // perda do contexto de video (o iPhone tira de quem ficou no fundo): o Three reenvia texturas e geometrias; o ceu e o ambiente, desenhados uma vez, sao refeitos aqui
 cv.addEventListener('webglcontextlost',()=>{$('ctx').style.display='flex';VID.perdas++;VID.sobe=0;});
-cv.addEventListener('webglcontextrestored',()=>{$('ctx').style.display='none';try{if(CEL&&!SEGURO)degrauVid(VID.degrau+1);ceuLeve();estudio();reflexo();LUZ.leve.bg=scene.background;if(LUZ.alta.bg)LUZ.alta.bg=LUZ.leve.bg;LUZ.leve.env=scene.environment;qualidade(qual);renderer.shadowMap.needsUpdate=true;}catch(e){console.error(e);$('ctx').style.display='flex';}});
+cv.addEventListener('webglcontextrestored',()=>{$('ctx').style.display='none';PREP.vis=new WeakMap();PREP.fila=[];PREP.esp=[];refEnv=null;try{if(CEL&&!SEGURO)degrauVid(VID.degrau+1);ceuLeve();estudio();reflexo();LUZ.leve.bg=scene.background;if(LUZ.alta.bg)LUZ.alta.bg=LUZ.leve.bg;LUZ.leve.env=scene.environment;qualidade(qual);renderer.shadowMap.needsUpdate=true;}catch(e){console.error(e);$('ctx').style.display='flex';}});
 $('ctxR').onclick=()=>location.reload();
 if(CEL)document.body.classList.add('cel'); // no celular os graficos ficam em Leve: a Alta gasta memoria demais para o Safari do iPhone
 if(TOQUE0)tqLiga(true,false);else tqOpcUI();
@@ -1705,7 +1745,7 @@ import('./assets/jogo/recompensas.js').then(m=>{PREMIO=m.criarRecompensas({$,sce
   // tipo: 0 missil, 1 rajada do helicoptero
   dano(v,dm,tipo){if(NET.sala&&v.rem){oH.push(v.slot,dm,2+tipo,me.slot);v.hurtAt=time;v.hdx=v.x-me.x;v.hdz=v.z-me.z;hm.a=1;hm.tipo=0;if(ac)somDano(v,me,false);}else hurt(v,dm,me,false,GUNS.length+tipo);}});}).catch(e=>console.error(e));
 
-window.LDF={menu,get adesivos(){return ADS},get cidade(){return CID},get chao(){return CHAO},mare(y){if(sea)sea.position.y=y;},get oficina(){return OFI},tela:mudaTela,get premio(){return PREMIO},hurt,furar,toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get bonecos(){return BON},get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=congela=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
+window.LDF={menu,prep:PREP,get programas(){return renderer.info.programs.length},get reflexoPronto(){return refFeito},get adesivos(){return ADS},get cidade(){return CID},get chao(){return CHAO},mare(y){if(sea)sea.position.y=y;},get oficina(){return OFI},tela:mudaTela,get premio(){return PREMIO},hurt,furar,toque:TQ,margens,degrau:degrauVid,get video(){const c=renderer.domElement,m=me&&VIEW[me.gun].pecas?.[0].material,w=t=>t?.image?.width||0;return{...VID,ratio:+ratio.toFixed(3),teto:tetoR(),dpr:devicePixelRatio,canvas:[c.width,c.height],css:[innerWidth,innerHeight],arma:m?[w(m.map),w(m.normalMap),w(m.roughnessMap),m.map.anisotropy]:null,sombra:sun.shadow.mapSize.x,farda:[gearTex.image.width,gearTex.image.height],cenario:Object.keys(TEXS).map(k=>k+':'+TEXS[k].t.image.width).join(' '),mem:renderer.info.memory}},tipoDe:b=>MATB.get(b),get bonecos(){return BON},get marcas(){return MARCA.map(q=>q.s.visible?+q.a.toFixed(2):0)},menu,reload,MAPA,GUNS,VIEW,trocar,arma(v){escolher(typeof v==='string'?IDX(v):v)},IDX,carregarArma,arsenal,furar,MODELO,foto(p,a){camFixa=p?[p,a]:null;$('menu').style.display=p?'none':'flex';if(p)draw(0);},qualidade,LUZ,LEGADO,sun,hemi,get qual(){return qual},get alta(){return ALTA?.g},renderer,draw,resize,cam,scene,gunView,ads(v){ads=v},setTime(d){time+=d},get perf(){return{fps,ratio}},start,step,path,near,solid,ents,nodes,main,SITES,HOT,ZONE,key,boxes,get G(){return G},get me(){return me},pause(v){paused=congela=v},look(y,p){yaw=y;pitch=p},VOL,POS,MARCAS,montarTiro,SOM,render3D,som(){ac??=new AudioContext();return ac},trigger(v){trig=v;semi=false},get dif(){return DIF},set dif(v){DIF=v},get mira(){return{yaw,pitch,adsT,calor,seq:rec.i,disp:me?disp(me,GUNS[me.gun]):0}},net:NET,netMsg,get tempo(){return time},get pausado(){return paused}};
 </script>
 </body>
 </html>

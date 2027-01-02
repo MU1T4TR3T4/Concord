@@ -127,5 +127,6 @@ export function metropole({T,scene,box,mesh,mats,rnd,MATB,CEL,barra,cil,placa}){
  return{F,vidros,MATC:{'calcada-clara':CLARA,ciclovia:CICLO,'concreto-aparente':CL},ASFN};
 }
 // reflexo da propria cidade nos vidros: um retrato em volta do meio da avenida, tirado depois de tudo montado
-export function refletir({T,renderer,scene,vidros,CEL,ponto=[0,13,0]}){if(!vidros?.length)return;const e=scene.environment,rt=new T.WebGLCubeRenderTarget(CEL?128:512,{type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter}),c=new T.CubeCamera(.3,380,rt);c.position.set(...ponto);
- for(const m of vidros){m.envMap=null;m.needsUpdate=true;}renderer.shadowMap.needsUpdate=true;c.update(renderer,scene);const pm=new T.PMREMGenerator(renderer),x=pm.fromCubemap(rt.texture).texture;pm.dispose();rt.dispose();for(const m of vidros){m.envMap=x;m.needsUpdate=true;}scene.environment=e;}
+export function refletir({T,renderer,scene,vidros,CEL,ponto=[0,13,0],completo=()=>true}){if(!vidros?.length)return true;const e=scene.environment,rt=new T.WebGLCubeRenderTarget(CEL?128:512,{type:T.HalfFloatType,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter}),c=new T.CubeCamera(.3,380,rt);c.position.set(...ponto);
+ const antes=vidros.map(m=>m.envMap);for(const m of vidros)m.envMap=null;renderer.shadowMap.needsUpdate=true;c.update(renderer,scene);if(!completo()){rt.dispose();vidros.forEach((m,i)=>m.envMap=antes[i]);return false;} // falta peca: tenta de novo depois
+ const pm=new T.PMREMGenerator(renderer),x=pm.fromCubemap(rt.texture).texture;pm.dispose();rt.dispose();for(const m of vidros){m.envMap=x;m.needsUpdate=true;}scene.environment=e;return true;}
