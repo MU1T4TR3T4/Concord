@@ -673,10 +673,10 @@ function OwnerPanel({ game, run, onEdit, onVersion, onDelete }: {
       <label className="field">
         <span className="field-label">Quem pode ver</span>
         <select value={vis} onChange={(e) => run(setGameVisibility(game.id, e.target.value as GameVisibility),
-          e.target.value === 'public' ? 'Pedido enviado ao admin.' : 'Pronto.')}>
+          e.target.value === 'public' ? 'Pedido enviado. O jogo passa por uma análise antes de aparecer para todos.' : 'Pronto.')}>
           <option value="private">Só eu</option>
           <option value="friends">Eu e meus amigos</option>
-          <option value="public">Todo mundo (o admin precisa liberar)</option>
+          <option value="public">Todo mundo (passa por uma análise antes)</option>
         </select>
       </label>
       <div className="muted small">{status}</div>
