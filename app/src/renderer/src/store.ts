@@ -883,6 +883,10 @@ async function upload(path: string, body: Blob, type: string): Promise<any> {
 export const uploadBoneco = (tipo: 'glb' | 'img', alta: ArrayBuffer, leve: ArrayBuffer): Promise<User> =>
   upload(`/api/boneco?${new URLSearchParams({ tipo, n: String(alta.byteLength) })}`, new Blob([alta, leve]), 'application/octet-stream');
 /** Tira o meu personagem (ou, sendo admin, o de outra pessoa): volta a valer o soldado do jogo. */
+/** Adesivo de arma que os outros veem na partida. Devolve o código dele. */
+export const uploadSticker = (img: Blob): Promise<{ k: string }> => upload('/api/adesivo', img, 'application/octet-stream');
+export const removeSticker = (k: string) => request('sticker.remove', { k });
+
 export const removeBoneco = (userId?: string) => request('profile.boneco.remove', userId ? { userId } : {});
 
 export const uploadAvatar = (image: Blob) => upload('/api/avatar', image, image.type);
@@ -1102,7 +1106,7 @@ export const appealGame = (gameId: string, text: string) => request<{ number: nu
 
 // ------------------------------------------------------------------ denúncia, bloqueio e avisos
 
-export type ReportKind = 'game' | 'user' | 'message' | 'map';
+export type ReportKind = 'game' | 'user' | 'message' | 'map' | 'sticker';
 export const REPORT_REASONS: [string, string][] = [
   ['crianca', 'Envolve criança ou adolescente'], ['sexual', 'Conteúdo sexual'], ['odio', 'Ódio ou ameaça'],
   ['violencia', 'Violência real'], ['golpe', 'Golpe, vírus ou roubo de conta'], ['direitos', 'Cópia de obra de outra pessoa'],

@@ -79,7 +79,7 @@ export function PrivacidadeTexto() {
       <h3>Quem vê</h3>
       <ul>
         <li>Suas mensagens: só quem está na conversa, no grupo ou no mesmo servidor de jogo.</li>
-        <li>Em um servidor de jogo, quem está na partida vê o seu nome, foto e personagem.</li>
+        <li>Em um servidor de jogo, quem está na partida vê o seu nome, foto e personagem, e os adesivos de arma que você mostra para todos.</li>
         <li>O admin não vê conversas privadas. Uma mensagem só chega a ele se alguém a denunciar.</li>
         <li>O admin vê o que você publicou (jogos e mapas), as denúncias e as punições.</li>
         <li>Os jogos rodam isolados e não enxergam a sua conta. Os jogos enviados desde estas regras também não conseguem falar com sites de fora.</li>

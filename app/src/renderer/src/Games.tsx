@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   MAX_GAME_VIDEO_BYTES, MAX_GAME_VIDEO_SECONDS, SERVER_URL,
   appealGame, approveGame, deleteGame, getMap, listMaps, patch, request, gameHooks, gameLink, gameUrl, hideGame, playGame, quitGame, rejectGame, removeBoneco,
-  removeGameMedia, sendNow, setGameMeta, setGameVisibility, setView, unhideGame, unpublishGame, uploadBoneco, uploadGameMedia,
+  removeGameMedia, removeSticker, sendNow, setGameMeta, setGameVisibility, setView, unhideGame, unpublishGame, uploadBoneco, uploadGameMedia, uploadSticker,
   type Boneco, type Game, type GameStats, type GameVisibility, type State, type User, takeWantsPublish } from './store';
 import { Back, Icon } from './ui';
 import { GameFeed } from './Feed';
@@ -24,6 +24,8 @@ import { MapsSection } from './Maps';
  *                 { concord: 1, t: 'send', d, to? }             entrega `d` aos outros jogadores
  *                 { concord: 1, t: 'close' }                    pede para fechar
  *                 { concord: 1, t: 'online' }                   (jogo da casa, sozinho) entra num servidor aberto ou abre um
+ *                 { concord: 1, t: 'adesivo.publicar', id, dados }  (jogo da casa) mostra um adesivo para todos; volta adesivo.ok { id, k }
+ *                                                               ou adesivo.erro { id, motivo }. Também adesivo.tirar { k } e adesivo.denunciar { k, de }
  *                 { concord: 1, t: 'mapas' }                    (jogo da casa) fecha e mostra os mapas da comunidade
  *                 { concord: 1, t: 'salvar', d }                guarda `d` neste aparelho (volta em `init.salvo`)
  *   (nos jogos que pedem, cada jogador pode trazer `boneco: { url, tipo, v }`, o "Meu personagem" da pessoa)
@@ -50,6 +52,8 @@ interface Player {
   name: string;
   /** "Meu personagem": só vai para o jogo que pede. */
   boneco?: Boneco;
+  /** Pessoa que eu bloqueei: o jogo não mostra os adesivos dela. */
+  semAdesivo?: boolean;
 }
 
 /** O Bala City recebe sempre, também os feitos com imagens. Os outros só recebem GLB, e só se pedirem no `ready`. */
@@ -120,6 +124,17 @@ function writeSave(gameId: string, userId: string, d: unknown, max: number) {
 
 // ------------------------------------------------------------------ tela do jogo
 
+/** Imagem que o jogo mandou como texto (`data:`). */
+function dataBlob(d: unknown): Blob | null {
+  const m = typeof d === 'string' && d.length < 70_000 ? /^data:(image\/(?:webp|png));base64,([A-Za-z0-9+/]+=*)$/.exec(d) : null;
+  if (!m) return null;
+  try {
+    return new Blob([Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0))], { type: m[1] });
+  } catch {
+    return null;
+  }
+}
+
 export function GamePlayer({ s }: { s: State }) {
   const play = s.play!;
   const game = s.games.find((g) => g.id === play.gameId);
@@ -146,11 +161,13 @@ export function GamePlayer({ s }: { s: State }) {
   /** Servidor aberto: o jogo começa a partida sozinho, sem esperar alguém apertar. */
   const auto = room?.info.vis === 'aberto';
   const [panel, setPanel] = useState(false);
+  const [badSticker, setBadSticker] = useState<{ k: string; name: string } | null>(null);
   const [seen, setSeen] = useState(0);
   const heard = room?.chat.filter((c) => c.from !== s.me!.id && !s.blocked.includes(c.from)).at(-1)?.em ?? 0;
   useEffect(() => { if (panel) setSeen(heard); }, [panel, heard]);
   const list = room ? room.players.map((p) => roomPlayer(p, play.gameId, wants)) : solo ? [player(s, me.id, play.gameId, wants)] : gamePlayers(s, channelId, play.gameId, wants);
-  const key = list.map((p) => `${p.id}:${p.name}:${p.boneco?.v ?? ''}`).join('|');
+  for (const p of list) if (s.blocked.includes(p.id)) p.semAdesivo = true;
+  const key = list.map((p) => `${p.id}:${p.name}:${p.boneco?.v ?? ''}:${p.semAdesivo ?? ''}`).join('|');
   const players = useMemo(() => list, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const latest = useRef({ players, solo, me });
   latest.current = { players, solo, me };
@@ -171,7 +188,7 @@ export function GamePlayer({ s }: { s: State }) {
     waiting.current = false;
     started.current = true;
     const extra = game?.mapas || play.teste ? { mapas: maps.current.list, ...(maps.current.teste ? { teste: maps.current.teste } : {}) } : {};
-    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id), maxSalvo: maxSave, auto, online: Boolean(game?.builtin), ...extra });
+    post({ t: 'init', me: { id: self.id, name: self.displayName }, hostId: ps[0].id, players: ps, solo, insets: insets(), salvo: readSave(play.gameId, self.id), maxSalvo: maxSave, auto, online: Boolean(game?.builtin), adesivos: Boolean(game?.builtin), ...extra });
   };
 
   useEffect(() => {
@@ -196,6 +213,18 @@ export function GamePlayer({ s }: { s: State }) {
       } else if (m.t === 'online' && game?.builtin && latest.current.solo && !play.teste) {
         // Dá certo: a tela do jogo é trocada pela da partida. Não dá: o jogo continua aberto e avisa.
         quickPlay(play.gameId).catch((err: Error) => post({ t: 'online.erro', motivo: err.message }));
+      } else if (m.t === 'adesivo.publicar' && game?.builtin) {
+        const q = m as unknown as { id?: unknown; dados?: unknown };
+        const id = String(q.id ?? '');
+        const img = dataBlob(q.dados);
+        if (!img) post({ t: 'adesivo.erro', id, motivo: 'Esta imagem não serve de adesivo' });
+        else uploadSticker(img).then((r) => post({ t: 'adesivo.ok', id, k: r.k }), (err: Error) => post({ t: 'adesivo.erro', id, motivo: err.message }));
+      } else if (m.t === 'adesivo.tirar' && game?.builtin) {
+        void removeSticker(String((m as unknown as { k?: unknown }).k ?? '')).catch(() => undefined);
+      } else if (m.t === 'adesivo.denunciar' && game?.builtin) {
+        const q = m as unknown as { k?: unknown; de?: unknown };
+        const who = latest.current.players.find((p) => p.id === q.de);
+        if (who && typeof q.k === 'string') setBadSticker({ k: q.k, name: who.name });
       } else if (m.t === 'mapas' && game?.builtin) {
         quitGame();
         setView({ kind: 'games', gameId: play.gameId });
@@ -328,6 +357,7 @@ export function GamePlayer({ s }: { s: State }) {
         {canFullscreen && <button className="btn ghost small" onClick={fullscreen} title="Tela cheia"><Icon name="expand" size={16} /></button>}
         <button className="btn danger small" onClick={quitGame}>Sair do jogo</button>
       </header>
+      {badSticker && <ReportModal kind="sticker" targetId={badSticker.k} label={`o adesivo de ${badSticker.name}`} onClose={() => setBadSticker(null)} />}
       {room && panel && <RoomPanel s={s} room={room} onClose={() => setPanel(false)} />}
       <iframe ref={frame} title={game.name} src={gameUrl(game, solo)} sandbox="allow-scripts allow-pointer-lock"
         allow="autoplay; gamepad" referrerPolicy="no-referrer" />
