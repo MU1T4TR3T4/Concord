@@ -1,0 +1,7 @@
+User-agent: facebookexternalhit
+Allow: /
+
+User-agent: *
+Allow: /
+Disallow: /api/
+Allow: /api/gamemedia/
