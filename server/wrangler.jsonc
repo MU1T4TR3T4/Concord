@@ -2,6 +2,9 @@
   "name": "concord-server",
   "main": "src/index.ts",
   "compatibility_date": "2025-09-01",
+  // O endereço antigo (workers.dev) continua ligado: os aplicativos já instalados usam ele. O domínio do site vai no
+  // comando "deploy" do package.json; aqui ele faria o servidor de teste responder como se fosse o site.
+  "workers_dev": true,
   // Versão web (celular): gerada por `npm run build:web` dentro de app/.
   "assets": { "directory": "./public" },
   // Conta do admin geral: dá selos às pessoas, remove e adiciona gente nos grupos.

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
-    "deploy": "npm --prefix ../app run build:web && node scripts/copy-apk.mjs && node scripts/copy-games.mjs && wrangler deploy",
+    "deploy": "npm --prefix ../app run build:web && node scripts/copy-apk.mjs && node scripts/copy-games.mjs && wrangler deploy --domain concordgames.com.br --domain www.concordgames.com.br",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

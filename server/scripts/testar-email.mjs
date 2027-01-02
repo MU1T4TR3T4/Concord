@@ -22,9 +22,8 @@ async function conecta(token) {
   const op = (o, d = {}) => new Promise((f) => { w.set(++n, f); ws.send(JSON.stringify({ id: n, op: o, d })); });
   const a = await op('auth', { token }); return { op, eu: a.d };
 }
-const cfg = await fetch(`${H}/api/config`).then((r) => r.json()); t('config pede e-mail e convite', cfg.email && cfg.convite, JSON.stringify(cfg));
+const cfg = await fetch(`${H}/api/config`).then((r) => r.json()); t('config pede e-mail e não pede convite', cfg.email && !cfg.convite, JSON.stringify(cfg));
 t('sem e-mail recusa', (await post('/api/register', { ...base, username: 'ana', code: 'AMIGOS' })).error?.includes('e-mail'));
-t('sem convite recusa', (await post('/api/register', { ...base, username: 'ana', email: 'a@b.com' })).error?.includes('convite'));
 let n = caixa().length;
 let r = await post('/api/register', { ...base, username: 'ana', code: 'AMIGOS', email: 'Ana.Silva@gmail.com' });
 t('cadastro espera o código', r.confirmar && !r.token && r.email === 'an•••@gmail.com', JSON.stringify(r));
@@ -57,7 +56,9 @@ n = caixa().length; r = await d.op('account.email.set', { email: 'dono@teste.com
 t('senha errada não troca e-mail', !(await d.op('account.email.set', { email: 'x@teste.com', senha: 'nao' })).ok);
 n = caixa().length; r = await d.op('account.email.set', { email: 'ana.silva@gmail.com', senha: 'segredo-1' }); await wait(400); t('e-mail de outra conta: sem código', r.ok && !(await codigo(n)) && !(await d.op('account.email.confirm', { codigo: '123456' })).ok);
 t('só admin mexe no convite', !(await a.op('admin.convite', { pedir: false })).ok); r = await d.op('admin.convite', { pedir: false }); t('admin abre o cadastro', r.ok && r.d.pedir === false, r.error);
-t('sem código agora passa', (await post('/api/register', { ...base, username: 'caio', email: 'caio@teste.com' })).confirmar);
+t('sem código passa', (await post('/api/register', { ...base, username: 'caio', email: 'caio@teste.com' })).confirmar);
+r = await d.op('admin.convite', { pedir: true }); t('admin volta a pedir código', r.ok && r.d.pedir === true, r.error);
+t('com a opção ligada, sem código recusa', (await post('/api/register', { ...base, username: 'davi', email: 'davi@teste.com' })).error?.includes('convite')); await d.op('admin.convite', { pedir: false });
 r = await a.op('account.export'); t('dados baixados têm o e-mail', r.d.conta.email === 'ana.silva@gmail.com');
 let bloqueou = false; for (let i = 0; i < 7; i++) bloqueou ||= Boolean((await post('/api/register', { ...base, username: `zz${i}`, email: 'vitima@teste.com' })).error); t('ninguém enche a caixa de um estranho', bloqueou);
 console.log(`${ok} certos, ${bad} falhas`); process.exit(bad ? 1 : 0);

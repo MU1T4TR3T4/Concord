@@ -38,7 +38,7 @@ cd server && npm run deploy
 
 Segredos do servidor (definidos com `npx wrangler secret put NOME`):
 
-- `REGISTRATION_CODE` — código exigido para criar conta.
+- `REGISTRATION_CODE` — código de convite. O cadastro é aberto; o admin só passa a pedir o código se ligar a opção no painel.
 - `SFU_APP_ID` e `SFU_APP_SECRET` — app do Cloudflare Realtime SFU.
 
 Instalador para Windows (sai em `app/release/`, usando a URL de `app/.env.production`):

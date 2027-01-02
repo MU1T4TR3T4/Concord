@@ -10,7 +10,7 @@ export interface Env {
   GAMES: DurableObjectNamespace<GameStore>;
   /** Servidores de jogo: uma peça por partida, fora do Hub. */
   ROOMS: DurableObjectNamespace<GameRoom>;
-  /** Se definido, o cadastro exige este código (mantém estranhos fora). */
+  /** Código de convite. Só é pedido no cadastro quando o admin liga a opção no painel. */
   REGISTRATION_CODE?: string;
   /** Se definido, libera a lista de contas em /api/admin/users para quem tiver esta chave. */
   ADMIN_KEY?: string;
@@ -46,6 +46,10 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
     const url = new URL(req.url);
+    if (url.hostname === 'www.concordgames.com.br') {
+      url.hostname = 'concordgames.com.br';
+      return Response.redirect(url.toString(), 301);
+    }
     if (url.pathname === '/') {
       return new Response(JSON.stringify({ name: 'concord', ok: true }), {
         headers: { ...CORS, 'Content-Type': 'application/json' },

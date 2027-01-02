@@ -1640,9 +1640,9 @@ export class Hub extends DurableObject<Env> {
   // Com o e-mail ligado, a conta só passa a existir depois do código. As respostas nunca contam se um e-mail já tem
   // conta: quem descobre isso é só o dono da caixa de entrada, pelo próprio e-mail.
 
-  /** O código de convite está sendo pedido? O admin liga e desliga. */
+  /** O código de convite está sendo pedido? O cadastro é aberto; o admin pode voltar a pedir o código se houver abuso. */
   private inviteOn(): boolean {
-    return Boolean(this.env.REGISTRATION_CODE?.trim()) && this.one("SELECT v FROM hub_kv WHERE k = 'convite'")?.v !== 'off';
+    return Boolean(this.env.REGISTRATION_CODE?.trim()) && this.one("SELECT v FROM hub_kv WHERE k = 'convite'")?.v === 'on';
   }
 
   private userByEmail(email: string): Row | null {
@@ -2110,7 +2110,6 @@ export class Hub extends DurableObject<Env> {
         // Abre ou fecha a porta do cadastro.
         this.requireAdmin(uid);
         if (typeof d.pedir === 'boolean') {
-          if (!d.pedir && !mailOn(this.env)) throw new Fail('Para abrir o cadastro sem código, ligue antes a confirmação por e-mail.');
           if (d.pedir && !this.env.REGISTRATION_CODE?.trim()) throw new Fail('O servidor não tem um código de convite configurado (REGISTRATION_CODE).');
           this.sql.exec("INSERT OR REPLACE INTO hub_kv (k, v) VALUES ('convite', ?)", d.pedir ? 'on' : 'off');
           this.logAdmin(uid, d.pedir ? 'passou a pedir código no cadastro' : 'abriu o cadastro sem código', '');
