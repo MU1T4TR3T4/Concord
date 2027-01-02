@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  REPORT_REASONS, ackWarnings, myReports, reportContent, unblockUser, type ReportKind, type State,
+  REPORT_REASONS, ackWarnings, myReports, reportContent, setView, unblockUser, type ReportKind, type State,
 } from './store';
 import { findUser } from './Badges';
 
@@ -60,20 +60,32 @@ export function ReportModal({ kind, targetId, label, roomId, onClose }: { kind: 
   );
 }
 
-/** Avisos do admin que a pessoa ainda não leu: aparecem por cima de tudo até ela confirmar. */
+/** Avisos que a pessoa ainda não leu (do admin, ou jogo aprovado): aparecem por cima de tudo até ela confirmar. */
 export function WarningsModal({ s }: { s: State }) {
   if (!s.warnings.length) return null;
+  const jogos = s.warnings.filter((w) => w.game), avisos = s.warnings.filter((w) => !w.game);
+  const bloco = (titulo: string, lista: State['warnings']) => lista.length > 0 && (
+    <>
+      <h2>{titulo}</h2>
+      {lista.map((w) => (
+        <div className="warning-item" key={`${w.at}${w.game ?? ''}`}>
+          <p>{w.text}</p>
+          <small className="muted">{new Date(w.at).toLocaleString('pt-BR')}</small>
+        </div>
+      ))}
+    </>
+  );
+  // Um jogo só e nada mais para ler: leva direto para a página dele.
+  const ver = jogos.length === 1 && !avisos.length ? jogos[0].game! : null;
   return (
     <div className="overlay">
       <div className="modal">
-        <h2>🛡️ Aviso do admin</h2>
-        {s.warnings.map((w) => (
-          <div className="warning-item" key={w.at}>
-            <p>{w.text}</p>
-            <small className="muted">{new Date(w.at).toLocaleString('pt-BR')}</small>
-          </div>
-        ))}
-        <div className="modal-actions"><button className="btn primary" onClick={ackWarnings}>Entendi</button></div>
+        {bloco('🛡️ Aviso do admin', avisos)}
+        {bloco('🎉 Parabéns!', jogos)}
+        <div className="modal-actions">
+          <button className={`btn ${ver ? 'ghost' : 'primary'}`} onClick={ackWarnings}>{ver ? 'Fechar' : 'Entendi'}</button>
+          {ver && <button className="btn primary" onClick={() => { ackWarnings(); setView({ kind: 'games', gameId: ver }); }}>Ver meu jogo</button>}
+        </div>
       </div>
     </div>
   );

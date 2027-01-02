@@ -428,7 +428,7 @@ export class Hub extends DurableObject<Env> {
       ['game_versions', 'strict INTEGER NOT NULL DEFAULT 0'], ['game_versions', 'report TEXT'],
       // Grupo público de um jogo: o id do jogo. Nos grupos comuns fica vazio.
       ['groups', 'game_id TEXT'],
-      ['game_versions', 'review TEXT'],
+      ['game_versions', 'review TEXT'], ['warnings', 'game TEXT'],
     ]) {
       try {
         this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${col}`);
@@ -473,7 +473,7 @@ export class Hub extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS reports (
         id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, reporter TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
         reason TEXT NOT NULL, details TEXT, snapshot TEXT, status TEXT NOT NULL, decision TEXT, decided_by TEXT, decided_at INTEGER);
-      CREATE TABLE IF NOT EXISTS warnings (user_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS warnings (user_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0, game TEXT);
       CREATE INDEX IF NOT EXISTS idx_warnings_user ON warnings (user_id);
       CREATE TABLE IF NOT EXISTS admin_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, admin_id TEXT NOT NULL, action TEXT NOT NULL, target TEXT, detail TEXT);
@@ -1705,6 +1705,16 @@ export class Hub extends DurableObject<Env> {
     return r?.review ? JSON.parse(String(r.review)) : null;
   }
 
+  /** Avisa quem enviou que o jogo foi aprovado. Fica guardado: quem estiver fora vê quando entrar. */
+  private tellApproved(g: Row) {
+    const text = Number(g.pubver)
+      ? `A versão nova do seu jogo "${g.name}" foi aprovada e já está no ar para todos.`
+      : `Seu jogo "${g.name}" foi aprovado e já está disponível para todos jogarem.`;
+    const at = Date.now();
+    this.sql.exec('INSERT INTO warnings (user_id, text, at, read, game) VALUES (?,?,?,0,?)', String(g.owner_id), text, at, String(g.id));
+    this.sendTo([String(g.owner_id)], 'admin.warning', { text, at, game: String(g.id) });
+  }
+
   /** A revisão automática só pode liberar ou deixar para o dono. Recusar, esconder e apagar continuam só dele. */
   private async reviewDecide(d: Record<string, unknown>) {
     const g = this.one('SELECT * FROM games WHERE id = ? AND ready = 1', String(d.gameId ?? ''));
@@ -1731,7 +1741,7 @@ export class Hub extends DurableObject<Env> {
     await this.pruneVersions(id);
     await this.syncStore(id);
     if (admin) this.logAdmin(String(admin.id), 'revisão automática liberou jogo', id, `${g.name} versão ${g.ver}: ${note}`);
-    this.sendTo([String(g.owner_id)], 'notice', { text: `Seu jogo "${g.name}" foi liberado para todos.` });
+    this.tellApproved(g);
     this.pushGames();
     return { ok: true };
   }
@@ -3294,7 +3304,7 @@ export class Hub extends DurableObject<Env> {
       // ---- trava do admin: jogo novo ou versão nova só fica público depois que ele libera
       case 'admin.game.approve': {
         this.requireAdmin(uid);
-        const g = this.one('SELECT id, name, owner_id, visibility, ver, hidden FROM games WHERE id = ? AND ready = 1', String(d.gameId ?? ''));
+        const g = this.one('SELECT id, name, owner_id, visibility, ver, pubver, hidden FROM games WHERE id = ? AND ready = 1', String(d.gameId ?? ''));
         if (!g) throw new Fail('Jogo não encontrado');
         if (g.visibility !== 'public') throw new Fail('O criador ainda não pediu para deixar público');
         if (g.hidden) throw new Fail('O jogo está escondido. Mostre de novo antes de liberar.');
@@ -3304,7 +3314,7 @@ export class Hub extends DurableObject<Env> {
         await this.pruneVersions(String(g.id));
         await this.syncStore(String(g.id));
         this.logAdmin(uid, 'liberou jogo', String(g.id), `${g.name} versão ${g.ver}`);
-        this.sendTo([String(g.owner_id)], 'notice', { text: `Seu jogo "${g.name}" foi liberado para todos.` });
+        this.tellApproved(g);
         this.pushGames();
         return null;
       }
@@ -3708,7 +3718,7 @@ export class Hub extends DurableObject<Env> {
           )),
           reportsBy: this.reportRows(this.all('SELECT * FROM reports WHERE reporter = ? ORDER BY id DESC LIMIT 100', target)),
           maps: this.all('SELECT * FROM maps WHERE owner_id = ? ORDER BY updated_at DESC', target).map((m) => this.mapObj(uid, m, true)),
-          warnings: this.all('SELECT text, at, read FROM warnings WHERE user_id = ? ORDER BY at DESC LIMIT 50', target),
+          warnings: this.all('SELECT text, at, read FROM warnings WHERE user_id = ? AND game IS NULL ORDER BY at DESC LIMIT 50', target),
           log: this.all('SELECT a.at, a.action, a.detail, u.username AS admin FROM admin_log a LEFT JOIN users u ON u.id = a.admin_id WHERE a.target = ? ORDER BY a.id DESC LIMIT 50', target),
         };
       }
@@ -4238,7 +4248,7 @@ export class Hub extends DurableObject<Env> {
       mailOn: mailOn(this.env),
       email: ((e) => (e ? maskEmail(String(e)) : null))(this.one('SELECT email FROM users WHERE id = ?', uid)?.email),
       hasRecovery: Boolean(this.one('SELECT recovery_hash FROM users WHERE id = ?', uid)?.recovery_hash),
-      warnings: this.all('SELECT text, at FROM warnings WHERE user_id = ? AND read = 0 ORDER BY at', uid),
+      warnings: this.all('SELECT text, at, game FROM warnings WHERE user_id = ? AND read = 0 ORDER BY at', uid),
     };
   }
 }
