@@ -5,7 +5,7 @@ import { onMicLevel, startMicPreview, stopMicPreview } from './voice';
 import { Avatar, Icon } from './ui';
 import { SoundsTab } from './Sounds';
 import { SafetyTab } from './Safety';
-import { LegalModal } from './Legal';
+import { LegalModal, type LegalKind } from './Legal';
 
 // O medidor trabalha em decibéis: -60 dB (silêncio) a 0 dB (máximo).
 const toDb = (rms: number) => (rms > 0 ? Math.max(-60, 20 * Math.log10(rms)) : -60);
@@ -300,7 +300,7 @@ function AccountSafety({ s }: { s: State }) {
   const [recSenha, setRecSenha] = useState('');
   const [codigo, setCodigo] = useState('');
   const [recNote, setRecNote] = useState('');
-  const [legal, setLegal] = useState<'regras' | 'privacidade' | null>(null);
+  const [legal, setLegal] = useState<LegalKind | null>(null);
   const [delSenha, setDelSenha] = useState('');
   const [delTexto, setDelTexto] = useState('');
   const [delNote, setDelNote] = useState('');
@@ -398,6 +398,7 @@ function AccountSafety({ s }: { s: State }) {
       <div className="modal-actions left">
         <button className="btn ghost small" onClick={() => setLegal('regras')}>Regras de uso</button>
         <button className="btn ghost small" onClick={() => setLegal('privacidade')}>Política de privacidade</button>
+        <button className="btn ghost small" onClick={() => setLegal('jogos')}>Segurança dos jogos</button>
         <button className="btn ghost small" onClick={() => void baixar()}>Baixar meus dados</button>
         {expNote && <span className="muted small">{expNote}</span>}
       </div>

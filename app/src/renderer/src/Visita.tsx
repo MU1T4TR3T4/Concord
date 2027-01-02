@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { SERVER_URL, patch, setPendingCommunity, vitrine, visitorPlayed, useStore, type Game, type Vitrine, setWantsPublish } from './store';
 import { GameFeed, byRank } from './Feed';
 import { Avaliacoes } from './Avaliacoes';
-import { LegalModal } from './Legal';
+import { LegalModal, type LegalKind } from './Legal';
 import { Icon } from './ui';
 
 const ADULTO = 'concord.visita.18';
@@ -15,7 +15,7 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
   const [playing, setPlaying] = useState<Game | null>(null);
   const [saiu, setSaiu] = useState<Game | null>(null);
   const [ask, setAsk] = useState<Game | null>(null);
-  const [text, setText] = useState<'regras' | 'privacidade' | null>(null);
+  const [text, setText] = useState<LegalKind | null>(null);
   const load = () => { setError(''); vitrine().then(setData).catch(() => setError('Não consegui carregar os jogos. Confira a internet.')); };
   useEffect(load, []);
   const open = s.pendingGame ? data?.games.find((g) => g.id === s.pendingGame) : undefined;
@@ -107,6 +107,7 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
         <footer className="visita-foot muted small">
           <button className="link inline" onClick={() => setText('regras')}>Regras de uso</button>
           <button className="link inline" onClick={() => setText('privacidade')}>Privacidade</button>
+          <button className="link inline" onClick={() => setText('jogos')}>Segurança dos jogos</button>
           <span>Por enquanto, só para maiores de 18 anos.</span>
         </footer>
       </main>

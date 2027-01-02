@@ -590,7 +590,8 @@ function GamePage({ s, gameId }: { s: State; gameId: string }) {
         )}
         {error && <div className="error">{error}</div>}
         {note && <div className="success">{note}</div>}
-        <div className="game-actions">
+        {game.fechado && <div className="muted">Jogo privado: só quem enviou pode abrir. O admin só abre se houver uma denúncia.</div>}
+        {!game.fechado && <div className="game-actions">
           {multi && <QuickPlay game={game} onError={setError} />}
           {multi && room && !busy && (
             <button className="btn ghost" onClick={() => run(playGame(game.id, false))}>{here ? 'Entrar na partida da sala' : 'Jogar com a sala de voz'}</button>
@@ -598,8 +599,8 @@ function GamePage({ s, gameId }: { s: State; gameId: string }) {
           <button className={`btn ${multi ? 'ghost' : 'primary'}`} onClick={() => run(playGame(game.id, true))}>
             {game.testUrl ? `Testar sozinho a versão nova (${game.latest})` : 'Jogar sozinho'}
           </button>
-        </div>
-        {multi && <ServersSection s={s} game={game} />}
+        </div>}
+        {multi && !game.fechado && <ServersSection s={s} game={game} />}
 
         <section className="game-info">
           {game.short && <p className="game-short">{game.short}</p>}

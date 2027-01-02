@@ -1,3 +1,4 @@
+import { tirarMapas } from './proteger';
 import { MAX_GAME_BYTES, MAX_GAME_FILE_BYTES, MAX_GAME_FILES, MAX_GAME_IMAGE_BYTES } from './store';
 
 /** Prepara um jogo para o envio, tudo no aparelho de quem envia: abre o pacote, acha a página e conserta o que costuma quebrar. */
@@ -128,7 +129,8 @@ const importsOf = (js: string) => [...js.matchAll(/(?:from|import)\s*\(?\s*(['"]
 export interface Pronto { files: Entry[]; entry: string; titulo: string; consertos: string[]; avisos: string[]; emGrupo: boolean }
 
 export async function preparar(raw: Entry[]): Promise<Pronto> {
-  const { files, entry } = arrange(raw);
+  const { files: todos, entry } = arrange(raw);
+  const { files, tirou } = await tirarMapas(todos);
   const names = new Set(files.map((f) => f.path));
   const base = entry.includes('/') ? entry.slice(0, entry.lastIndexOf('/') + 1) : '';
   const texts = new Map<string, string>();
@@ -204,6 +206,7 @@ export async function preparar(raw: Entry[]): Promise<Pronto> {
   if (hosts.size) avisos.push(`O jogo busca coisas em ${[...hosts].slice(0, 4).join(', ')}. O Concord não deixa um jogo falar com outros sites, então essa parte pode não funcionar. Coloque esses arquivos dentro do jogo.`);
   const consertos: string[] = [];
   if (moved) consertos.push('Arrumei os caminhos dos arquivos.');
+  if (tirou) consertos.push('Tirei os mapas de código (.map): eles mostravam o seu código original.');
   if (libs.size) consertos.push(`Trouxe ${libs.size} arquivo(s) de biblioteca para dentro do jogo.`);
 
   const out = files.map((f) => (texts.has(f.path) ? { path: f.path, data: new Blob([texts.get(f.path)!]) } : f));

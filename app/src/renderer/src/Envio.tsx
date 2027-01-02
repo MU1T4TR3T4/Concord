@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { setGameMeta, setGameVisibility, setView, uploadGame, uploadGameMedia, type Game, type GameVisibility } from './store';
 import { escolhidos, preparar, shrinkImage, soltos, type Entry, type Pronto } from './preparo';
+import { embaralhar } from './proteger';
+import { LegalModal } from './Legal';
 import { Icon } from './ui';
 
 const QUEM: [GameVisibility, string, string][] = [
@@ -22,6 +24,8 @@ export function GameUpload({ onClose, game }: { onClose: () => void; game?: Game
   const [cover, setCover] = useState<{ blob: Blob; url: string } | null>(null);
   const [vis, setVis] = useState<GameVisibility>('public');
   const [declared, setDeclared] = useState(false);
+  const [proteger, setProteger] = useState(false);
+  const [politica, setPolitica] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [progress, setProgress] = useState<number | null>(null);
@@ -65,9 +69,17 @@ export function GameUpload({ onClose, game }: { onClose: () => void; game?: Game
   async function send() {
     if (!ready || missing) return;
     setError('');
-    setProgress(0);
     try {
-      const id = made.current ?? await uploadGame(name.trim(), ready.entry, ready.files, (sent, total) => setProgress(total ? sent / total : 1), game?.id);
+      let { files } = ready;
+      if (proteger && !made.current) {
+        setBusy('Embaralhando o código…');
+        const r = await embaralhar(files);
+        if (!r.feitos) throw new Error('Não achei código que dê para embaralhar neste jogo. Jogos de Unity e Godot já vão compilados. Desmarque a opção e envie.');
+        files = r.files;
+        setBusy('');
+      }
+      setProgress(0);
+      const id = made.current ?? await uploadGame(name.trim(), ready.entry, files, (sent, total) => setProgress(total ? sent / total : 1), game?.id);
       if (!game) {
         made.current = id;
         setBusy('Montando a página do jogo…');
@@ -152,6 +164,14 @@ export function GameUpload({ onClose, game }: { onClose: () => void; game?: Game
             )}
           </>
         )}
+        {ready && (
+          <label className="check">
+            <input type="checkbox" checked={proteger} disabled={working} onChange={(e) => setProteger(e.target.checked)} />
+            <span>Embaralhar o código do jogo antes de enviar. Dificulta a cópia, mas não impede. Teste o jogo depois.</span>
+          </label>
+        )}
+        <button type="button" className="link inline small" onClick={() => setPolitica(true)}>Como o Concord cuida dos seus arquivos</button>
+        {politica && <LegalModal kind="jogos" onClose={() => setPolitica(false)} />}
         {progress !== null && <div className="meter"><div className="meter-bar open" style={{ width: `${Math.round(progress * 100)}%` }} /></div>}
         {error && <div className="error">{error}</div>}
         {ready && missing && <div className="muted small">{missing}</div>}

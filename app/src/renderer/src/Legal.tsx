@@ -107,13 +107,62 @@ export function PrivacidadeTexto() {
   );
 }
 
-/** Janela com as regras ou a privacidade. */
-export function LegalModal({ kind, onClose }: { kind: 'regras' | 'privacidade'; onClose: () => void }) {
+/** Como cuidamos dos jogos enviados. Só promessa que o sistema cumpre de verdade: mudou o sistema, mude aqui. */
+export function JogosTexto() {
+  return (
+    <div className="legal">
+      <p className="muted small">Versão de 02/01/2027.</p>
+      <h3>O jogo é seu</h3>
+      <p>Você continua dono de tudo o que fez. O Concord só pode guardar, mostrar e entregar o jogo para quem for jogar aqui. Não vendemos, não usamos em outro projeto e não passamos os arquivos para outras pessoas.</p>
+      <h3>Não envie o projeto, só o jogo pronto</h3>
+      <ul>
+        <li>O Concord precisa apenas do jogo exportado para navegador. O projeto do Unity, do Godot, do Blender ou de outra ferramenta fica com você.</li>
+        <li>Pastas de projeto e arquivos de código-fonte comuns (TypeScript, .git, .blend, .psd e parecidos) são tirados no seu aparelho, antes do envio.</li>
+        <li>Os mapas de código (.map), que mostram o código original, também são tirados.</li>
+        <li>Nunca deixe senha ou chave de acesso dentro do jogo.</li>
+      </ul>
+      <h3>Como os arquivos ficam guardados</h3>
+      <ul>
+        <li>Nos servidores da Cloudflare, criptografados em disco (AES-256). A Cloudflare cuida dessas chaves.</li>
+        <li>O envio e a entrega passam por ligação criptografada (HTTPS).</li>
+        <li>Jogo marcado como "Só eu" não aparece para outros usuários. O endereço dele tem um código secreto: não passe para ninguém.</li>
+      </ul>
+      <h3>O que nenhum site consegue prometer</h3>
+      <p>Um jogo de navegador roda no aparelho de quem joga. Por isso, esse aparelho recebe os arquivos do jogo pronto, e uma pessoa com conhecimento técnico pode copiá-los. Isso vale para qualquer site de jogos de navegador. A criptografia protege o que está guardado, mas não muda isso.</p>
+      <p>Para dificultar a cópia, marque "Embaralhar o código" ao enviar: os comentários somem e os nomes internos viram letras soltas.</p>
+      <h3>Quem do Concord acessa</h3>
+      <ul>
+        <li>Jogo privado ou só para amigos: a área do admin mostra o nome e o tamanho, mas não abre o jogo, a não ser que exista uma denúncia aberta.</li>
+        <li>Quando você pede para publicar, o admin e o Claude, uma inteligência artificial da Anthropic, analisam os arquivos para procurar vírus, golpe e conteúdo proibido. A cópia usada nessa análise é apagada do computador quando ela termina.</li>
+        <li>Quem administra o servidor tem acesso técnico a ele, como em qualquer serviço. O compromisso é usar esse acesso só para manter o serviço, analisar o que foi publicado e cuidar de denúncias.</li>
+      </ul>
+      <h3>Apagou, saiu</h3>
+      <p>Ao apagar o jogo ou a conta, os arquivos saem do Concord na hora. A Cloudflare mantém por até 30 dias o histórico que permite recuperar o banco depois de uma falha. Quem já jogou pode ter uma cópia guardada no navegador.</p>
+      <h3>Se algo der errado</h3>
+      <p>Nenhum serviço é à prova de invasão. Se descobrirmos acesso indevido aos seus arquivos, avisamos você pelo Concord. Se alguém publicar aqui uma cópia do seu jogo, denuncie com o motivo "Cópia de obra de outra pessoa".</p>
+    </div>
+  );
+}
+
+const TITULOS = { regras: 'Regras de uso', privacidade: 'Política de privacidade', jogos: 'Segurança dos seus jogos' };
+export type LegalKind = keyof typeof TITULOS;
+
+/** Link direto para mandar a alguém: concordgames.app/?pagina=seguranca */
+const pedida = new URLSearchParams(location.search).get('pagina') === 'seguranca';
+if (pedida) history.replaceState(null, '', location.pathname);
+let mostrada = false;
+export function PaginaDoLink() {
+  const [open, setOpen] = useState(pedida && !mostrada);
+  return open ? <LegalModal kind="jogos" onClose={() => { mostrada = true; setOpen(false); }} /> : null;
+}
+
+/** Janela com as regras, a privacidade ou a segurança dos jogos. */
+export function LegalModal({ kind, onClose }: { kind: LegalKind; onClose: () => void }) {
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal big legal-modal">
-        <h2>{kind === 'regras' ? 'Regras de uso' : 'Política de privacidade'}</h2>
-        {kind === 'regras' ? <RegrasTexto /> : <PrivacidadeTexto />}
+        <h2>{TITULOS[kind]}</h2>
+        {kind === 'regras' ? <RegrasTexto /> : kind === 'jogos' ? <JogosTexto /> : <PrivacidadeTexto />}
         <div className="modal-actions"><button className="btn primary" onClick={onClose}>Fechar</button></div>
       </div>
     </div>

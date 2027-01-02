@@ -63,4 +63,11 @@ await ana.up(`/api/games/${limpo}/version`); await ana.up(`/api/games/${limpo}/f
 await adm.op('admin.game.approve', { gameId: limpo, v: 2 }); t('versão nova: texto próprio', (await ana.entrar()).warnings.some((w) => w.text.includes('versão nova') && w.game === limpo));
 t('histórico registra', JSON.stringify((await adm.op('admin.log')).d ?? '').includes('revisão automática liberou'));
 t('script não libera sem baixar', script('liberar', mau, 'teste').startsWith('ERRO'));
+// Jogo privado: o admin sabe que existe, mas não recebe o endereço (nem da capa) sem denúncia.
+await ana.op('game.visibility', { gameId: mau, visibility: 'private' });
+const visto = async (p) => (await p.entrar()).games.find((g) => g.id === mau);
+let pv = await visto(adm); t('privado: admin vê o nome, mas não abre', pv?.fechado && pv.url === '' && !pv.cover && !JSON.stringify(pv).includes('/api/game'), JSON.stringify(pv));
+pv = (await adm.op('admin.games')).d.find((g) => g.id === mau); t('privado: aba Jogos também não entrega', pv?.fechado && pv.url === '' && !JSON.stringify(pv).includes('/api/game'), JSON.stringify(pv));
+t('privado: dono abre', (await visto(ana))?.url.startsWith('/api/game/') && !(await visto(bia)));
+await ana.op('game.visibility', { gameId: mau, visibility: 'public' }); t('pediu público: admin abre de novo', (await visto(adm)).url.startsWith('/api/game/'));
 console.log(`${ok} certos, ${bad} errados`); for (const p of [adm, ana, bia]) p.ws.close(); process.exitCode = bad ? 1 : 0;

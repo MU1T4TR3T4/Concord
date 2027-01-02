@@ -92,6 +92,8 @@ export interface Game {
   url: string;
   /** Só para quem enviou (e o admin): a versão nova que ainda espera a liberação. */
   testUrl?: string | null;
+  /** Só para o admin: jogo privado de outra pessoa. Aparece na lista, mas não abre. */
+  fechado?: boolean;
   builtin: boolean;
   ownerId: string | null;
   owner: string;
@@ -1080,6 +1082,7 @@ export async function testMap(gameId: string, mapId: string, v: number): Promise
 }
 
 export async function playGame(gameId: string, solo: boolean): Promise<void> {
+  if (state.games.find((g) => g.id === gameId)?.fechado) throw new Error('Este jogo é privado. Só quem enviou pode abrir.');
   if (!solo) {
     if (!state.myVoice) throw new Error('Entre em uma sala de voz para jogar com a sala');
     await request('game.play', { gameId });

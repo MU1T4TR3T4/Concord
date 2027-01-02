@@ -859,6 +859,18 @@ export class Hub extends DurableObject<Env> {
     };
     const mine = g.owner_id === uid;
     const insider = mine || admin;
+    // Jogo que não é público, de outra pessoa: o admin vê que existe, mas só abre se houver denúncia aberta.
+    const fechado = admin && !mine && g.visibility !== 'public' && !(g.visibility === 'friends' && this.isFriend(uid, String(g.owner_id)))
+      && !this.one("SELECT 1 AS x FROM reports WHERE kind = 'game' AND target = ? AND status = 'aberta'", id);
+    if (fechado) {
+      return {
+        id, name: g.name, ownerId: g.owner_id, owner: g.display_name ?? 'Alguém', builtin: false, fechado: true,
+        about: '', url: '', version: v, testUrl: null, latest: ver, visibility: g.visibility, pending: false, rejected: null,
+        hidden: g.hidden ? String(g.hide_reason ?? '') || 'Escondido pelo admin' : null,
+        size: g.size, createdAt: g.created_at, updatedAt: g.updated_at || g.created_at, short: '', long: '', controls: '',
+        minPlayers: 1, maxPlayers: 1, mobile: null, credits: '', declared: false, cover: null, photos: [], video: null,
+      };
+    }
     return {
       id, name: g.name, ownerId: g.owner_id, owner: g.display_name ?? 'Alguém', builtin: false,
       about: meta.short ?? '', url: `/api/game/${id}~${v}-${g.k}/${entry(v)}`, version: v,

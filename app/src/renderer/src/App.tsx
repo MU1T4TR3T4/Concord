@@ -23,7 +23,7 @@ import { Visita } from './Visita';
 import { LimiteModal } from './Limite';
 import { ReportModal, WarningsModal } from './Safety';
 import { CodeField, EmailGate } from './Email';
-import { AceiteCheck, TERMS_VERSION, TermsGate } from './Legal';
+import { AceiteCheck, PaginaDoLink, TERMS_VERSION, TermsGate } from './Legal';
 
 export function App() {
   const s = useStore();
@@ -58,7 +58,7 @@ export function App() {
     api.onInvite(take);
   }, []);
 
-  const gate = s.updatePrompt !== null && <UpdateGate s={s} />;
+  const gate = <>{s.updatePrompt !== null && <UpdateGate s={s} />}<PaginaDoLink /></>;
   // No site, quem não tem conta vê os jogos primeiro. Nos aplicativos e em um convite, vai direto para a entrada.
   const site = !window.concord && !window.ConcordNative;
   if (s.status === 'signed-out') {
