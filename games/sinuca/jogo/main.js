@@ -112,7 +112,7 @@ const eu = { pts: 50, cred: 0, fichas: 2, alc: 0, vit: 0 };
 let M = vazia(), bolas = abrir(M.b), sim = null, fila = null, mortas = [];
 const p = { x: -2.2, z: 1.9, ang: -0.85, inc: -0.18, v: 0, passo: 0, y: 0, vy: 0, baque: 0 };
 const BEBE = 5.6;
-const mira = { on: false, ang: 0, alto: 0.45, dist: 1.05, efLado: 0, efAlto: 0, forca: 0, carga: 0, golpe: 0, k: 0, real: 0 };
+const mira = { on: false, ang: 0, alto: 0.45, dist: 1.05, efLado: 0, efAlto: 0, forca: 0, carga: 0, puxa: 0, pressa: null, golpe: 0, k: 0, real: 0 };
 let bebendo = 0, apagado = 0, menu = null, travado = false, tempo = 0, falaAte = 0, avisoAte = 0, taco0 = null;
 const teclas = {};
 /** Alavanca do celular: x e y de -1 a 1 (y para a frente). O teclado soma nela. */
@@ -340,8 +340,11 @@ function virar(dx, dy, fino = 1) {
   if (mira.on) { if (mira.golpe) return; const s = mira.carga ? 0.0004 : 0.0011; mira.ang += dx * s * fino; mira.alto = lim(mira.alto + dy * 0.0012 * fino, 0.17, 1); }
   else { p.ang -= dx * 0.0021; p.inc = lim(p.inc - dy * 0.0021, -1.35, 1.2); }
 }
-const carregar = () => { if (mira.on && !mira.golpe && !mira.carga) mira.carga = 1e-4; };
-const soltarTaco = () => { if (mira.on && mira.carga && !mira.golpe) { mira.forca = forca(); mira.golpe = 1e-4; } };
+const carregar = () => { if (!mira.on || mira.golpe || mira.carga) return false; mira.carga = 1e-4; return true; };
+/** `pressa` (0 a 1, só no celular): quão depressa o taco foi puxado e solto. */
+const soltarTaco = (pressa = null) => { if (mira.on && mira.carga && !mira.golpe) { mira.forca = forca(); mira.pressa = pressa; mira.golpe = 1e-4; } };
+/** Velocidade da branca. Puxada rápida rende mais, sempre abaixo do FORCA_MAX que os outros jogadores aceitam. */
+const veloz = (f, s) => (s === null ? 0.25 + 7.2 * f ** 1.55 : (0.25 + 7.2 * f ** (1.55 * (1 - 0.35 * s))) * (0.88 + 0.18 * s));
 const largarMira = () => { if (!mira.golpe) { mira.on = false; mira.carga = 0; } };
 // O toque gera eventos de mouse de mentira: no celular quem manda são os botões da tela.
 if (!celular) addEventListener('mousemove', (e) => virar(lim(e.movementX, -200, 200), lim(e.movementY, -200, 200)));
@@ -353,7 +356,7 @@ addEventListener('mouseup', (e) => {
   if (celular) return; if (e.button === 2) largarMira(); if (e.button === 0) soltarTaco();
 });
 const toque = celular ? criarToque(tela, {
-  mando, virar, mirar, largarMira, carregar, soltarTaco, pular, beber, pausar, cancelar() { if (!mira.golpe) mira.carga = 0; },
+  mando, virar, mirar, largarMira, carregar, soltarTaco, pular, beber, pausar, puxar(k) { mira.puxa = k; }, cancelar() { if (!mira.golpe) mira.carga = 0; },
   tocar(x, y) { if (!mira.on) colocarBranca((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2); }, efeito(x, y) { mira.efLado = x; mira.efAlto = y; }, mirando: () => mira.on,
 }) : null;
 if (celular) {
@@ -363,7 +366,7 @@ if (celular) {
 addEventListener('wheel', (e) => { if (!mira.on) return; const s = -Math.sign(e.deltaY || e.deltaX) * 0.15; if (e.shiftKey) mira.efLado = lim(mira.efLado + s, -1, 1); else mira.efAlto = lim(mira.efAlto + s, -1, 1); }, { passive: true });
 
 function pular() { if (mira.on || apagado || p.y > 0) return; p.vy = 3.1 - nivel() * 0.6; p.y = 0.001; som.passo(); }
-const forca = () => { const c = Math.min(1, mira.carga / 1.7); return lim(c + (nivel() > 0.25 ? Math.sin(tempo * 7) * 0.07 * nivel() : 0), 0.02, 1); };
+const forca = () => { const c = celular ? mira.puxa : Math.min(1, mira.carga / 1.7); return lim(c + (nivel() > 0.25 ? Math.sin(tempo * 7) * 0.07 * nivel() : 0), 0.02, 1); };
 function mirar() {
   if (mira.on || apagado || bebendo) return;
   if (!minhaVez()) return avisar(M.fase === 'jogo' ? (meuLado() < 0 ? 'Você está só assistindo esta' : 'Espera a sua vez') : 'Primeiro põe uma ficha na mesa', 2);
@@ -438,7 +441,7 @@ function eu3d(dt) {
     mira.dist = lim(mira.dist - frente() * dt * 0.8, 0.5, 1.5);
     if (!mira.golpe) mira.real = mira.ang + n * n * 0.11 * (Math.sin(t * 0.9) + 0.6 * Math.sin(t * 1.7 + 1)) + n * 0.006 * Math.sin(t * 5);
     if (mira.carga && !mira.golpe) mira.carga += dt;
-    if (mira.golpe) { mira.golpe += dt; if (mira.golpe > 0.07 && !mira.foi) { mira.foi = true; const f = mira.forca; tacar(Math.cos(mira.real), Math.sin(mira.real), 0.25 + 7.2 * f ** 1.55, mira.efLado, mira.efAlto, true); } if (mira.golpe > 0.75) { mira.on = false; mira.golpe = mira.carga = 0; mira.foi = false; } }
+    if (mira.golpe) { mira.golpe += dt * (mira.pressa === null || mira.foi ? 1 : 0.6 + mira.pressa); if (mira.golpe > 0.07 && !mira.foi) { mira.foi = true; const f = mira.forca; tacar(Math.cos(mira.real), Math.sin(mira.real), veloz(f, mira.pressa), mira.efLado, mira.efAlto, true); } if (mira.golpe > 0.75) { mira.on = false; mira.golpe = mira.carga = 0; mira.foi = false; } }
     if (!mira.foi) taco0 = { x: w.x, y: w.y }; const [px, pz] = postura(taco0, mira.real); p.x = lim(px, SALA.x0 + 0.3, SALA.x1 - 0.3); p.z = pz; p.ang = -mira.real - Math.PI / 2; p.inc = -0.35; vx = vz = 0; p.v = p.y = p.vy = 0;
   } else if (!apagado) {
     const f = frente(), l = lado(), m = Math.max(1, Math.hypot(f, l)), v = ((teclas.ShiftLeft || teclas.ShiftRight || mando.corre) && !bebendo ? 4.7 : 1.75) * (1 - n * 0.35), s = Math.sin(p.ang), c = Math.cos(p.ang), anda = f || l;
@@ -469,14 +472,14 @@ function eu3d(dt) {
     const l = mira.efLado * R * 0.5, y = mira.efAlto * R * 0.5, c = Math.sqrt(R * R - l * l - y * y); ponto.position.set(taco0.x - dx * c - dz * l, H + R + y, taco0.y - dz * c + dx * l);
     // A linha termina na branca, de propósito: não mostra para onde as bolas vão.
     const fim = ponto.position, ini = new THREE.Vector3(fim.x - dx * (ap.onde - 0.03), fim.y + Math.tan(inc) * (ap.onde - 0.03) + 0.008, fim.z - dz * (ap.onde - 0.03)); linha.position.lerpVectors(ini, fim, 0.5); linha.scale.z = ini.distanceTo(fim); linha.lookAt(fim);
-    $('forca').firstElementChild.firstElementChild.style.width = `${f * 100}%`; $('forca').lastElementChild.textContent = mira.carga ? (f < 0.2 ? 'Toquinho' : f < 0.5 ? 'Na medida' : f < 0.85 ? 'Tacada forte' : 'Pancada!') : celular ? 'Segure Tacar e solte' : 'Segure o botão esquerdo';
+    $('forca').firstElementChild.firstElementChild.style.width = `${f * 100}%`; $('forca').lastElementChild.textContent = mira.golpe && mira.pressa !== null ? `${mira.forca < 0.35 ? 'Tacada leve' : mira.forca < 0.7 ? 'Tacada média' : 'Tacada forte'}${mira.pressa > 0.45 ? ' e rápida!' : ''}` : mira.carga ? (f < 0.2 ? 'Toquinho' : f < 0.5 ? 'Na medida' : f < 0.85 ? 'Tacada forte' : 'Pancada!') : celular ? 'Puxe o taco para baixo e solte' : 'Segure o botão esquerdo';
     $('efeito').firstChild.style.cssText = `left:${50 + mira.efLado * 28}%;top:${50 - mira.efAlto * 28}%`;
   } else {
     // Taco em pé na mão direita, no canto da visão.
     const na = M.fase === 'jogo' && meuLado() >= 0 && !bebendo && !apagado; meuTaco.visible = na; maoTaco.visible = na;
     if (na) { const s = Math.sin(p.ang), c = Math.cos(p.ang), hx = p.x + c * 0.27 - s * 0.42, hz = p.z - s * 0.27 - c * 0.42; meuTaco.position.set(hx, 1.5 + p.y + bal, hz); meuTaco.rotation.set(Math.PI / 2 - 0.1, p.ang, 0, 'YXZ'); maoTaco.position.set(hx + c * 0.034 + s * 0.075, 1.2 + p.y + bal, hz - s * 0.034 + c * 0.075); maoTaco.rotation.set(1.5, p.ang, 0, 'YXZ'); }
   }
-  $('forca').hidden = $('efeito').hidden = !mira.on || Boolean(mira.golpe);
+  $('efeito').hidden = !mira.on || Boolean(mira.golpe); $('forca').hidden = celular ? !mira.on : $('efeito').hidden;
 
   naMao.visible = bebendo > 0;
   servindo.visible = fio.visible = false; if (!bebendo) goleK = 0;

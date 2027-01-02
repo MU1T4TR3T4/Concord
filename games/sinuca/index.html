@@ -63,11 +63,18 @@ button:hover{filter:brightness(1.2)}button:focus-visible{outline:3px solid var(-
 #toque .aperta{transform:scale(.93)}
 #tAcao{right:calc(18px + var(--mr));bottom:calc(16px + var(--mb));width:88px!important;height:88px!important;font-size:21px!important;background:#b3201acc!important;border-color:var(--creme)!important}
 #tAcao.vez{box-shadow:0 0 0 4px #f0a81f99}
-#tAcao.cancela{background:#3a2a20!important}
 #tPula{right:calc(118px + var(--mr));bottom:calc(14px + var(--mb))}
 #tCorre{right:calc(104px + var(--mr));bottom:calc(82px + var(--mb))}
 #tBebe{right:calc(33px + var(--mr));bottom:calc(114px + var(--mb))}
-#tSai{right:calc(118px + var(--mr));bottom:calc(28px + var(--mb));width:64px!important;height:64px!important}
+#tSai{right:calc(114px + var(--mr));bottom:calc(28px + var(--mb));width:64px!important;height:64px!important}
+/* Régua da tacada: --k é a puxada (0 a 1) e --curso quanto o taco desce. */
+#regua{--k:0;--curso:200px;position:absolute;right:calc(12px + var(--mr));bottom:calc(12px + var(--mb));width:72px;height:min(300px,calc(100% - 76px - var(--mt) - var(--mb)));pointer-events:auto;touch-action:none;background:var(--fundo);border:2px solid #f6ead088;border-radius:12px;overflow:hidden}
+#regua.puxa{border-color:var(--ceva)}
+#regua s{position:absolute;inset:34px 7px 8px;border-radius:4px;background:linear-gradient(#4aa05f,var(--ceva) 55%,var(--verm));-webkit-mask:repeating-linear-gradient(#000 0 calc(10% - 3px),#0000 calc(10% - 3px) 10%);mask:repeating-linear-gradient(#000 0 calc(10% - 3px),#0000 calc(10% - 3px) 10%);opacity:.28}
+#regua s+s{opacity:1;clip-path:inset(0 0 calc(100% - var(--k)*100%) 0)}
+#regua u{position:absolute;left:50%;top:7px;width:24px;height:24px;margin-left:-12px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff,#e9e1cb 60%,#b9ae92)}
+#regua b{position:absolute;left:50%;top:34px;width:18px;height:340px;margin-left:-9px;will-change:transform;transform:translateY(calc(var(--k)*var(--curso)));transition:transform .07s ease-in;clip-path:polygon(30% 0,70% 0,100% 100%,0 100%);background:linear-gradient(90deg,#0005,#0000 35% 60%,#0006),linear-gradient(#3f78b5 0 5px,#f4eddb 5px 15px,#d9a862 15px 150px,#1c120c 150px 156px,#7c2a1a 156px)}
+#regua.puxa b{transition:none}
 #tPausa{right:calc(10px + var(--mr));top:calc(8px + var(--mt));width:44px!important;height:44px!important}
 #alav{position:absolute;left:calc(34px + var(--ml));bottom:calc(26px + var(--mb));width:112px;height:112px;border-radius:50%;border:2px solid #f6ead055;background:#17100c55}
 #alav i{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px;border-radius:50%;background:#f6ead0aa}
@@ -88,7 +95,8 @@ button:hover{filter:brightness(1.2)}button:focus-visible{outline:3px solid var(-
 .cel #dica[hidden]{display:none!important}
 .cel{--w:min(300px,38vw)}
 .cel #forca{bottom:calc(18px + var(--mb));font-size:16px}
-.cel #efeito{right:calc(27px + var(--mr));bottom:calc(120px + var(--mb));width:72px;height:72px;pointer-events:auto;touch-action:none}
+.cel #forca div{display:none}
+.cel #efeito{right:calc(110px + var(--mr));bottom:calc(112px + var(--mb));width:72px;height:72px;pointer-events:auto;touch-action:none}
 .cel #pausa{place-items:center;touch-action:pan-y;padding:12px calc(16px + var(--mr)) 12px calc(16px + var(--ml))}
 .cel #pausa h1{font-size:clamp(30px,11vh,60px)}.cel #pausa dl{margin:8px 0 12px;font-size:16px;gap:4px 12px}
 @media (orientation:portrait){
@@ -113,7 +121,7 @@ button:hover{filter:brightness(1.2)}button:focus-visible{outline:3px solid var(-
 </div>
 <div id="toque" hidden>
   <div id="alav"><i></i></div>
-  <button id="tAcao">Mirar</button><button id="tSai">Levantar</button>
+  <button id="tAcao">Mirar</button><div id="regua" hidden><s></s><s></s><u></u><b></b></div><button id="tSai">Levantar</button>
   <button id="tPula">Pular</button><button id="tCorre">Correr</button><button id="tBebe">Beber</button>
   <button id="tPausa" aria-label="Pausar">II</button>
 </div>
@@ -133,7 +141,7 @@ button:hover{filter:brightness(1.2)}button:focus-visible{outline:3px solid var(-
     <dt><b>Lado esquerdo</b></dt><dd>arraste para andar; na mira, gira em volta da branca</dd>
     <dt><b>Lado direito</b></dt><dd>arraste para olhar; na mira, acerta o ângulo</dd>
     <dt><b>Mirar</b></dt><dd>na sua vez, perto da bola branca</dd>
-    <dt><b>Tacar</b></dt><dd>segure para dar força e solte; arraste o dedo para longe do botão para cancelar</dd>
+    <dt><b>Taco na régua</b></dt><dd>puxe para baixo e solte: quanto mais baixo, mais forte; puxar e soltar depressa dá uma tacada rápida. Devolva para cima para cancelar</dd>
     <dt><b>Bola branca</b></dt><dd>toque nela, na mira, para dar efeito</dd>
     <dt><b>Lugares</b></dt><dd>chegue perto da mesa ou do balcão e toque no botão que aparece</dd>
   </dl>
