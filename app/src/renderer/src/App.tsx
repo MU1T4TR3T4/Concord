@@ -165,7 +165,11 @@ function AuthScreen({ start, onBack }: { start: 'login' | 'register'; onBack?: (
   const [pending, setPending] = useState({ id: '', email: '' });
   const [note, setNote] = useState('');
   useEffect(() => { void serverConfig().then(setConfig).catch(() => undefined); }, []);
-  const go = (m: typeof mode) => { setMode(m); setError(''); setNote(''); setMailCode(''); };
+  const [password2, setPassword2] = useState('');
+  const [verSenha, setVerSenha] = useState(false);
+  /** Senha nova: pede duas vezes, para ninguém ficar trancado para fora por uma letra errada. */
+  const senhaNova = mode === 'register' || mode === 'reset' || mode === 'recover';
+  const go = (m: typeof mode) => { setMode(m); setPassword2(''); setVerSenha(false); setError(''); setNote(''); setMailCode(''); };
   const [aceite, setAceite] = useState(false);
   const [recCode, setRecCode] = useState('');
   const [username, setUsername] = useState('');
@@ -177,6 +181,7 @@ function AuthScreen({ start, onBack }: { start: 'login' | 'register'; onBack?: (
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (senhaNova && password !== password2) return setError('As duas senhas não estão iguais. Confira e escreva de novo.');
     setBusy(true);
     setError('');
     try {
@@ -247,9 +252,21 @@ function AuthScreen({ start, onBack }: { start: 'login' | 'register'; onBack?: (
         )}
         {mode !== 'confirm' && mode !== 'forgot' && <label>
           <span>{mode === 'recover' || mode === 'reset' ? 'Senha nova' : 'Senha'}</span>
-          <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={100}
-            autoComplete={mode === 'login' ? 'current-password' : 'new-password'} />
+          <input type={verSenha ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} maxLength={100}
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
         </label>}
+        {senhaNova && <label>
+          <span>{mode === 'register' ? 'Repita a senha' : 'Repita a senha nova'}</span>
+          <input type={verSenha ? 'text' : 'password'} value={password2} onChange={(e) => setPassword2(e.target.value)} maxLength={100}
+            autoComplete="new-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        </label>}
+        {senhaNova && password2 && !password.startsWith(password2) && <div className="error small">As duas senhas não estão iguais.</div>}
+        {mode !== 'confirm' && mode !== 'forgot' && (
+          <label className="check">
+            <input type="checkbox" checked={verSenha} onChange={(e) => setVerSenha(e.target.checked)} />
+            <span>Mostrar a senha</span>
+          </label>
+        )}
         {mode === 'register' && config.convite && (
           <label>
             <span>Código de convite</span>

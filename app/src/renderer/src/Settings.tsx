@@ -296,6 +296,7 @@ function AccountTab({ s, onClose }: { s: State; onClose: () => void }) {
 function AccountSafety({ s }: { s: State }) {
   const [atual, setAtual] = useState('');
   const [nova, setNova] = useState('');
+  const [nova2, setNova2] = useState('');
   const [pwNote, setPwNote] = useState('');
   const [recSenha, setRecSenha] = useState('');
   const [codigo, setCodigo] = useState('');
@@ -312,7 +313,7 @@ function AccountSafety({ s }: { s: State }) {
     try {
       const r = await request<{ codigoApagado?: boolean; email?: string | null } | null>('account.password', { atual, nova });
       setAtual('');
-      setNova('');
+      setNova(''); setNova2('');
       setCodigo('');
       patch({ hasRecovery: false, email: r?.email ?? null });
       setPwNote(`Senha trocada. Os outros aparelhos saíram da conta.${r?.codigoApagado ? ' O código de recuperação antigo parou de valer: gere outro logo abaixo.' : ''}${r?.email ? ` O e-mail da conta é ${r.email}. Se não é o seu, troque logo abaixo.` : ''}`);
@@ -360,8 +361,10 @@ function AccountSafety({ s }: { s: State }) {
       <h3>Trocar a senha</h3>
       <input type="password" placeholder="Senha atual" value={atual} onChange={(e) => setAtual(e.target.value)} autoComplete="current-password" />
       <input type="password" placeholder="Senha nova (pelo menos 6 letras)" value={nova} onChange={(e) => setNova(e.target.value)} autoComplete="new-password" />
+      <input type="password" placeholder="Repita a senha nova" value={nova2} onChange={(e) => setNova2(e.target.value)} autoComplete="new-password" />
+      {nova2 && !nova.startsWith(nova2) && <div className="error small">As duas senhas não estão iguais.</div>}
       <div className="modal-actions left">
-        <button className="btn ghost" disabled={!atual || nova.length < 6} onClick={() => void trocar()}>Trocar a senha</button>
+        <button className="btn ghost" disabled={!atual || nova.length < 6 || nova !== nova2} onClick={() => void trocar()}>Trocar a senha</button>
         {pwNote && <span className="muted small">{pwNote}</span>}
       </div>
 
