@@ -1745,7 +1745,7 @@ export class Hub extends DurableObject<Env> {
     if (this.tooMany(`reg:${ip}`, 8, 3_600_000) || (wide && this.tooMany(`reg:48:${wide}`, 30, 3_600_000))) {
       throw new Fail('Muitos cadastros daqui em pouco tempo. Tente de novo em 1 hora.');
     }
-    if (this.tooMany('reg:h', 200, 3_600_000) || this.tooMany('reg:d', 1500, 86_400_000)) {
+    if (this.tooMany('reg:h', 100, 3_600_000) || this.tooMany('reg:d', 1000, 86_400_000)) {
       if (!this.tooMany('reg:aviso', 1, 3_600_000)) this.notifyAdmin('Cadastros demais em pouco tempo. Se for abuso, ligue o código de convite no painel.');
       throw new Fail('Muita gente entrando agora. Tente de novo daqui a pouco.');
     }

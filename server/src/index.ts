@@ -46,8 +46,8 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
     const url = new URL(req.url);
-    if (url.hostname === 'www.concordgames.com.br') {
-      url.hostname = 'concordgames.com.br';
+    if (url.hostname === 'www.concordgames.app') {
+      url.hostname = 'concordgames.app';
       return Response.redirect(url.toString(), 301);
     }
     if (url.pathname === '/') {
