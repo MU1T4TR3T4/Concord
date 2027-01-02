@@ -426,7 +426,25 @@ function ReportLine({ r }: { r: ReportRow }) {
 
 // ------------------------------------------------------------------ denúncias
 
-const KIND: Record<string, string> = { game: 'Jogo', user: 'Pessoa', message: 'Mensagem', appeal: 'Pedido de revisão', map: 'Mapa', comment: 'Comentário' };
+const KIND: Record<string, string> = { game: 'Jogo', user: 'Pessoa', message: 'Mensagem', appeal: 'Pedido de revisão', map: 'Mapa', comment: 'Comentário', sticker: 'Adesivo de arma' };
+
+/** Adesivo denunciado: a imagem só aparece quando o admin pede para ver. */
+function StickerReport({ k, setError }: { k: string; setError: (t: string) => void }) {
+  const [a, setA] = useState<{ img: string; hidden: boolean; gone: boolean } | null | undefined>();
+  const load = () => request<{ img: string; hidden: boolean; gone: boolean } | null>('admin.sticker.get', { k }).then(setA, (e: Error) => setError(e.message));
+  if (a === undefined) return <div className="game-actions"><button className="btn ghost small" onClick={() => void load()}>Ver a imagem</button></div>;
+  if (!a) return <div className="muted small">O adesivo já foi apagado.</div>;
+  return (
+    <div className="game-actions">
+      <img src={a.img} alt="Adesivo denunciado" width={128} height={128} style={{ objectFit: 'contain' }} />
+      <span className="muted small">{a.hidden ? 'Fora do ar' : a.gone ? 'O dono já tirou' : 'No ar'}</span>
+      <button className={`btn small ${a.hidden ? 'ghost' : 'danger'}`}
+        onClick={() => void request('admin.sticker.hide', { k, hidden: !a.hidden }).then(load, (e: Error) => setError(e.message))}>
+        {a.hidden ? 'Devolver' : 'Tirar do ar'}
+      </button>
+    </div>
+  );
+}
 
 function ReportsTab({ rev, askThen, setError }: Ctx) {
   const list = useAdmin<ReportRow[]>('admin.reports', rev, setError);
@@ -452,6 +470,7 @@ function ReportsTab({ rev, askThen, setError }: Ctx) {
           {Array.isArray(r.snapshot.conversa) && r.snapshot.conversa.length > 0 && (
             <blockquote className="admin-quote">Escreveu na partida ({String(r.snapshot.servidor ?? '')}): {r.snapshot.conversa.map(String).join(' / ')}</blockquote>
           )}
+          {r.kind === 'sticker' && <StickerReport k={r.target} setError={setError} />}
           {r.details && <p className="small">"{r.details}"</p>}
           {r.decision && <div className="muted small">Decisão: {r.decision}</div>}
           <div className="game-actions">

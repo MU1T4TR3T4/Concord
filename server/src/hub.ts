@@ -50,6 +50,10 @@ interface UserRow {
 }
 
 // ---- personagem próprio: dois pacotes prontos (PC e celular), feitos pela tela do jogo
+/** Adesivo de arma: imagem pequena e quadrada que o jogo já prepara (WebP ou PNG). */
+const MAX_ADESIVO_BYTES = 46_000;
+const MAX_ADESIVO_LADO = 512;
+const MAX_ADESIVOS = 16;
 const MAX_BONECO_BYTES = { alta: 1_500_000, leve: 400_000 };
 /** Assinatura dos pacotes: modelo (glTF binário) ou imagens para vestir o soldado. */
 const BONECO_MAGIC: Record<string, string> = { glb: 'glTF', img: 'LDFI' };
@@ -226,6 +230,27 @@ function newPassword(v: unknown, username = ''): string {
  * Lê o corpo de um pedido sem nunca guardar mais que `max`. Sem isto, alguém sem conta poderia mandar
  * pedidos enormes e esgotar a memória do Hub, que é um só para todo mundo.
  */
+/** Tamanho de um PNG ou WebP parado, lido do cabeçalho. null: não é um dos dois, ou é animado. */
+function imageSize(data: ArrayBuffer): { mime: string; w: number; h: number } | null {
+  const b = new Uint8Array(data);
+  const v = new DataView(data);
+  if (b.length < 32) return null;
+  const tag = (at: number) => String.fromCharCode(b[at], b[at + 1], b[at + 2], b[at + 3]);
+  if (v.getUint32(0) === 0x89504e47 && v.getUint32(4) === 0x0d0a1a0a && tag(12) === 'IHDR') {
+    return { mime: 'image/png', w: v.getUint32(16), h: v.getUint32(20) };
+  }
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WEBP') return null;
+  const kind = tag(12);
+  if (kind === 'VP8 ') return { mime: 'image/webp', w: v.getUint16(26, true) & 0x3fff, h: v.getUint16(28, true) & 0x3fff };
+  if (kind === 'VP8L') {
+    const n = v.getUint32(21, true);
+    return { mime: 'image/webp', w: (n & 0x3fff) + 1, h: ((n >>> 14) & 0x3fff) + 1 };
+  }
+  if (kind !== 'VP8X' || b[20] & 2) return null; // 2: animado
+  const u24 = (at: number) => b[at] | (b[at + 1] << 8) | (b[at + 2] << 16);
+  return { mime: 'image/webp', w: u24(24) + 1, h: u24(27) + 1 };
+}
+
 async function readBody(req: Request, max: number, tooBig = 'Envio grande demais'): Promise<ArrayBuffer> {
   if (!req.body) return new ArrayBuffer(0);
   const reader = (req.body as ReadableStream<Uint8Array>).getReader();
@@ -330,6 +355,12 @@ export class Hub extends DurableObject<Env> {
         k TEXT NOT NULL, q TEXT NOT NULL, user_id TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
         PRIMARY KEY (k, q));
       CREATE INDEX IF NOT EXISTS idx_bonecos_user ON bonecos (user_id);
+      -- Adesivos de arma que os outros veem. hidden: tirado do ar (denúncia ou admin). gone: o dono tirou, mas há denúncia aberta.
+      CREATE TABLE IF NOT EXISTS stickers (
+        k TEXT PRIMARY KEY, user_id TEXT NOT NULL, mime TEXT NOT NULL, hash TEXT NOT NULL, data BLOB NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS idx_stickers_user ON stickers (user_id);
+      CREATE INDEX IF NOT EXISTS idx_stickers_hash ON stickers (hash);
       -- scope 'group': som do grupo, qualquer membro usa. scope 'user': som pessoal do dono.
       CREATE TABLE IF NOT EXISTS sounds (
         id TEXT PRIMARY KEY, scope TEXT NOT NULL, group_id TEXT, owner_id TEXT NOT NULL,
@@ -534,6 +565,15 @@ export class Hub extends DurableObject<Env> {
       return this.blob('SELECT mime, data FROM sounds WHERE id = ?', url.pathname.slice('/api/sound/'.length));
     }
 
+    // O endereço leva o dono: cada um só mostra adesivo seu. Guarda por pouco tempo, para a retirada valer logo.
+    if (req.method === 'GET' && url.pathname.startsWith('/api/adesivo/')) {
+      const [owner, k] = url.pathname.slice('/api/adesivo/'.length).split('/').map(decodeURIComponent);
+      const row = this.one('SELECT mime, data FROM stickers WHERE k = ? AND user_id = ? AND hidden = 0 AND gone = 0', k ?? '', owner ?? '');
+      if (!row) return new Response('Not found', { status: 404, headers: { 'Cache-Control': 'no-store' } });
+      return new Response(row.data as ArrayBuffer, {
+        headers: { 'Content-Type': String(row.mime), 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'private, max-age=300' },
+      });
+    }
     if (req.method === 'GET' && url.pathname.startsWith('/api/boneco/')) {
       const row = this.one('SELECT mime, data FROM bonecos WHERE k = ? AND q = ?',
         url.pathname.slice('/api/boneco/'.length), url.searchParams.get('q') === 'leve' ? 'leve' : 'alta');
@@ -550,6 +590,7 @@ export class Hub extends DurableObject<Env> {
     try {
       if (url.pathname === '/api/games' || url.pathname.startsWith('/api/games/')) return json(await this.uploadGame(req, url));
       if (url.pathname === '/api/avatar') return json(await this.uploadAvatar(req));
+      if (url.pathname === '/api/adesivo') return json(await this.uploadSticker(req));
       if (url.pathname === '/api/boneco') return json(await this.uploadBoneco(req, url));
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
       const body = await readJson(req);
@@ -639,6 +680,36 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('UPDATE users SET boneco = ? WHERE id = ?', JSON.stringify({ k, tipo, v: Date.now() }), uid);
     this.pushUser(uid, uid);
     return this.user(uid);
+  }
+
+  /** Adesivo de arma para os outros verem. A mesma imagem de novo devolve o mesmo adesivo. */
+  private async uploadSticker(req: Request) {
+    const uid = await this.httpUser(req);
+    this.checkUpload(uid);
+    const data = await readBody(req, MAX_ADESIVO_BYTES, 'Adesivo grande demais');
+    const size = imageSize(data);
+    if (!size || size.w < 16 || size.h < 16 || size.w > MAX_ADESIVO_LADO || size.h > MAX_ADESIVO_LADO) throw new Fail('Esta imagem não serve de adesivo');
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    if (this.one('SELECT 1 AS x FROM stickers WHERE hash = ? AND hidden = 1 LIMIT 1', hash)) throw new Fail('Este adesivo foi tirado do ar. Use outra imagem.');
+    const mine = this.one('SELECT k, gone FROM stickers WHERE hash = ? AND user_id = ?', hash, uid);
+    if (mine) {
+      if (mine.gone) this.sql.exec('UPDATE stickers SET gone = 0 WHERE k = ?', mine.k);
+      return { k: String(mine.k) };
+    }
+    // Passou do limite: sai o mais antigo.
+    for (const old of this.all('SELECT k FROM stickers WHERE user_id = ? AND hidden = 0 AND gone = 0 ORDER BY created_at DESC, k LIMIT 100 OFFSET ?', uid, MAX_ADESIVOS - 1)) {
+      this.dropSticker(String(old.k));
+    }
+    const k = crypto.randomUUID();
+    this.sql.exec('INSERT INTO stickers (k, user_id, mime, hash, data, created_at) VALUES (?,?,?,?,?,?)', k, uid, size.mime, hash, data, Date.now());
+    return { k };
+  }
+
+  /** O dono tirou o adesivo. Com denúncia aberta, a imagem sai do ar mas fica guardada até o admin decidir. */
+  private dropSticker(k: string): void {
+    if (this.one("SELECT 1 AS x FROM reports WHERE kind = 'sticker' AND target = ? AND status = 'aberta' LIMIT 1", k)) {
+      this.sql.exec('UPDATE stickers SET gone = 1 WHERE k = ?', k);
+    } else this.sql.exec('DELETE FROM stickers WHERE k = ? AND hidden = 0', k);
   }
 
   private async uploadSound(req: Request, url: URL) {
@@ -2153,6 +2224,9 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec("UPDATE sounds SET owner_id = '' WHERE owner_id = ? AND scope = 'group'", uid);
     this.sql.exec('DELETE FROM avatars WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM bonecos WHERE user_id = ?', uid);
+    for (const a of this.all('SELECT k FROM stickers WHERE user_id = ?', uid)) this.dropSticker(String(a.k));
+    // Dos tirados do ar fica só a marca, para a mesma imagem não voltar; a imagem só continua se houver denúncia aberta.
+    this.sql.exec("UPDATE stickers SET user_id = '', data = zeroblob(0) WHERE user_id = ? AND hidden = 1 AND k NOT IN (SELECT target FROM reports WHERE kind = 'sticker' AND status = 'aberta')", uid);
     this.sql.exec('DELETE FROM warnings WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM reset_codes WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM email_codes WHERE user_id = ?', uid);
@@ -2456,6 +2530,12 @@ export class Hub extends DurableObject<Env> {
         const me = this.user(uid)!;
         this.sendTo([...this.audienceOf(uid), uid], 'user.update', me);
         return me;
+      }
+
+      case 'sticker.remove': {
+        const k = String(d.k ?? '');
+        if (this.one('SELECT 1 AS x FROM stickers WHERE k = ? AND user_id = ?', k, uid)) this.dropSticker(k);
+        return null;
       }
 
       // Personagem próprio: cada um tira o seu; o admin tira o de qualquer pessoa.
@@ -3396,7 +3476,7 @@ export class Hub extends DurableObject<Env> {
       case 'report.create': {
         if (this.tooMany(`report:${uid}`, 10, 3_600_000)) throw new Fail('Muitas denúncias em pouco tempo. Espere um pouco.');
         const kind = String(d.kind ?? '');
-        if (!['game', 'user', 'message', 'map', 'comment'].includes(kind)) throw new Fail('Denúncia inválida');
+        if (!['game', 'user', 'message', 'map', 'comment', 'sticker'].includes(kind)) throw new Fail('Denúncia inválida');
         const reason = String(d.reason ?? '');
         if (!REPORT_REASONS[reason]) throw new Fail('Escolha um motivo');
         const details = d.details ? str(d.details, 'Detalhes', 0, 1000) : '';
@@ -3433,6 +3513,12 @@ export class Hub extends DurableObject<Env> {
           if (authorId === uid) throw new Fail('Você não pode denunciar o seu próprio comentário');
           snapshot = { content: reply ? c.reply : c.text, authorId, gameId, name: this.gameName(gameId) };
           if (grave) this.sql.exec(`UPDATE game_comments SET ${reply ? 'reply' : 'text'} = ? WHERE id = ?`, REMOVED_COMMENT, c.id);
+        } else if (kind === 'sticker') {
+          const a = this.one('SELECT user_id FROM stickers WHERE k = ? AND hidden = 0', target);
+          if (!a) throw new Fail('Este adesivo já saiu do ar');
+          if (a.user_id === uid) throw new Fail('Você não pode denunciar o seu próprio adesivo');
+          snapshot = { ownerId: a.user_id };
+          if (grave) this.sql.exec('UPDATE stickers SET hidden = 1 WHERE k = ?', target);
         } else if (kind === 'user') {
           const u = this.user(target);
           if (!u) throw new Fail('Usuário não encontrado');
@@ -3570,8 +3656,29 @@ export class Hub extends DurableObject<Env> {
         if (status !== 'resolvida' && status !== 'rejeitada') throw new Fail('Escolha resolvida ou rejeitada');
         const decision = str(d.decision, 'Decisão', 3, 500);
         this.sql.exec('UPDATE reports SET status = ?, decision = ?, decided_by = ?, decided_at = ? WHERE id = ?', status, decision, uid, Date.now(), r.id);
+        // O dono já tinha tirado e não há outra denúncia aberta: a imagem não fica guardada à toa.
+        if (r.kind === 'sticker' && this.one('SELECT 1 AS x FROM stickers WHERE k = ? AND gone = 1', r.target)) this.dropSticker(String(r.target));
         this.logAdmin(uid, `denúncia nº ${r.id} ${status}`, String(r.target), decision);
         this.sendTo([String(r.reporter)], 'notice', { text: `Sua denúncia nº ${r.id} foi analisada: ${decision}` });
+        return null;
+      }
+      // Adesivo denunciado: ver a imagem, tirar do ar ou devolver.
+      case 'admin.sticker.get': {
+        this.requireAdmin(uid);
+        const a = this.one('SELECT mime, data, hidden, gone FROM stickers WHERE k = ?', String(d.k ?? ''));
+        if (!a) return null;
+        let bin = '';
+        for (const x of new Uint8Array(a.data as ArrayBuffer)) bin += String.fromCharCode(x);
+        return { img: `data:${a.mime};base64,${btoa(bin)}`, hidden: Boolean(a.hidden), gone: Boolean(a.gone) };
+      }
+      case 'admin.sticker.hide': {
+        this.requireAdmin(uid);
+        const k = String(d.k ?? '');
+        const a = this.one('SELECT user_id FROM stickers WHERE k = ?', k);
+        if (!a) throw new Fail('Adesivo não encontrado');
+        this.sql.exec('UPDATE stickers SET hidden = ? WHERE k = ?', d.hidden ? 1 : 0, k);
+        this.logAdmin(uid, d.hidden ? 'tirou adesivo do ar' : 'devolveu adesivo', String(a.user_id), k);
+        if (d.hidden) this.sendTo([String(a.user_id)], 'notice', { text: 'O admin tirou do ar um adesivo de arma seu. Os outros jogadores não veem mais.' });
         return null;
       }
       case 'admin.log': {

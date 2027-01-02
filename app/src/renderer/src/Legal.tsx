@@ -80,7 +80,7 @@ export function PrivacidadeTexto() {
       <h3>Quem vê</h3>
       <ul>
         <li>Suas mensagens: só quem está na conversa, no grupo ou no mesmo servidor de jogo.</li>
-        <li>Em um servidor de jogo, quem está na partida vê o seu nome, foto e personagem.</li>
+        <li>Em um servidor de jogo, quem está na partida vê o seu nome, foto e personagem, e os adesivos de arma que você mostra para todos.</li>
         <li>Seus comentários nos jogos, com o seu nome e a sua nota: todo mundo que pode abrir a página do jogo, até quem não tem conta.</li>
         <li>Na comunidade de um jogo, que é um grupo aberto: qualquer pessoa com conta pode entrar e ler as mensagens.</li>
         <li>O admin não vê conversas privadas. Uma mensagem só chega a ele se alguém a denunciar.</li>

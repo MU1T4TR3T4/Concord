@@ -11,7 +11,7 @@ export function criarChao(X){
   function tira(i){const q=itens[i];itens.splice(i,1);q.g.removeFromParent();if(perto===q)perto=null;}
   function poe(id,e,gun,am,res,x,y,z,giro,meu){if(itens.length>=12)tira(0);const g=new T.Group(),d=new T.Mesh(G2,MD),q={id,time:e.team,gun,am,res,x,y:piso(x,y,z),z,meu,ate:X.time+REGRA.dura,g,h:y+1.05,v:.6,dono:e,arma:null};
     d.rotation.x=-Math.PI/2;d.position.y=.02;d.visible=false;g.add(d);q.disco=d;g.position.set(x,q.h,z);g.rotation.y=giro;scene.add(g);e.solta=true;itens.push(q);
-    lod(GUNS[gun].id).then(geo=>{if(!geo||!itens.includes(q))return;const m=new T.Mesh(geo,lodMat);m.rotation.z=Math.PI/2;m.position.y=.035;m.castShadow=true;m.frustumCulled=false;g.add(m);q.arma=m;});}
+    lod(GUNS[gun].id).then(geo=>{if(!geo||!itens.includes(q))return;const m=new T.Mesh(geo,lodMat);m.rotation.z=Math.PI/2;m.position.y=.035;m.castShadow=true;m.frustumCulled=false;g.add(m);q.arma=m;X.veste?.(m,gun,e);});}
   /** Alguem que este aparelho controla morreu. */
   function cai(e){const a=e.guns?.[e.gun];if(!a||a.ammo+a.res<=0)return;const sl=ents.indexOf(e),id=(++seq%90000)*10+sl,v=[id,sl,e.gun,Math.round(a.ammo),Math.round(a.res),Math.round(e.x*100),Math.round(e.y*100),Math.round(e.z*100),Math.round(Math.random()*6283)];
     poe(id,e,v[2],v[3],v[4],e.x,e.y,e.z,v[8]/1000,true);X.envia([7,X.mid,...v]);}
