@@ -22,7 +22,7 @@ interface Report {
   total: number;
   hosts: string[];
 }
-type QueueItem = Game & { username: string; report: Report | null; review?: string | null };
+type QueueItem = Game & { username: string; report: Report | null; review?: string | null; analysis?: 'pedida' | 'rodando' | null; reviewerOn?: boolean };
 type AdminGame = Game & {
   username: string; stored: string; reports: number;
   versions: { v: number; size: number; files: number; ready: boolean; createdAt: number; verdict: string | null }[];
@@ -42,7 +42,7 @@ interface Usage {
 }
 
 const VERDICT: Record<string, [string, string]> = {
-  ok: ['Parece bem', 'ok'], atencao: ['Olhar com atenção', 'warn'], suspeito: ['Suspeito', 'bad'],
+  ok: ['Parece bem', 'ok'], atencao: ['Olhar com atenção', 'warn'], suspeito: ['Conferir antes', 'warn'],
 };
 const when = (t: number) => new Date(t).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
@@ -182,12 +182,20 @@ function Verdict({ v }: { v: string | null | undefined }) {
 // ------------------------------------------------------------------ fila
 
 function QueueTab({ rev, run, askThen, setError }: Ctx) {
-  const list = useAdmin<QueueItem[]>('admin.queue', rev, setError);
+  const [tick, setTick] = useState(0);
+  const list = useAdmin<QueueItem[]>('admin.queue', rev + tick, setError);
+  // Com uma análise pedida ou rodando, a fila se atualiza sozinha até ela terminar.
+  const waiting = Boolean(list?.some((g) => g.analysis));
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => setTick((n) => n + 1), 8000);
+    return () => clearInterval(t);
+  }, [waiting]);
   if (!list) return <div className="muted">Carregando…</div>;
   if (!list.length) return <div className="empty-hint">Nenhum jogo esperando. Mapas enviados ficam na aba Mapas.</div>;
   return (
     <div className="admin-list">
-      <p className="muted small">A revisão automática libera os jogos sem problema. Os que ela deixou para você mostram o motivo. Teste o jogo antes de liberar.</p>
+      <p className="muted small">Toque em Analisar e liberar: o Claude passa o antivírus, lê os arquivos e olha o jogo. Se estiver tudo certo, ele libera sozinho. Se houver problema ou dúvida, o motivo aparece aqui.</p>
       {list.map((g) => (
         <section className="admin-card" key={g.id}>
           <div className="admin-card-head">
@@ -199,9 +207,17 @@ function QueueTab({ rev, run, askThen, setError }: Ctx) {
             <Verdict v={g.report?.verdict} />
           </div>
           {g.short && <p className="small">{g.short}</p>}
-          {g.review && <div className="error-text small">A revisão automática deixou para você: {g.review}</div>}
+          {g.analysis ? (
+            <div className="admin-analysis small" role="status">
+              <span className="spin" aria-hidden="true" />
+              {g.analysis === 'rodando' ? 'Analisando agora. Costuma levar alguns minutos.'
+                : g.reviewerOn ? 'Análise pedida. Começa em até 1 minuto.'
+                  : 'Análise pedida. O Claude não está olhando a fila agora: começa quando a tarefa rodar no seu computador (de hora em hora, com o aplicativo do Claude aberto).'}
+            </div>
+          ) : g.review && <div className="error-text small">A análise deixou para você decidir: {g.review}</div>}
           {g.report && (
             <>
+              {g.report.verdict !== 'ok' && <div className="muted small">O filtro automático notou isto no código. Não quer dizer que tem vírus:</div>}
               <ul className="admin-reasons">{g.report.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
               <details>
                 <summary className="small">{g.report.files.length} arquivo(s) e as marcas de cada um</summary>
@@ -212,9 +228,14 @@ function QueueTab({ rev, run, askThen, setError }: Ctx) {
             </>
           )}
           <div className="game-actions">
+            {!g.analysis && (
+              <button className="btn primary small" onClick={() => run(request('admin.game.analyze', { gameId: g.id }).then(() => setTick((n) => n + 1)), 'Análise pedida.')}>
+                {g.review ? 'Analisar de novo' : 'Analisar e liberar'}
+              </button>
+            )}
             <button className="btn ghost small" onClick={() => run(playGame(g.id, true), 'Abrindo o jogo para testar.')}><Icon name="play" size={14} /> Testar</button>
             <button className="btn ghost small" onClick={() => setView({ kind: 'games', gameId: g.id })}>Ver página</button>
-            <button className="btn primary small" onClick={() => run(approveGame(g.id, g.latest), `"${g.name}" liberado para todos.`)}>Liberar</button>
+            <button className="btn ghost small" onClick={() => run(approveGame(g.id, g.latest), `"${g.name}" liberado para todos.`)}>Liberar sem análise</button>
             <button className="btn ghost small danger-text" onClick={() => askThen(`Recusar "${g.name}"`, 'Motivo (o criador vai ler)', 'Recusar', (t) => rejectGame(g.id, t), 'Recusado.')}>Recusar</button>
           </div>
         </section>
@@ -246,7 +267,8 @@ function GamesTab({ rev, run, askThen, setError }: Ctx) {
               {g.hidden && <div className="muted small">Motivo: {g.hidden}</div>}
               {g.rejected && <div className="muted small">Recusado: {g.rejected}</div>}
             </div>
-            <Verdict v={g.versions.find((v) => v.v === g.latest)?.verdict} />
+            {/* O filtro só olha palavras do código no envio: depois de liberado, a marca dele não vale mais. */}
+            {gameStatus(g) === 'Liberado para todos' ? <span className="verdict ok">Liberado</span> : <Verdict v={g.versions.find((v) => v.v === g.latest)?.verdict} />}
           </div>
           <div className="game-actions">
             <button className="btn ghost small" onClick={() => setView({ kind: 'games', gameId: g.id })}>Abrir página</button>
