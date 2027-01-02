@@ -22,7 +22,7 @@ interface Report {
   total: number;
   hosts: string[];
 }
-type QueueItem = Game & { username: string; report: Report | null };
+type QueueItem = Game & { username: string; report: Report | null; review?: string | null };
 type AdminGame = Game & {
   username: string; stored: string; reports: number;
   versions: { v: number; size: number; files: number; ready: boolean; createdAt: number; verdict: string | null }[];
@@ -187,7 +187,7 @@ function QueueTab({ rev, run, askThen, setError }: Ctx) {
   if (!list.length) return <div className="empty-hint">Nenhum jogo esperando. Mapas enviados ficam na aba Mapas.</div>;
   return (
     <div className="admin-list">
-      <p className="muted small">O relatório é automático e só aponta o que olhar. Quem decide é você: teste o jogo antes de liberar.</p>
+      <p className="muted small">A revisão automática libera os jogos sem problema. Os que ela deixou para você mostram o motivo. Teste o jogo antes de liberar.</p>
       {list.map((g) => (
         <section className="admin-card" key={g.id}>
           <div className="admin-card-head">
@@ -199,6 +199,7 @@ function QueueTab({ rev, run, askThen, setError }: Ctx) {
             <Verdict v={g.report?.verdict} />
           </div>
           {g.short && <p className="small">{g.short}</p>}
+          {g.review && <div className="error-text small">A revisão automática deixou para você: {g.review}</div>}
           {g.report && (
             <>
               <ul className="admin-reasons">{g.report.reasons.map((r) => <li key={r}>{r}</li>)}</ul>

@@ -428,6 +428,7 @@ export class Hub extends DurableObject<Env> {
       ['game_versions', 'strict INTEGER NOT NULL DEFAULT 0'], ['game_versions', 'report TEXT'],
       // Grupo público de um jogo: o id do jogo. Nos grupos comuns fica vazio.
       ['groups', 'game_id TEXT'],
+      ['game_versions', 'review TEXT'],
     ]) {
       try {
         this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${col}`);
@@ -531,6 +532,18 @@ export class Hub extends DurableObject<Env> {
       const given = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
       if (!key || !given || !safeEqual(given, key)) return Response.json({ error: 'Não autorizado' }, { status: 401 });
       return Response.json(this.all('SELECT username, display_name AS displayName, created_at AS createdAt FROM users ORDER BY created_at'));
+    }
+    // Revisão automática dos jogos (Claude no computador do dono, com a mesma chave). Ver scripts/revisar-jogos.mjs.
+    if (url.pathname === '/api/admin/revisao' && (req.method === 'GET' || req.method === 'POST')) {
+      const key = this.env.ADMIN_KEY?.trim();
+      const given = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
+      if (!key || !given || !safeEqual(given, key)) return json({ error: 'Não autorizado' }, 401);
+      if (req.method === 'GET') return json(this.reviewQueue());
+      try {
+        return json(await this.reviewDecide(await readJson(req)));
+      } catch (e) {
+        return json({ error: e instanceof Fail ? e.message : 'Erro interno' }, 400);
+      }
     }
     // O que a tela de entrada precisa pedir.
     if (req.method === 'GET' && url.pathname === '/api/config') {
@@ -1666,6 +1679,61 @@ export class Hub extends DurableObject<Env> {
         author: snapshot.authorId ? name(snapshot.authorId) : snapshot.ownerId ? name(snapshot.ownerId) : r.kind === 'user' ? name(r.target) : '',
       };
     });
+  }
+
+  /** Jogos públicos esperando liberação, com o que a revisão automática precisa ler. */
+  private reviewQueue() {
+    return this.all(
+      `SELECT g.*, u.display_name, u.username FROM games g LEFT JOIN users u ON u.id = g.owner_id
+       WHERE g.ready = 1 AND g.visibility = 'public' AND g.pubver != g.ver AND g.reject_ver != g.ver AND g.hidden = 0
+       ORDER BY g.updated_at`,
+    ).map((g) => {
+      const o = this.gameObj(String(g.owner_id), g, true);
+      const review = this.versionReview(String(g.id), Number(g.ver));
+      return {
+        id: o.id, name: o.name, username: g.username, v: Number(g.ver), updatedAt: Number(g.updated_at), url: o.testUrl ?? o.url,
+        short: o.short, long: o.long, controls: o.controls, credits: o.credits, cover: o.cover, photos: o.photos, video: o.video,
+        report: this.versionReport(String(g.id), Number(g.ver)),
+        // Já analisada e deixada para o dono: só volta para a revisão se o criador mexer em alguma coisa.
+        held: review?.updatedAt === Number(g.updated_at) ? review.note : null,
+      };
+    });
+  }
+
+  private versionReview(id: string, v: number): { note: string; updatedAt: number; at: number } | null {
+    const r = this.one('SELECT review FROM game_versions WHERE game_id = ? AND v = ?', id, v);
+    return r?.review ? JSON.parse(String(r.review)) : null;
+  }
+
+  /** A revisão automática só pode liberar ou deixar para o dono. Recusar, esconder e apagar continuam só dele. */
+  private async reviewDecide(d: Record<string, unknown>) {
+    const g = this.one('SELECT * FROM games WHERE id = ? AND ready = 1', String(d.gameId ?? ''));
+    if (!g || g.visibility !== 'public' || g.hidden || Number(g.pubver) === Number(g.ver) || Number(g.reject_ver) === Number(g.ver)) throw new Fail('Este jogo não está na fila');
+    // Vale só para o que foi analisado: versão, capa, fotos ou texto novo pedem outra análise.
+    if (Number(d.v) !== Number(g.ver) || Number(d.updatedAt) !== Number(g.updated_at)) throw new Fail('O jogo mudou durante a análise. Analise de novo.');
+    const note = str(d.note, 'Resumo da análise', 3, 500);
+    const id = String(g.id);
+    const admin = this.one('SELECT id FROM users WHERE username = ?', this.adminUser());
+    if (d.action === 'segurar') {
+      this.sql.exec('UPDATE game_versions SET review = ? WHERE game_id = ? AND v = ?', JSON.stringify({ note, updatedAt: Number(g.updated_at), at: Date.now() }), id, g.ver);
+      if (admin) this.logAdmin(String(admin.id), 'revisão automática deixou para você', id, `${g.name} versão ${g.ver}: ${note}`);
+      this.notifyAdmin(`O jogo "${g.name}" precisa da sua decisão`);
+      return { ok: true };
+    }
+    if (d.action !== 'liberar') throw new Fail('Ação inválida');
+    const report = this.versionReport(id, Number(g.ver));
+    if (!report) throw new Fail('Jogo sem relatório: só o dono libera.');
+    if (report.verdict !== 'ok' && d.conferido !== true) throw new Fail('O relatório tem avisos: confira cada um antes de liberar.');
+    // Trava fora do alcance de quem analisa: com um destes sinais, só o dono libera.
+    const grave = ['document.cookie', 'mexe na página de fora', 'endereço de outro jogo', 'download'].filter((k) => report.counts[k]);
+    if (grave.length) throw new Fail(`Só o dono libera este jogo (${grave.join(', ')}).`);
+    this.sql.exec('UPDATE games SET pubver = ver, reject_ver = 0, reject_reason = NULL WHERE id = ?', id);
+    await this.pruneVersions(id);
+    await this.syncStore(id);
+    if (admin) this.logAdmin(String(admin.id), 'revisão automática liberou jogo', id, `${g.name} versão ${g.ver}: ${note}`);
+    this.sendTo([String(g.owner_id)], 'notice', { text: `Seu jogo "${g.name}" foi liberado para todos.` });
+    this.pushGames();
+    return { ok: true };
   }
 
   private versionReport(id: string, v: number): GameReport | null {
@@ -3588,7 +3656,7 @@ export class Hub extends DurableObject<Env> {
           `SELECT g.*, u.display_name, u.username FROM games g LEFT JOIN users u ON u.id = g.owner_id
            WHERE g.ready = 1 AND g.visibility = 'public' AND g.pubver != g.ver AND g.reject_ver != g.ver AND g.hidden = 0
            ORDER BY g.updated_at`,
-        ).map((g) => ({ ...this.gameObj(uid, g, true), username: g.username, report: this.versionReport(String(g.id), Number(g.ver)) }));
+        ).map((g) => ({ ...this.gameObj(uid, g, true), username: g.username, report: this.versionReport(String(g.id), Number(g.ver)), review: this.versionReview(String(g.id), Number(g.ver))?.note ?? null }));
       }
       case 'admin.games': {
         this.requireAdmin(uid);

@@ -29,7 +29,7 @@ export function RegrasTexto() {
       <ul>
         <li>Você declara que fez ou tem permissão para usar tudo o que está neles.</li>
         <li>Você continua dono do que fez. Ao enviar, você deixa o Concord guardar, mostrar e distribuir de graça dentro do aplicativo.</li>
-        <li>Para ficar visível para todos, o jogo ou mapa passa pela aprovação do admin. Cada versão nova também.</li>
+        <li>Para ficar visível para todos, o jogo ou mapa passa por uma análise antes de ser liberado. Cada versão nova também. Nos jogos, a análise pode ser feita por inteligência artificial; na dúvida, quem decide é o admin.</li>
         <li>Mapa aprovado fica no jogo sem prazo, mesmo que você apague a conta. Nesse caso, o autor passa a aparecer como "Conta apagada".</li>
         <li>O admin pode tirar qualquer jogo ou mapa do ar quando achar necessário.</li>
         <li>É proibido caixa-surpresa paga, conteúdo adulto e jogo que tente pegar dados de quem joga ou falar com sites de fora.</li>
@@ -85,6 +85,7 @@ export function PrivacidadeTexto() {
         <li>Na comunidade de um jogo, que é um grupo aberto: qualquer pessoa com conta pode entrar e ler as mensagens.</li>
         <li>O admin não vê conversas privadas. Uma mensagem só chega a ele se alguém a denunciar.</li>
         <li>O admin vê o que você publicou (jogos e mapas), as denúncias e as punições.</li>
+        <li>Quando você pede para deixar um jogo público, os arquivos, a página dele e o seu nome de usuário são analisados pelo Claude, uma inteligência artificial da Anthropic.</li>
         <li>Os jogos rodam isolados e não enxergam a sua conta. Os jogos enviados desde estas regras também não conseguem falar com sites de fora.</li>
       </ul>
       <h3>Seus direitos (LGPD)</h3>
