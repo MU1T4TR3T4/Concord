@@ -4,9 +4,9 @@ import { escolhidos, preparar, shrinkImage, soltos, type Entry, type Pronto } fr
 import { Icon } from './ui';
 
 const QUEM: [GameVisibility, string, string][] = [
+  ['public', 'Todo mundo', 'Aparece para todos depois de uma análise.'],
   ['private', 'Só eu', 'Para testar com calma. Dá para mudar depois.'],
   ['friends', 'Meus amigos', 'Vale na hora.'],
-  ['public', 'Todo mundo', 'Aparece para todos depois que o admin conferir.'],
 ];
 
 /** Envia um jogo novo, com a página dele, em uma tela só. Com `game`, envia uma versão nova (mesmo id e mesmo link). */
@@ -20,7 +20,7 @@ export function GameUpload({ onClose, game }: { onClose: () => void; game?: Game
   const [group, setGroup] = useState(false);
   const [max, setMax] = useState('4');
   const [cover, setCover] = useState<{ blob: Blob; url: string } | null>(null);
-  const [vis, setVis] = useState<GameVisibility>('private');
+  const [vis, setVis] = useState<GameVisibility>('public');
   const [declared, setDeclared] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
@@ -158,7 +158,7 @@ export function GameUpload({ onClose, game }: { onClose: () => void; game?: Game
         <div className="modal-actions">
           <button className="btn ghost" disabled={working} onClick={onClose}>Cancelar</button>
           <button className="btn primary" disabled={!ready || Boolean(missing) || working} onClick={() => void send()}>
-            {progress !== null ? `Enviando ${Math.round(progress * 100)}%` : vis === 'public' && !game ? 'Enviar e pedir para publicar' : 'Enviar'}
+            {progress !== null ? `Enviando ${Math.round(progress * 100)}%` : vis === 'public' && !game ? 'Enviar e colocar no ar' : 'Enviar'}
           </button>
         </div>
       </div>

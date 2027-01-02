@@ -543,6 +543,7 @@ a.link { text-decoration: none; }
 .game-owner { background: var(--bg-2); border: 1px solid var(--accent-soft); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
 .game-owner.admin { border-color: #ffcf5c; }
 .game-owner h2 { font-size: 15px; }
+.go-live { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid #ffcf5c; background: rgba(255, 207, 92, .08); }
 .game-edit { max-height: 90vh; overflow-y: auto; }
 .game-edit textarea { resize: vertical; font: inherit; }
 .field-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }

@@ -648,6 +648,8 @@ function GamePage({ s, gameId }: { s: State; gameId: string }) {
   );
 }
 
+const ENVIADO = 'Enviado! O jogo está em análise. Você recebe um aviso aqui no Concord quando ele for liberado.';
+
 /** Só quem enviou o jogo: quem pode ver, página, versão nova e apagar. */
 function OwnerPanel({ game, run, onEdit, onVersion, onDelete }: {
   game: Game; run: (p: Promise<unknown>, ok?: string) => void; onEdit: () => void; onVersion: () => void; onDelete: () => void;
@@ -660,6 +662,7 @@ function OwnerPanel({ game, run, onEdit, onVersion, onDelete }: {
           ? 'Pedido enviado. Seus amigos já veem; os outros veem depois que o admin liberar.'
           : `A versão ${game.latest} espera o admin liberar. Até lá, os outros jogam a versão ${game.version}. Seus amigos jogam a versão liberada também.`
         : 'Liberado: todo mundo do Concord vê este jogo.';
+  const falta = [!game.cover && 'capa', !game.short?.trim() && 'uma frase sobre o jogo', !game.declared && 'a declaração de direitos'].filter(Boolean);
   const [appeal, setAppeal] = useState('');
   return (
     <section className="game-owner">
@@ -673,10 +676,20 @@ function OwnerPanel({ game, run, onEdit, onVersion, onDelete }: {
             onClick={() => { run(appealGame(game.id, appeal.trim()).then((r) => r), 'Pedido de revisão enviado ao admin.'); setAppeal(''); }}>Pedir revisão</button>
         </div>
       )}
+      {vis !== 'public' && !game.hidden && (
+        <div className="go-live">
+          <b>Seu jogo ainda não está no ar</b>
+          <span className="small">{vis === 'private' ? 'Só você vê.' : 'Só você e seus amigos veem.'}{' '}
+            {falta.length ? `Para publicar, falta: ${falta.join(', ')}.` : 'A página está completa. É só publicar.'}</span>
+          {falta.length
+            ? <button className="btn primary" onClick={onEdit}>Completar e colocar no ar</button>
+            : <button className="btn primary" onClick={() => run(setGameVisibility(game.id, 'public'), ENVIADO)}>Colocar no ar</button>}
+        </div>
+      )}
       <label className="field">
         <span className="field-label">Quem pode ver</span>
         <select value={vis} onChange={(e) => run(setGameVisibility(game.id, e.target.value as GameVisibility),
-          e.target.value === 'public' ? 'Pedido enviado. O jogo passa por uma análise antes de aparecer para todos.' : 'Pronto.')}>
+          e.target.value === 'public' ? ENVIADO : 'Pronto.')}>
           <option value="private">Só eu</option>
           <option value="friends">Eu e meus amigos</option>
           <option value="public">Todo mundo (passa por uma análise antes)</option>
@@ -751,6 +764,7 @@ function GameEdit({ game, onClose }: { game: Game; onClose: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [sent, setSent] = useState(false);
   const pickCover = useRef<HTMLInputElement>(null);
   const pickPhoto = useRef<HTMLInputElement>(null);
   const pickVideo = useRef<HTMLInputElement>(null);
@@ -782,12 +796,15 @@ function GameEdit({ game, onClose }: { game: Game; onClose: () => void }) {
     setBusy('Enviando o vídeo… 0%');
     await uploadGameMedia(game.id, 'video', f, (p) => setBusy(`Enviando o vídeo… ${Math.round(p * 100)}%`));
   });
-  const save = () => media('Salvando…', async () => {
+  const save = (publish = false) => media(publish ? 'Enviando para análise…' : 'Salvando…', async () => {
+    setSaved(false);
     await setGameMeta(game.id, {
       name: name.trim(), short: short.trim(), long: long.trim(), controls: controls.trim(),
       minPlayers: Number(minP), maxPlayers: Number(maxP), mobile: mobile === 'sim' ? true : mobile === 'nao' ? false : null,
       credits: credits.trim(), declared,
     });
+    if (publish) await setGameVisibility(game.id, 'public');
+    setSent(publish);
     setSaved(true);
   });
 
@@ -873,10 +890,11 @@ function GameEdit({ game, onClose }: { game: Game; onClose: () => void }) {
         </label>
         {busy && <div className="muted">{busy}</div>}
         {error && <div className="error">{error}</div>}
-        {saved && !busy && !error && <div className="success">Salvo.</div>}
+        {saved && !busy && !error && <div className="success">{sent ? ENVIADO : 'Salvo.'}</div>}
         <div className="modal-actions">
           <button className="btn ghost" disabled={Boolean(busy)} onClick={onClose}>Fechar</button>
-          <button className="btn primary" disabled={Boolean(busy) || !name.trim()} onClick={() => void save()}>Salvar textos</button>
+          <button className={`btn ${game.visibility === 'public' ? 'primary' : 'ghost'}`} disabled={Boolean(busy) || !name.trim()} onClick={() => void save()}>Salvar textos</button>
+          {game.visibility !== 'public' && <button className="btn primary" disabled={Boolean(busy) || !name.trim()} onClick={() => void save(true)}>Salvar e colocar no ar</button>}
         </div>
       </div>
     </div>

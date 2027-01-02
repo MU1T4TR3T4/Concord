@@ -1,6 +1,6 @@
 // Revisão automática dos jogos enviados, usada pela tarefa do Claude no computador do dono.
 //   node scripts/revisar-jogos.mjs fila                     mostra o que espera análise
-//   node scripts/revisar-jogos.mjs esperar 50               espera até chegar um jogo (no máximo 50 minutos)
+//   node scripts/revisar-jogos.mjs esperar 50               espera um jogo até o fim da hora (a tarefa seguinte começa na hora cheia)
 //   node scripts/revisar-jogos.mjs baixar <id>              baixa, passa o antivírus, abre isolado e tira fotos
 //   node scripts/revisar-jogos.mjs liberar <id> "resumo" [--conferido]
 //   node scripts/revisar-jogos.mjs segurar <id> "motivo"    deixa para o dono decidir
@@ -162,15 +162,18 @@ if (cmd === 'fila') {
   if (!l.length) console.log('Nenhum jogo esperando análise.');
   l.forEach(linha);
 } else if (cmd === 'esperar') {
-  const fim = Date.now() + Math.min(Number(id) || 50, 110) * 60_000;
+  // Vigia até 30 s antes da hora cheia, quando a próxima tarefa assume: sem intervalo descoberto e sem duas ao mesmo tempo.
+  const hora = new Date().setMinutes(59, 30, 0);
+  const fim = Number(id) >= 5 && hora > Date.now() ? hora : Date.now() + Math.min(Number(id) || 50, 110) * 60_000;
+  const PASSO = 15_000;
   let falhas = 0;
   for (;;) {
     try {
       const l = await fila(); falhas = 0;
       if (l.length) { l.forEach(linha); break; }
-    } catch (e) { if (++falhas >= 10) { console.log(`Sem contato com o servidor: ${e.message}`); process.exitCode = 1; break; } }
-    if (Date.now() + 60_000 > fim) { console.log('Nenhum jogo chegou.'); break; }
-    await wait(60_000);
+    } catch (e) { if (++falhas >= 40) { console.log(`Sem contato com o servidor: ${e.message}`); process.exitCode = 1; break; } }
+    if (Date.now() + PASSO > fim) { console.log('Nenhum jogo chegou.'); break; }
+    await wait(PASSO);
   }
 } else if (cmd === 'baixar') await baixar(id);
 else if (cmd === 'liberar' || cmd === 'segurar') {
