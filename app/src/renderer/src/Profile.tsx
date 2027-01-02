@@ -96,6 +96,7 @@ export function ProfileModal({ s, userId }: { s: State; userId: string }) {
           </button>
         )}
 
+        {!mine && !s.me!.admin && <OwnerKick s={s} user={user} busy={busy} run={run} />}
         <EntrySound s={s} user={user} mine={mine} busy={busy} run={run} />
         {!mine && (
           <div className="profile-safety">
@@ -112,6 +113,22 @@ export function ProfileModal({ s, userId }: { s: State; userId: string }) {
         <button className="btn ghost" onClick={close}>Fechar</button>
       </div>
     </div>
+  );
+}
+
+/** O dono do grupo aberto pode tirar alguém dele. */
+function OwnerKick({ s, user, busy, run }: { s: State; user: User; busy: boolean; run: (op: string, d: Record<string, unknown>) => Promise<void> }) {
+  const [sure, setSure] = useState(false);
+  const v = s.view;
+  const group = v.kind === 'group' ? s.groups.find((g) => g.id === v.groupId) : undefined;
+  if (!group || group.ownerId !== s.me!.id || !group.members.some((m) => m.id === user.id)) return null;
+  return (
+    <>
+      {sure && <div className="muted small">O convite do grupo também muda, para a pessoa não voltar pelo link antigo.</div>}
+      <button className="btn danger wide" disabled={busy} onClick={() => (sure ? void run('group.kick', { groupId: group.id, userId: user.id }) : setSure(true))}>
+        {sure ? `Confirmar: remover de "${group.name}"` : `Remover do grupo "${group.name}"`}
+      </button>
+    </>
   );
 }
 

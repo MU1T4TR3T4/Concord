@@ -1,7 +1,7 @@
 // Copia os jogos que vêm com o Concord (pasta games/ na raiz) para a pasta publicada e grava os
 // cabeçalhos deles: liberados para leitura de qualquer origem e sempre isolados (sandbox), para que
 // a página de um jogo nunca enxergue a conta de quem joga. Roda depois do build da versão web.
-import { cpSync, existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 const root = join(import.meta.dirname, '..');
@@ -29,7 +29,11 @@ if (!existsSync(from)) {
   walk(to);
   console.log(`Jogos copiados: ${readdirSync(from).join(', ')} (${files} arquivos, ${(bytes / 1e6).toFixed(1)} MB)`);
 }
-writeFileSync(join(root, 'public/_headers'), `/games/*
+// Junta aos cabeçalhos do site (app/src/renderer/public/_headers) os dos jogos.
+const site = readFileSync(join(root, '../app/src/renderer/public/_headers'), 'utf8').trim();
+writeFileSync(join(root, 'public/_headers'), `${site}
+
+/games/*
   Access-Control-Allow-Origin: *
   Content-Security-Policy: sandbox allow-scripts allow-pointer-lock
   X-Content-Type-Options: nosniff

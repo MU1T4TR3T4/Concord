@@ -61,6 +61,8 @@ const RULES: [string, RegExp][] = [
   ['sendBeacon', /sendBeacon/g],
   ['document.cookie', /document\.cookie/g],
   ['mexe na página de fora', /\b(?:top|parent)\.location\b/g],
+  ['troca a própria página', /\blocation\s*(?:\.\s*href\s*)?=(?!=)|\blocation\s*\.\s*(?:assign|replace)\s*\(/g],
+  ['endereço de outro jogo', /\/api\/game\//g],
   ['download', /\.download\s*=|\sdownload=/g],
   ['iframe', /<iframe\b/gi],
   ['código escondido (\\x)', /\\x[0-9a-fA-F]{2}/g],
@@ -96,6 +98,12 @@ export class GameStore extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+  }
+
+  private made = false;
+  /** Cria as tabelas só quando o jogo existe: um endereço inventado não deixa nada gravado. */
+  private tables(): void {
+    if (this.made) return;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS files (
         key TEXT NOT NULL, path TEXT NOT NULL, i INTEGER NOT NULL, data BLOB NOT NULL, h TEXT NOT NULL,
@@ -106,12 +114,14 @@ export class GameStore extends DurableObject<Env> {
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS hits (day TEXT PRIMARY KEY, n INTEGER NOT NULL);
     `);
+    this.made = true;
   }
 
   // ---------------------------------------------------------------- chamadas do Hub
 
   /** Guarda um pedaço. Sem `replace`, recusa repetido (os arquivos de uma versão nunca mudam). */
   async put(key: string, path: string, i: number, data: ArrayBuffer, replace = false): Promise<number> {
+    this.tables();
     if (!replace && this.sql.exec('SELECT 1 FROM files WHERE key = ? AND path = ? AND i = ?', key, path, i).toArray().length) {
       throw new Error('Pedaço repetido');
     }
@@ -139,15 +149,18 @@ export class GameStore extends DurableObject<Env> {
 
   /** Tranca uma versão terminada. A tranca fica mesmo depois de a versão ser apagada (o número não volta a ser usado). */
   async seal(key: string): Promise<void> {
+    this.tables();
     this.sql.exec("INSERT OR REPLACE INTO kv (k, v) VALUES (?, '1')", `seal:${key}`);
   }
 
   async exists(key: string, path: string, i = 0): Promise<boolean> {
+    this.tables();
     return this.sql.exec('SELECT 1 FROM files WHERE key = ? AND path = ? AND i = ?', key, path, i).toArray().length > 0;
   }
 
   /** Bytes guardados de uma chave (ou de um arquivo dela). */
   async bytes(key: string, path?: string): Promise<number> {
+    this.tables();
     const r = path === undefined
       ? this.sql.exec('SELECT COALESCE(SUM(length(data)), 0) AS n FROM files WHERE key = ?', key).one()
       : this.sql.exec('SELECT COALESCE(SUM(length(data)), 0) AS n FROM files WHERE key = ? AND path = ?', key, path).one();
@@ -156,12 +169,14 @@ export class GameStore extends DurableObject<Env> {
 
   /** Primeiros bytes de um arquivo (para conferir se é mesmo o que diz ser). */
   async head(key: string, path: string): Promise<ArrayBuffer> {
+    this.tables();
     const r = this.sql.exec('SELECT data FROM files WHERE key = ? AND path = ? AND i = 0', key, path).toArray()[0];
     return r ? (r.data as ArrayBuffer).slice(0, 16) : new ArrayBuffer(0);
   }
 
   /** Apaga uma chave inteira, um arquivo dela, ou os arquivos que começam com `prefix` (menos `keep`). */
   async drop(key: string, path?: string, prefix?: string, keep = ''): Promise<void> {
+    this.tables();
     if (prefix !== undefined) {
       this.sql.exec('DELETE FROM files WHERE key = ? AND path LIKE ? AND path != ?', key, `${prefix}%`, keep);
       this.sql.exec('DELETE FROM scan WHERE key = ? AND path LIKE ? AND path != ?', key, `${prefix}%`, keep);
@@ -176,17 +191,20 @@ export class GameStore extends DurableObject<Env> {
 
   /** Jogo apagado: some tudo. */
   async dropAll(): Promise<void> {
+    this.tables();
     // Esvazia as tabelas (apagar o banco inteiro levaria junto a estrutura, e esta peça segue respondendo "não existe").
     for (const t of ['files', 'scan', 'kv', 'hits']) this.sql.exec(`DELETE FROM ${t}`);
   }
 
   async setAccess(a: StoreAccess | null): Promise<void> {
+    this.tables();
     if (a) this.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'access', JSON.stringify(a));
     else this.sql.exec("DELETE FROM kv WHERE k = 'access'");
   }
 
   /** Conferência automática de uma versão: arquivos, marcas (SHA-256), endereços de fora e pontos suspeitos. */
   async report(key: string): Promise<GameReport> {
+    this.tables();
     const files = this.sql.exec(
       'SELECT path, SUM(length(data)) AS size, group_concat(h, \'\') AS hs FROM (SELECT path, data, h FROM files WHERE key = ? ORDER BY path, i) GROUP BY path ORDER BY path',
       key,
@@ -215,6 +233,8 @@ export class GameStore extends DurableObject<Env> {
     else if (hosts.size) flag('atencao', `Cita sites de fora (${[...hosts].slice(0, 5).join(', ')}). Arquivos de fora não carregam: o jogo pode quebrar.`);
     if (n('document.cookie')) flag('suspeito', 'Mexe em cookies.');
     if (n('mexe na página de fora')) flag('suspeito', 'Tenta mudar a página de quem joga.');
+    if (n('endereço de outro jogo')) flag('suspeito', 'Cita o endereço de outro jogo: pode trocar o conteúdo depois de aprovado.');
+    if (n('troca a própria página')) flag('atencao', 'Troca a própria página (location): confira para onde vai.');
     if (n('download')) flag('suspeito', 'Tenta baixar arquivos.');
     if (n('nome de programa')) flag('atencao', 'Cita nomes de programas (.exe, .apk…).');
     if (n('RTCPeerConnection')) flag('atencao', 'Usa ligação direta entre aparelhos (WebRTC), que pode mostrar o endereço de internet de quem joga.');
@@ -227,6 +247,7 @@ export class GameStore extends DurableObject<Env> {
 
   /** Espaço e pedidos de hoje, para o medidor do admin. */
   async stats(): Promise<{ bytes: number; hits: number }> {
+    this.tables();
     const day = new Date().toISOString().slice(0, 10);
     const hits = this.sql.exec('SELECT n FROM hits WHERE day = ?', day).toArray()[0];
     return { bytes: this.sql.databaseSize, hits: Number(hits?.n ?? 0) };
@@ -236,8 +257,12 @@ export class GameStore extends DurableObject<Env> {
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    const acc = this.sql.exec("SELECT v FROM kv WHERE k = 'access'").toArray()[0];
     const fallback = () => new Response('Hub', { status: 404, headers: { [FALLBACK_HEADER]: '1' } });
+    if (!this.made) {
+      if (!this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'hits'").toArray().length) return fallback();
+      this.tables();
+    }
+    const acc = this.sql.exec("SELECT v FROM kv WHERE k = 'access'").toArray()[0];
     if (!acc) return fallback();
     const a = JSON.parse(String(acc.v)) as StoreAccess;
     const day = new Date().toISOString().slice(0, 10);

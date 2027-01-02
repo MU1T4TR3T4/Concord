@@ -28,6 +28,14 @@ export async function shrinkImage(file: File, w: number, h: number, crop: boolea
   throw new Error('A imagem ficou grande demais. Tente outra.');
 }
 
+/** Os mesmos tipos que o servidor aceita (GAME_FILE_TYPES em server/src/hub.ts). */
+const TIPOS = new Set([
+  'html', 'htm', 'js', 'mjs', 'css', 'json', 'map', 'txt', 'md', 'xml', 'csv', 'tsv', 'svg', 'png', 'jpg', 'jpeg', 'webp', 'gif',
+  'ico', 'avif', 'bmp', 'ktx2', 'basis', 'hdr', 'exr', 'wasm', 'glb', 'gltf', 'bin', 'obj', 'mtl', 'fbx', 'mp3', 'ogg', 'oga', 'wav',
+  'm4a', 'aac', 'opus', 'flac', 'mp4', 'webm', 'woff', 'woff2', 'ttf', 'otf', 'fnt', 'atlas', 'glsl', 'vert', 'frag', 'data', 'pck',
+  'unityweb', 'webmanifest',
+]);
+
 export interface Entry {
   path: string;
   data: Blob;
@@ -72,6 +80,11 @@ export async function unzip(file: Blob): Promise<Entry[]> {
 export function arrange(entries: Entry[]): { files: Entry[]; entry: string } {
   // Sobras do computador de quem fez: nunca fazem parte do jogo.
   let files = entries.filter((f) => !/(^|\/)(node_modules|\.git|__MACOSX)\//.test(f.path) && !f.path.split('/').pop()!.startsWith('.'));
+  // Licença, leia-me e código-fonte não fazem parte do jogo pronto: ficam de fora em vez de travar o envio.
+  const ext = (p: string) => /\.([^./]+)$/.exec(p)?.[1].toLowerCase() ?? '';
+  files = files.filter((f) => TIPOS.has(ext(f.path)) || !(ext(f.path) === '' || /^(ts|tsx|jsx|scss|sass|less|lock|yml|yaml|toml|log|bak|psd|blend|aseprite|d)$/.test(ext(f.path))));
+  const fora = files.find((f) => !TIPOS.has(ext(f.path)));
+  if (fora) throw new Error(/\.(gz|br)$/i.test(fora.path) ? `"${fora.path}" está compactado. Gere o jogo sem compressão (no Unity: Compression Format = Disabled).` : `O Concord não aceita este tipo de arquivo: "${fora.path}". Tire ele da pasta e envie de novo.`);
   const top = files[0]?.path.split('/')[0];
   if (top && files.every((f) => f.path.startsWith(top + '/'))) files = files.map((f) => ({ ...f, path: f.path.slice(top.length + 1) }));
   const pages = files.filter((f) => /\.html?$/i.test(f.path)).sort((a, b) => a.path.split('/').length - b.path.split('/').length);

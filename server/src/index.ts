@@ -60,8 +60,17 @@ export default {
     // Se o jogo ainda não mudou para lá, ela devolve um aviso e quem atende é o Hub.
     const game = req.method === 'GET' ? GAME_FILE_RE.exec(url.pathname) : null;
     if (game) {
+      // Jogo aberto direto na aba ocuparia a tela toda com o nosso endereço em cima: serviria para imitar a tela de entrada.
+      // Vai para a página do jogo, onde ele abre isolado dentro do quadro.
+      if (url.pathname.startsWith('/api/game/') && req.headers.get('Sec-Fetch-Dest') === 'document') {
+        return new Response(null, { status: 302, headers: { Location: `/?jogo=${game[1]}`, 'Cache-Control': 'no-store', Vary: 'Sec-Fetch-Dest' } });
+      }
       const res = await env.GAMES.get(env.GAMES.idFromName(game[1])).fetch(req);
-      if (!res.headers.has(FALLBACK_HEADER)) return withCors(res);
+      if (!res.headers.has(FALLBACK_HEADER)) {
+        const out = withCors(res);
+        out.headers.append('Vary', 'Sec-Fetch-Dest');
+        return out;
+      }
     }
 
     // Partida em um servidor de jogo. O id é sorteado pela Cloudflare: um endereço inventado nem abre uma peça.

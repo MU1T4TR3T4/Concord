@@ -32,6 +32,8 @@ interface Att {
   gj?: number;
   /** Marca (hash) da sessão desta conexão. */
   th?: string;
+  /** Faixas de tela abertas de verdade no SFU (e 'ss' para a sessão do Android): é o que conta no limite de tela. */
+  tl?: string[];
 }
 
 interface UserRow {
@@ -57,7 +59,19 @@ const MAX_SOUND_BYTES = 512 * 1024;
 const MAX_SOUNDS = 60;
 // Limites por pessoa, folgados: só seguram quem tenta encher o servidor, que é um só para todos.
 const MAX_GROUPS_OWNED = 20;
-const MAX_GROUP_SOUNDS_PER_USER = 120;
+const MAX_GROUP_SOUNDS_PER_USER = 40;
+const MAX_OWN_SOUNDS = 30;
+/** Acima disto o Hub para de aceitar sons, fotos, personagens e mapas: o resto do espaço é das conversas. */
+const MAX_HUB_BYTES = 800_000_000;
+/** Conta com menos tempo que isto publica menos e não tira conteúdo do ar sozinha. */
+const NEW_ACCOUNT_MS = 7 * 86_400_000;
+/** Operações que chegam muitas vezes por segundo em uso normal; têm limite próprio. */
+const REALTIME_OPS = new Set(['game.msg', 'rc.input', 'rc.signal', 'voice.sfu', 'voice.state', 'msg.send', 'sound.play']);
+/** Operações que gravam no banco e avisam outras pessoas. */
+const WRITE_OPS = /^(?:profile|friend|group|channel|entry|block|account|sound\.(?:update|delete)|game\.(?:meta|visibility|media|delete))/;
+/** Nomes que fariam a pessoa passar pela equipe do Concord. */
+const STAFF_NAMES = new Set(['admin', 'adm', 'administrador', 'administradora', 'administrator', 'concord', 'concordgames', 'concordoficial', 'suporte', 'support', 'moderador', 'moderadora', 'moderacao', 'moderator', 'staff', 'equipe', 'oficial', 'sistema', 'system']);
+const WEAK_PASSWORDS = new Set(['12345678', '123456789', '1234567890', '87654321', '11111111', '00000000', '12341234', '123123123', 'password', 'password1', 'senha123', 'senha1234', 'senhasenha', 'minhasenha', 'qwertyui', 'qwerty123', 'qwertyuiop', 'abcd1234', 'abc12345', '1q2w3e4r', 'iloveyou', 'flamengo', 'corinthians', 'palmeiras', 'concord1', 'concord123', 'concordgames']);
 const MSG_BURST = { max: 30, ms: 10_000 };
 const MSG_PER_DAY = 4000;
 /** Só 1 em cada tantas mensagens é anotada no banco (sorteio), para o limite do dia não dobrar as gravações. */
@@ -97,7 +111,7 @@ const GAME_CHUNK_BYTES = 1_500_000; // cada pedaço cabe com folga no limite de 
 const MAX_GAME_BYTES = 60 * 1024 * 1024;
 const MAX_GAME_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_GAME_FILES = 600;
-const MAX_GAMES = 200;
+const MAX_GAMES = 400;
 /** Soma de todos os jogos guardados. A conta inclui 5 GB na Cloudflare: 4 GB deixa folga para conversas e fotos. */
 const MAX_ALL_GAMES_BYTES = 4 * 1024 ** 3;
 const MAX_GAMES_PER_USER = 8;
@@ -178,6 +192,25 @@ function str(v: unknown, field: string, min: number, max: number): string {
   return s;
 }
 
+/** Nome mostrado aos outros: sem letras invisíveis nem as que viram o texto ao contrário (o emoji composto continua). */
+function cleanName(v: unknown, field: string): string {
+  return str(typeof v === 'string' ? v.normalize('NFKC').replace(/[\p{Cc}\u115F\u1160\u3164\uFFA0]/gu, '').replace(/\p{Cf}/gu, (c) => (c === '\u200D' ? c : '')) : v, field, 1, 32);
+}
+
+/** O nome se passa pela equipe do Concord? Ignora acento, ponto, espaço e número no lugar de letra. */
+function staffName(name: string, admin: string): boolean {
+  const k = name.normalize('NFKD').toLowerCase().replace(/[0134@5$]/g, (c) => ({ '0': 'o', '1': 'i', '3': 'e', '4': 'a', '@': 'a', '5': 's', $: 's' })[c]!).replace(/[^a-z]/g, '');
+  return STAFF_NAMES.has(k) || (Boolean(admin) && k === admin.replace(/[^a-z]/g, '')) || (k.includes('concord') && /suporte|admin|equipe|oficial|staff|moder|support/.test(k));
+}
+
+/** Senha nova: pelo menos 8 caracteres e nenhuma das mais usadas (é por elas que se começa a adivinhar). */
+function newPassword(v: unknown, username = ''): string {
+  const p = typeof v === 'string' ? v : '';
+  if (p.length < 8 || p.length > 100) throw new Fail('A senha deve ter pelo menos 8 caracteres');
+  if (WEAK_PASSWORDS.has(p.toLowerCase()) || (username && p.toLowerCase() === username)) throw new Fail('Essa senha é fácil demais de adivinhar. Escolha outra.');
+  return p;
+}
+
 /**
  * Lê o corpo de um pedido sem nunca guardar mais que `max`. Sem isto, alguém sem conta poderia mandar
  * pedidos enormes e esgotar a memória do Hub, que é um só para todo mundo.
@@ -236,6 +269,20 @@ export class Hub extends DurableObject<Env> {
   private msgRate = new Map<string, { t: number; n: number }>();
   /** Mensagens de jogo de cada pessoa no segundo atual. */
   private gameRate = new Map<string, { t: number; n: number }>();
+  /** Contagens rápidas, só na memória: seguram enxurradas sem gastar gravação no banco. */
+  private fast = new Map<string, { t: number; n: number }>();
+  /** Mensagens de cada conexão no segundo atual, com ou sem conta. */
+  private wsRate = new WeakMap<WebSocket, { t: number; n: number; fora: number }>();
+
+  /** Conta um uso de `key` e devolve quantos já houve na janela. */
+  private hits(key: string, ms: number): number {
+    const now = Date.now();
+    const r = this.fast.get(key);
+    if (r && now - r.t < ms) return ++r.n;
+    if (this.fast.size > 20_000) this.fast.clear();
+    this.fast.set(key, { t: now, n: 1 });
+    return 1;
+  }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -398,11 +445,25 @@ export class Hub extends DurableObject<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     this.countUse('http');
+    // Enxurrada do mesmo lugar: responde sem tocar no banco. Os pedaços de um jogo enviado são muitos e exigem conta.
+    const place = ipKey(req.headers.get('CF-Connecting-IP') ?? 'local');
+    if (!url.pathname.startsWith('/api/games/') && this.hits(`http:${place}`, 60_000) > 900) return json({ error: 'Pedidos demais. Espere um minuto.' }, 429);
 
     if (url.pathname === '/ws') {
+      if (this.hits(`ws:${place}`, 60_000) > 150) return new Response('Conexões demais', { status: 429 });
       if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });
+      // Quem conecta tem de entrar na conta logo: conexão parada sem conta é fechada, e há um teto delas.
+      const now = Date.now();
+      let soltas = 0;
+      for (const ws of this.ctx.getWebSockets()) {
+        if (ws.deserializeAttachment()) continue;
+        if (now - Number(this.ctx.getTags(ws)[0] ?? 0) > 20_000) {
+          try { ws.close(1008, 'Sem conta'); } catch { /* já fechada */ }
+        } else soltas++;
+      }
+      if (soltas >= 300) return new Response('Muitas conexões. Tente de novo em instantes.', { status: 503 });
       const pair = new WebSocketPair();
-      this.ctx.acceptWebSocket(pair[1]);
+      this.ctx.acceptWebSocket(pair[1], [String(now)]);
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
@@ -457,7 +518,7 @@ export class Hub extends DurableObject<Env> {
       if (url.pathname === '/api/boneco') return json(await this.uploadBoneco(req, url));
       if (url.pathname === '/api/sounds') return json(await this.uploadSound(req, url));
       const body = await readJson(req);
-      const ip = ipKey(req.headers.get('CF-Connecting-IP') ?? 'local');
+      const ip = place;
       if (url.pathname === '/api/vitrine/joguei') return json(this.visitorPlayed(String(body.gameId ?? ''), ip));
       if (url.pathname === '/api/register/confirm') return json(await this.confirmRegister(body, ip));
       if (url.pathname === '/api/register/resend') return json(await this.resendRegister(body, ip));
@@ -478,7 +539,7 @@ export class Hub extends DurableObject<Env> {
     const row = this.one(query, decodeURIComponent(id));
     if (!row) return new Response('Not found', { status: 404 });
     return new Response(row.data as ArrayBuffer, {
-      headers: { 'Content-Type': String(row.mime), 'Cache-Control': 'public, max-age=31536000, immutable' },
+      headers: { 'Content-Type': String(row.mime), 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'public, max-age=31536000, immutable' },
     });
   }
 
@@ -492,8 +553,20 @@ export class Hub extends DurableObject<Env> {
     return String(row.user_id);
   }
 
+  /** Esta pessoa pode enviar arquivos agora? */
+  private checkUpload(uid: string): void {
+    if (this.one('SELECT no_upload FROM users WHERE id = ?', uid)?.no_upload) throw new Fail('O admin tirou de você a permissão de enviar.');
+    if (this.sql.databaseSize > MAX_HUB_BYTES) throw new Fail('O espaço do Concord para envios encheu. Avise o admin.');
+    if (this.hits(`up:${uid}`, 3_600_000) > 60) throw new Fail('Muitos envios em pouco tempo. Espere um pouco.');
+  }
+
+  private newAccount(uid: string): boolean {
+    return !this.isAdmin(uid) && Date.now() - Number(this.one('SELECT created_at FROM users WHERE id = ?', uid)?.created_at ?? 0) < NEW_ACCOUNT_MS;
+  }
+
   private async uploadAvatar(req: Request) {
     const uid = await this.httpUser(req);
+    this.checkUpload(uid);
     const mime = (req.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
     if (!IMAGE_MIME.test(mime)) throw new Fail('A foto precisa ser JPG, PNG ou WebP');
     const data = await readBody(req, MAX_AVATAR_BYTES, 'Foto grande demais');
@@ -511,6 +584,7 @@ export class Hub extends DurableObject<Env> {
    */
   private async uploadBoneco(req: Request, url: URL) {
     const uid = await this.httpUser(req);
+    this.checkUpload(uid);
     const tipo = url.searchParams.get('tipo') ?? '';
     const magic = Object.hasOwn(BONECO_MAGIC, tipo) ? BONECO_MAGIC[tipo] : null;
     if (!magic) throw new Fail('Tipo de personagem não aceito');
@@ -534,6 +608,7 @@ export class Hub extends DurableObject<Env> {
 
   private async uploadSound(req: Request, url: URL) {
     const uid = await this.httpUser(req);
+    this.checkUpload(uid);
     const wanted = url.searchParams.get('scope');
     const scope = wanted === 'group' || wanted === 'entry' ? wanted : 'user';
     const name = str(url.searchParams.get('name'), 'Nome do som', 1, 32);
@@ -565,7 +640,7 @@ export class Hub extends DurableObject<Env> {
       if (mine >= MAX_GROUP_SOUNDS_PER_USER) throw new Fail(`Você já enviou ${MAX_GROUP_SOUNDS_PER_USER} sons para grupos. Apague algum antes.`);
     } else {
       const n = Number(this.one("SELECT COUNT(*) AS n FROM sounds WHERE scope = 'user' AND owner_id = ?", uid)!.n);
-      if (n >= MAX_SOUNDS) throw new Fail(`Limite de ${MAX_SOUNDS} sons próprios`);
+      if (n >= MAX_OWN_SOUNDS) throw new Fail(`Limite de ${MAX_OWN_SOUNDS} sons próprios`);
     }
 
     const id = crypto.randomUUID();
@@ -754,8 +829,8 @@ export class Hub extends DurableObject<Env> {
     return { voz: Number(r?.voz ?? 0), tela: Number(r?.tela ?? 0), apoioAte: apoio > Date.now() ? apoio : 0, livre: apoio > Date.now() || this.isAdmin(uid) };
   }
 
-  private monthBytes(): number {
-    return Number(this.one('SELECT bytes FROM call_month WHERE month = ?', brDay().slice(0, 7))?.bytes ?? 0);
+  private monthBytes(when = brDay().slice(0, 7)): number {
+    return Number(this.one('SELECT bytes FROM call_month WHERE month = ?', when)?.bytes ?? 0);
   }
 
   /** Por que esta pessoa não pode usar voz ou tela agora (ou null se pode). Vale também para aplicativo alterado. */
@@ -765,6 +840,10 @@ export class Hub extends DurableObject<Env> {
     // Perto do teto do mês a tela para primeiro: ela gasta umas 60 vezes mais que a voz.
     if (used >= lim.gb) return 'As chamadas do Concord chegaram ao limite deste mês. Elas voltam no dia 1º.';
     if (kind === 'tela' && used >= lim.gb * 0.9) return 'Transmitir a tela está pausado até o dia 1º, para a voz continuar funcionando.';
+    // Um dia só não pode gastar o mês inteiro: cada dia tem até 1/8 do teto.
+    const today = this.monthBytes(brDay()) / 1e9;
+    if (today >= lim.gb / 8) return 'As chamadas do Concord chegaram ao limite de hoje. Elas voltam amanhã.';
+    if (kind === 'tela' && today >= (lim.gb / 8) * 0.9) return 'Transmitir a tela está pausado até amanhã, para a voz continuar funcionando.';
     const u = this.callUse(uid);
     if (u.livre || u[kind] < lim[kind]) return null;
     const time = lim[kind] % 60 ? `${lim[kind]} minutos` : `${lim[kind] / 60} hora${lim[kind] === 60 ? '' : 's'}`;
@@ -780,10 +859,15 @@ export class Hub extends DurableObject<Env> {
   /** Soma um pedaço de uso para cada pessoa em chamada. Sozinho na sala não conta: não gasta nada. Devolve se há chamada. */
   private tickCalls(): boolean {
     const rooms = new Map<string, Map<string, boolean>>();
+    /** Conexões em cada sala: a mesma conta em dois aparelhos também recebe dados, então também conta. */
+    const conns = new Map<string, number>();
+    // Com o SFU ligado vale a tela aberta de verdade, não a que o aplicativo diz ter.
+    const real = Boolean(this.env.SFU_APP_ID && this.env.SFU_APP_SECRET);
     for (const { att } of this.sockets()) {
       if (!att.vc) continue;
       const r = rooms.get(att.vc) ?? rooms.set(att.vc, new Map()).get(att.vc)!;
-      r.set(att.uid, (r.get(att.uid) ?? false) || Boolean(att.ss) || att.tr.some((t) => t.startsWith('screen')));
+      conns.set(att.vc, (conns.get(att.vc) ?? 0) + 1);
+      r.set(att.uid, (r.get(att.uid) ?? false) || (real ? Boolean(att.tl?.length) : Boolean(att.ss) || att.tr.some((t) => t.startsWith('screen'))));
     }
     const now = Date.now();
     // Se o servidor dormiu entre uma soma e outra, a memória se perdeu: vale o intervalo normal.
@@ -795,15 +879,17 @@ export class Hub extends DurableObject<Env> {
     this.lastTick = now;
     const day = brDay();
     let bytes = 0;
-    for (const r of rooms.values()) {
-      if (r.size < 2) continue;
+    for (const [vc, r] of rooms) {
+      const n = conns.get(vc)!;
+      if (n < 2) continue;
       for (const [uid, tela] of r) {
-        bytes += min * (r.size - 1) * (CALL_BYTES.voz + (tela ? CALL_BYTES.tela : 0));
+        bytes += min * (n - 1) * (CALL_BYTES.voz + (tela ? CALL_BYTES.tela : 0));
         this.sql.exec(`INSERT INTO call_use (day, user_id, voz, tela) VALUES (?,?,?,?)
           ON CONFLICT (day, user_id) DO UPDATE SET voz = voz + excluded.voz, tela = tela + excluded.tela`, day, uid, min, tela ? min : 0);
       }
     }
-    if (bytes) this.sql.exec('INSERT INTO call_month (month, bytes) VALUES (?,?) ON CONFLICT (month) DO UPDATE SET bytes = bytes + excluded.bytes', day.slice(0, 7), bytes);
+    // A mesma tabela guarda a soma do mês ("2027-01") e a do dia ("2027-01-04").
+    if (bytes) for (const when of [day.slice(0, 7), day]) this.sql.exec('INSERT INTO call_month (month, bytes) VALUES (?,?) ON CONFLICT (month) DO UPDATE SET bytes = bytes + excluded.bytes', when, bytes);
     const lim = this.callLimits();
     for (const r of rooms.values()) {
       for (const [uid, tela] of r) {
@@ -921,9 +1007,11 @@ export class Hub extends DurableObject<Env> {
     await this.gameStore(id).dropAll();
   }
 
-  private checkGameSpace(): void {
-    const n = Number(this.one('SELECT COALESCE(SUM(size), 0) AS n FROM game_versions')!.n);
-    if (n + MAX_GAME_BYTES > MAX_ALL_GAMES_BYTES) throw new Fail('O espaço para jogos do Concord encheu. Avise o admin.');
+  /** Cabe mais `extra` na soma de todos os jogos, com capas, fotos e vídeos? */
+  private checkGameSpace(extra = MAX_GAME_BYTES): void {
+    const n = Number(this.one('SELECT COALESCE(SUM(size), 0) AS n FROM game_versions')!.n)
+      + Number(this.one("SELECT COALESCE(SUM(json_extract(m.value, '$.size')), 0) AS n FROM games, json_each(games.meta, '$.media') AS m")!.n);
+    if (n + extra > MAX_ALL_GAMES_BYTES) throw new Fail('O espaço para jogos do Concord encheu. Avise o admin.');
   }
 
   private async mediaBytes(g: Row): Promise<number> {
@@ -976,10 +1064,16 @@ export class Hub extends DurableObject<Env> {
 
     if (!id) {
       const name = str(url.searchParams.get('name'), 'Nome do jogo', 1, 40);
-      if (Number(this.one('SELECT COUNT(*) AS n FROM games')!.n) >= MAX_GAMES) throw new Fail(`Limite de ${MAX_GAMES} jogos no servidor. Apague algum antes.`);
+      // Um envio que parou no meio dá lugar a este: tentar de novo não gasta as vagas da pessoa.
+      for (const g of this.all('SELECT id FROM games WHERE owner_id = ? AND ready = 0', uid)) await this.deleteGame(String(g.id));
+      if (Number(this.one('SELECT COUNT(*) AS n FROM games WHERE ready = 1')!.n) >= MAX_GAMES) throw new Fail(`Limite de ${MAX_GAMES} jogos no servidor. Apague algum antes.`);
       if (Number(this.one('SELECT COUNT(*) AS n FROM games WHERE owner_id = ?', uid)!.n) >= MAX_GAMES_PER_USER) {
         throw new Fail(`Cada pessoa pode ter até ${MAX_GAMES_PER_USER} jogos. Apague algum antes.`);
       }
+      if (this.newAccount(uid) && Number(this.one('SELECT COUNT(*) AS n FROM games WHERE owner_id = ?', uid)!.n) >= 2) {
+        throw new Fail('Na primeira semana da conta dá para ter 2 jogos. Depois, até 8.');
+      }
+      if (this.tooMany(`gamenew:${uid}`, 20, 86_400_000) || this.tooMany(`gamenew:ip:${ipKey(req.headers.get('CF-Connecting-IP') ?? 'local')}`, 40, 86_400_000)) throw new Fail('Muitos envios hoje. Tente de novo amanhã.');
       this.checkGameSpace();
       const gid = crypto.randomUUID();
       const now = Date.now();
@@ -1027,6 +1121,7 @@ export class Hub extends DurableObject<Env> {
       if (!cur) throw new Fail('Esta versão já foi enviada. Comece uma versão nova.');
       // Capa, fotos e vídeo contam no mesmo espaço do jogo.
       if (Number(cur.size) + data.byteLength + media > MAX_GAME_BYTES) throw new Fail('Jogo grande demais (máximo 60 MB, contando capa, fotos e vídeo)');
+      this.checkGameSpace(data.byteLength);
       if (i === 0 && Number(cur.files) >= MAX_GAME_FILES) throw new Fail(`Arquivos demais (máximo ${MAX_GAME_FILES})`);
       // Conta antes de guardar (e devolve se falhar), para envios ao mesmo tempo não passarem do limite.
       const count = (sign: number) => this.sql.exec('UPDATE game_versions SET size = size + ?, files = files + ? WHERE game_id = ? AND v = ?',
@@ -1094,6 +1189,7 @@ export class Hub extends DurableObject<Env> {
     const path = `${name}-${rev}`;
     const data = await readBody(req, GAME_CHUNK_BYTES, 'Pedaço inválido');
     if (data.byteLength === 0) throw new Fail('Pedaço inválido');
+    this.checkGameSpace(data.byteLength);
     const sizeNow = await store.bytes(key, path);
     if (sizeNow + data.byteLength > max) throw new Fail(video ? 'O vídeo passa de 15 MB' : 'A imagem passa de 1,5 MB');
     const old = meta.media[name]?.size ?? 0;
@@ -1599,29 +1695,31 @@ export class Hub extends DurableObject<Env> {
   }
 
   private async register(body: Record<string, unknown>, ip = 'local') {
-    // Muitos cadastros do mesmo lugar em pouco tempo: segura (robôs e contas falsas).
     this.sql.exec('DELETE FROM attempts WHERE reset_at < ?', Date.now());
-    if (this.tooMany(`reg:${ip}`, 5, 3_600_000)) throw new Fail('Muitos cadastros daqui em pouco tempo. Tente de novo em 1 hora.');
+    if (this.hits(`regtry:${ip}`, 3_600_000) > 60) throw new Fail('Muitas tentativas. Espere 1 hora.');
     // Compara sem diferenciar maiúsculas e ignorando espaços/quebras de linha nas pontas.
     const required = this.inviteOn() ? this.env.REGISTRATION_CODE!.trim().toUpperCase() : '';
     // O nome do admin dá poder sobre tudo: só o dono do servidor cria essa conta, pondo a ADMIN_KEY no campo do código.
     const adminKey = this.env.ADMIN_KEY?.trim();
     const isOwner = Boolean(adminKey) && safeEqual(String(body.code ?? '').trim(), adminKey!);
+    if (body.code && !isOwner && this.hits(`regcode:${ip}`, 3_600_000) > 10) throw new Fail('Muitas tentativas. Espere 1 hora.');
     if (required && !isOwner && !safeEqual(String(body.code ?? '').trim().toUpperCase(), required)) {
       throw new Fail('Código de convite inválido');
     }
     const username = str(body.username, 'Usuário', 3, 20).toLowerCase();
     if (!USERNAME_RE.test(username)) throw new Fail('Usuário: use só letras, números, ponto e sublinhado');
     if (username === this.adminUser() && !isOwner) throw new Fail('Esse nome de usuário é reservado. Escolha outro.');
-    const password = typeof body.password === 'string' ? body.password : '';
-    if (password.length < 6 || password.length > 100) throw new Fail('A senha deve ter pelo menos 6 caracteres');
-    const displayName = body.displayName ? str(body.displayName, 'Nome', 1, 32) : username;
+    if (!isOwner && staffName(username, this.adminUser())) throw new Fail('Esse nome é reservado para a equipe do Concord. Escolha outro.');
+    const password = newPassword(body.password, username);
+    const displayName = body.displayName ? cleanName(body.displayName, 'Nome') : username;
+    if (!isOwner && staffName(displayName, this.adminUser())) throw new Fail('Esse nome é reservado para a equipe do Concord. Escolha outro.');
     // No começo, só maiores de 18 (decisão do dono). A pessoa confirma e aceita as regras para criar a conta.
     if (body.adulto !== true || body.termos !== TERMS_VERSION) {
       throw new Fail('Para criar a conta, confirme que tem 18 anos ou mais e aceite as regras de uso e a privacidade.');
     }
 
     if (this.one('SELECT id FROM users WHERE username = ?', username)) throw new Fail('Esse usuário já existe');
+    if (!isOwner) this.limitRegister(ip);
 
     if (mailOn(this.env) && !isOwner) return this.startRegister({ username, displayName, password }, body.email, ip);
 
@@ -1639,6 +1737,19 @@ export class Hub extends DurableObject<Env> {
   //
   // Com o e-mail ligado, a conta só passa a existir depois do código. As respostas nunca contam se um e-mail já tem
   // conta: quem descobre isso é só o dono da caixa de entrada, pelo próprio e-mail.
+
+  /** Contas novas por lugar e no servidor todo. Só conta quem preencheu tudo certo: errar a senha não gasta a vez. */
+  private limitRegister(ip: string): void {
+    // No IPv6 um mesmo cliente pode receber muitos blocos /64: o bloco maior (/48) tem um limite próprio.
+    const wide = ip.endsWith('::/64') ? ip.split(':').slice(0, 3).join(':') : '';
+    if (this.tooMany(`reg:${ip}`, 8, 3_600_000) || (wide && this.tooMany(`reg:48:${wide}`, 30, 3_600_000))) {
+      throw new Fail('Muitos cadastros daqui em pouco tempo. Tente de novo em 1 hora.');
+    }
+    if (this.tooMany('reg:h', 200, 3_600_000) || this.tooMany('reg:d', 1500, 86_400_000)) {
+      if (!this.tooMany('reg:aviso', 1, 3_600_000)) this.notifyAdmin('Cadastros demais em pouco tempo. Se for abuso, ligue o código de convite no painel.');
+      throw new Fail('Muita gente entrando agora. Tente de novo daqui a pouco.');
+    }
+  }
 
   /** O código de convite está sendo pedido? O cadastro é aberto; o admin pode voltar a pedir o código se houver abuso. */
   private inviteOn(): boolean {
@@ -1773,8 +1884,7 @@ export class Hub extends DurableObject<Env> {
 
   private async recoverByEmail(body: Record<string, unknown>, ip: string) {
     if (this.tooMany(`rec:ip:${ip}`, 15, 3_600_000)) throw new Fail('Muitas tentativas. Espere 1 hora e tente de novo.');
-    const password = typeof body.nova === 'string' ? body.nova : '';
-    if (password.length < 6 || password.length > 100) throw new Fail('A senha nova deve ter pelo menos 6 caracteres');
+    const password = newPassword(body.nova);
     const email = cleanEmail(body.email);
     const u = email ? this.userByEmail(email) : null;
     const sentTo = u ? await this.takeUserCode(String(u.id), 'senha', body.codigo) : null;
@@ -1784,7 +1894,7 @@ export class Hub extends DurableObject<Env> {
     const blocked = this.accountBlock(id);
     if (blocked) throw new Fail(blocked);
     await this.resetPassword(id, password);
-    this.sql.exec('DELETE FROM attempts WHERE k = ?', `login:u:${u.username}`);
+    this.freeLogin(String(u.username));
     return { token: await this.newSession(id), user: this.user(id)! };
   }
 
@@ -1804,12 +1914,11 @@ export class Hub extends DurableObject<Env> {
   private async recover(body: Record<string, unknown>, ip: string) {
     const username = String(body.username ?? '').trim().toLowerCase();
     const code = String(body.codigo ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const keys = [`rec:u:${username}`, `rec:ip:${ip}`];
-    if (this.tooMany(keys[0], 5, 3_600_000, false) || this.tooMany(keys[1], 15, 3_600_000, false)) {
+    const keys = [`rec:u:${username}:${ip}`, `rec:ip:${ip}`, `rec:n:${username}`];
+    if (this.tooMany(keys[0], 5, 3_600_000, false) || this.tooMany(keys[1], 15, 3_600_000, false) || this.tooMany(keys[2], 100, 3_600_000, false)) {
       throw new Fail('Muitas tentativas. Espere 1 hora e tente de novo.');
     }
-    const password = typeof body.nova === 'string' ? body.nova : '';
-    if (password.length < 6 || password.length > 100) throw new Fail('A senha nova deve ter pelo menos 6 caracteres');
+    const password = newPassword(body.nova);
     const row = this.one('SELECT id, recovery_hash FROM users WHERE username = ?', username);
     const hash = await sha256Hex(`recup:${code}`);
     const reset = row ? this.one('SELECT code_hash, expires FROM reset_codes WHERE user_id = ?', row.id) : null;
@@ -1818,6 +1927,7 @@ export class Hub extends DurableObject<Env> {
     if (!row || (!byRecovery && !byReset)) {
       this.tooMany(keys[0], 5, 3_600_000);
       this.tooMany(keys[1], 15, 3_600_000);
+      if (row) this.tooMany(keys[2], 100, 3_600_000);
       throw new Fail('Usuário ou código errado.');
     }
     const id = String(row.id);
@@ -1828,7 +1938,7 @@ export class Hub extends DurableObject<Env> {
     // Quem soube a senha pode ter posto o próprio e-mail na conta, e voltaria por ele. A pessoa cadastra o dela de novo.
     const emailApagado = Boolean(this.one('SELECT email FROM users WHERE id = ?', id)?.email);
     this.sql.exec('UPDATE users SET email = NULL, email_key = NULL WHERE id = ?', id);
-    this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', keys[0], `login:u:${username}`);
+    this.freeLogin(username);
     return { token: await this.newSession(id), user: this.user(id)!, recoveryUsed: byRecovery, emailApagado };
   }
 
@@ -1909,7 +2019,7 @@ export class Hub extends DurableObject<Env> {
     const mailbox = this.one('SELECT email_key FROM users WHERE id = ?', uid)?.email_key;
     if (mailbox) for (const t of ['conta', 'senha']) this.sql.exec('DELETE FROM attempts WHERE k = ? OR k = ?', `mail:h:${t}:${mailbox}`, `mail:d:${t}:${mailbox}`);
     const username = this.one('SELECT username FROM users WHERE id = ?', uid)?.username;
-    this.sql.exec('DELETE FROM attempts WHERE k LIKE ? OR k LIKE ?', `login:u:${username}`, `rec:u:${username}`);
+    this.freeLogin(String(username));
     this.sql.exec('DELETE FROM sessions WHERE user_id = ?', uid);
     this.sql.exec('DELETE FROM users WHERE id = ?', uid);
     for (const sk of this.sockets(current)) if (sk.att.uid === uid) this.closeSocket(sk.ws, 'Sua conta foi apagada.');
@@ -1944,12 +2054,19 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('DELETE FROM attempts WHERE k = ?', `pw:${uid}`);
   }
 
+  /** Apaga as contagens de erro de uma conta, de todos os lugares (";" é o caractere depois de ":"). */
+  private freeLogin(username: string): void {
+    for (const p of ['login:u', 'rec:u']) this.sql.exec('DELETE FROM attempts WHERE k >= ? AND k < ?', `${p}:${username}:`, `${p}:${username};`);
+    this.sql.exec('DELETE FROM attempts WHERE k IN (?, ?)', `login:n:${username}`, `rec:n:${username}`);
+  }
+
   private async login(body: Record<string, unknown>, ip = 'local') {
     const username = String(body.username ?? '').trim().toLowerCase();
     const password = String(body.password ?? '');
     // Limite de tentativas erradas: por conta (8 em 15 min) e por lugar (20 em 15 min).
-    const keys = [`login:u:${username}`, `login:ip:${ip}`];
-    if (this.tooMany(keys[0], 8, 900_000, false) || this.tooMany(keys[1], 20, 900_000, false)) {
+    // O da conta é por lugar: um estranho errando de propósito não tranca o dono do lado de fora. O total por conta é folgado.
+    const keys = [`login:u:${username}:${ip}`, `login:ip:${ip}`, `login:n:${username}`];
+    if (this.tooMany(keys[0], 8, 900_000, false) || this.tooMany(keys[1], 20, 900_000, false) || this.tooMany(keys[2], 200, 3_600_000, false)) {
       throw new Fail('Muitas tentativas erradas. Espere 15 minutos e tente de novo.');
     }
     const row = this.one('SELECT * FROM users WHERE username = ?', username);
@@ -1958,6 +2075,7 @@ export class Hub extends DurableObject<Env> {
     if (!row || !safeEqual(hash, String(row.pass_hash))) {
       this.tooMany(keys[0], 8, 900_000);
       this.tooMany(keys[1], 20, 900_000);
+      if (row) this.tooMany(keys[2], 200, 3_600_000);
       throw new Fail('Usuário ou senha incorretos');
     }
     const id = String(row.id);
@@ -1980,7 +2098,15 @@ export class Hub extends DurableObject<Env> {
   // ---------------------------------------------------------------- WebSocket
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+    // O que ainda estava na fila de uma conexão que acabou de ser derrubada.
+    if (ws.readyState !== WebSocket.OPEN) return;
     this.countUse('ws');
+    const now = Date.now();
+    const rate = this.wsRate.get(ws) ?? { t: now, n: 0, fora: 0 };
+    if (now - rate.t >= 1000) Object.assign(rate, { t: now, n: 0 });
+    this.wsRate.set(ws, rate);
+    // Nem um jogo em rede com controle remoto chega perto disto: é enxurrada.
+    if (++rate.n > 200) return this.closeSocket(ws, 'Mensagens demais');
     if (typeof raw !== 'string' || raw.length > 700_000) return;
     let msg: { id?: number; op?: string; d?: Record<string, unknown> };
     try {
@@ -1993,10 +2119,15 @@ export class Hub extends DurableObject<Env> {
     try {
       let result: unknown;
       if (op === 'auth') {
+        if (++rate.fora > 20) return this.closeSocket(ws, 'Tentativas demais');
         result = await this.opAuth(ws, d);
       } else {
         const att = ws.deserializeAttachment() as Att | null;
-        if (!att) throw new Fail('Não autenticado');
+        if (!att) {
+          if (++rate.fora > 20) return this.closeSocket(ws, 'Tentativas demais');
+          throw new Fail('Não autenticado');
+        }
+        this.limitOps(ws, att.uid, String(op));
         result = await this.handle(String(op), ws, att, d);
       }
       if (id !== undefined) ws.send(JSON.stringify({ id, ok: true, d: result ?? null }));
@@ -2004,6 +2135,16 @@ export class Hub extends DurableObject<Env> {
       if (!(e instanceof Fail)) console.error(op, e);
       ws.send(JSON.stringify({ id, ok: false, error: e instanceof Fail ? e.message : 'Erro interno' }));
     }
+  }
+
+  /** Segura quem dispara operações sem parar. O uso normal fica muito abaixo; quem insiste perde a conexão. */
+  private limitOps(ws: WebSocket, uid: string, op: string): void {
+    if (REALTIME_OPS.has(op)) return;
+    const n = this.hits(`op:${uid}`, 60_000);
+    if (n > 1200) this.closeSocket(ws, 'Operações demais');
+    if (n > 300 || this.hits(`oph:${uid}`, 3_600_000) > 4000) throw new Fail('Devagar: muitas ações seguidas. Espere um minuto.');
+    if (WRITE_OPS.test(op) && !this.isAdmin(uid) && (this.hits(`w:${uid}`, 600_000) > 80 || this.hits(`wd:${uid}`, 86_400_000) > 600)) throw new Fail('Muitas mudanças em pouco tempo. Espere um pouco.');
+    if (op === 'account.export' && this.hits(`exp:${uid}`, 3_600_000) > 5) throw new Fail('Você já baixou seus dados agora há pouco. Espere 1 hora.');
   }
 
   async webSocketClose(ws: WebSocket, code: number): Promise<void> {
@@ -2058,8 +2199,7 @@ export class Hub extends DurableObject<Env> {
       }
       case 'account.password': {
         await this.checkPassword(uid, d.atual);
-        const password = typeof d.nova === 'string' ? d.nova : '';
-        if (password.length < 6 || password.length > 100) throw new Fail('A senha nova deve ter pelo menos 6 caracteres');
+        const password = newPassword(d.nova);
         const salt = randomHex(16);
         this.sql.exec('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?', await hashPassword(password, salt), salt, uid);
         // Quem já soube a senha pode ter guardado um código: ele para de valer, e a pessoa gera outro.
@@ -2215,7 +2355,8 @@ export class Hub extends DurableObject<Env> {
       }
 
       case 'profile.update': {
-        const name = str(d.displayName, 'Nome', 1, 32);
+        const name = cleanName(d.displayName, 'Nome');
+        if (!this.isAdmin(uid) && staffName(name, this.adminUser())) throw new Fail('Esse nome é reservado para a equipe do Concord. Escolha outro.');
         this.sql.exec('UPDATE users SET display_name = ? WHERE id = ?', name, uid);
         const me = this.user(uid)!;
         this.sendTo([...this.audienceOf(uid), uid], 'user.update', me);
@@ -2237,6 +2378,8 @@ export class Hub extends DurableObject<Env> {
           if (existing.requester === uid) throw new Fail('Pedido já enviado');
           this.sql.exec("UPDATE friendships SET status = 'accepted' WHERE a = ? AND b = ?", a, b);
         } else {
+          if (Number(this.one("SELECT COUNT(*) AS n FROM friendships WHERE requester = ? AND status = 'pending'", uid)!.n) >= 50) throw new Fail('Você tem muitos pedidos sem resposta. Cancele algum antes.');
+          if (this.tooMany(`friend:${uid}`, 40, 86_400_000)) throw new Fail('Muitos pedidos de amizade hoje. Tente de novo amanhã.');
           this.sql.exec('INSERT INTO friendships (a, b, requester, status, created_at) VALUES (?,?,?,?,?)',
             a, b, uid, 'pending', Date.now());
         }
@@ -2257,7 +2400,8 @@ export class Hub extends DurableObject<Env> {
       case 'friend.remove': {
         const oid = String(d.userId ?? '');
         const [a, b] = uid < oid ? [uid, oid] : [oid, uid];
-        this.sql.exec('DELETE FROM friendships WHERE a = ? AND b = ?', a, b);
+        // Sem amizade nem pedido, não há o que avisar: senão daria para cutucar quem bloqueou.
+        if (!this.all('DELETE FROM friendships WHERE a = ? AND b = ? RETURNING a', a, b).length) return null;
         this.sendTo([uid], 'friend.removed', { userId: oid });
         this.sendTo([oid], 'friend.removed', { userId: uid });
         this.pushGames([uid, oid]);
@@ -2449,8 +2593,10 @@ export class Hub extends DurableObject<Env> {
         }
         return null;
       }
+      // O dono cuida do próprio grupo; o admin geral, de qualquer um.
+      case 'group.kick':
       case 'admin.group.kick': {
-        this.requireAdmin(uid);
+        if (op === 'admin.group.kick' || this.one('SELECT owner_id FROM groups WHERE id = ?', String(d.groupId ?? ''))?.owner_id !== uid) this.requireAdmin(uid);
         const gid = String(d.groupId ?? '');
         const target = String(d.userId ?? '');
         const g = this.one('SELECT owner_id FROM groups WHERE id = ?', gid);
@@ -2856,6 +3002,7 @@ export class Hub extends DurableObject<Env> {
       case 'map.save': {
         // Guarda o mapa (rascunho). Mapa incompleto também pode ser guardado; só não pode ser testado nem enviado.
         if (this.one('SELECT no_upload FROM users WHERE id = ?', uid)?.no_upload) throw new Fail('O admin tirou de você a permissão de enviar.');
+        if (this.sql.databaseSize > MAX_HUB_BYTES) throw new Fail('O espaço do Concord para envios encheu. Avise o admin.');
         if (this.tooMany(`mapsave:${uid}`, 120, 3_600_000)) throw new Fail('Muitas gravações em pouco tempo. Espere um pouco.');
         const gameId = String(d.gameId ?? '');
         const ficha = MAP_FICHAS[gameId];
@@ -2893,6 +3040,9 @@ export class Hub extends DurableObject<Env> {
           if (Number(this.one('SELECT COUNT(*) AS n FROM maps')!.n) >= MAX_MAPS) throw new Fail('O servidor chegou ao limite de mapas.');
           if (Number(this.one('SELECT COUNT(*) AS n FROM maps WHERE owner_id = ?', uid)!.n) >= MAX_MAPS_PER_USER) {
             throw new Fail(`Cada pessoa pode ter até ${MAX_MAPS_PER_USER} mapas. Apague um rascunho antes.`);
+          }
+          if (this.newAccount(uid) && Number(this.one('SELECT COUNT(*) AS n FROM maps WHERE owner_id = ?', uid)!.n) >= 3) {
+            throw new Fail('Na primeira semana da conta dá para ter 3 mapas. Depois, até 10.');
           }
           id = crypto.randomUUID();
           this.sql.exec('INSERT INTO maps (id, game_id, owner_id, name, cidade, estado, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)', id, gameId, uid, name, cidade, estado, now, now);
@@ -3022,7 +3172,9 @@ export class Hub extends DurableObject<Env> {
         if (!REPORT_REASONS[reason]) throw new Fail('Escolha um motivo');
         const details = d.details ? str(d.details, 'Detalhes', 0, 1000) : '';
         const target = String(d.targetId ?? '');
-        const grave = reason === 'crianca';
+        // Grave tira do ar na hora, mas uma conta recém-criada sozinha não: aí o admin é avisado, ou a segunda pessoa confirma.
+        const grave = reason === 'crianca' && !this.tooMany(`grave:${uid}`, 3, 86_400_000)
+          && (!this.newAccount(uid) || Boolean(this.one("SELECT 1 AS x FROM reports WHERE target = ? AND reason = 'crianca' AND reporter != ? LIMIT 1", target, uid)));
         let snapshot: Record<string, unknown> = {};
         if (kind === 'game') {
           const g = this.one('SELECT * FROM games WHERE id = ?', target);
@@ -3067,7 +3219,7 @@ export class Hub extends DurableObject<Env> {
           }
         }
         const n = this.createReport(uid, kind, target, reason, details, snapshot);
-        this.notifyAdmin(grave ? 'Denúncia grave' : 'Denúncia nova');
+        this.notifyAdmin(reason === 'crianca' ? 'Denúncia grave' : 'Denúncia nova');
         return { number: n, grave };
       }
       case 'report.mine': {
@@ -3293,7 +3445,10 @@ export class Hub extends DurableObject<Env> {
       const tracks = Array.isArray(body.tracks) ? (body.tracks as Record<string, unknown>[]) : [];
       // Esta sessão só publica; nunca puxa faixas de ninguém.
       if (tracks.some((t) => t.location !== 'local')) throw new Fail('Faixa inválida');
-      return call('POST', `/sessions/${att.ss}/tracks/new`, body);
+      const data = await call('POST', `/sessions/${att.ss}/tracks/new`, body);
+      const cur = ws.deserializeAttachment() as Att | null;
+      if (cur?.ss === att.ss) this.setAtt(ws, { ...cur, tl: [...new Set([...(cur.tl ?? []), 'ss'])] });
+      return data;
     }
     if (action === 'screen-end') {
       const cur = ws.deserializeAttachment() as Att | null;
@@ -3309,15 +3464,19 @@ export class Hub extends DurableObject<Env> {
     if (action === 'tracks') {
       // Só permite puxar faixas de quem está na mesma sala.
       const allowed = new Set<string>();
-      for (const s of this.sockets()) {
+      for (const s of this.sockets(ws)) {
         if (s.att.vc !== att.vc) continue;
         if (s.att.sid) allowed.add(s.att.sid);
         if (s.att.ss) allowed.add(s.att.ss);
       }
       const tracks = Array.isArray(body.tracks) ? (body.tracks as Record<string, unknown>[]) : [];
+      // No pedido de ligação, cada parte "m=" diz se é som ou imagem. Uma imagem chamada de "mic" não passaria no limite de tela.
+      const sdp = String((body.sessionDescription as { sdp?: unknown } | undefined)?.sdp ?? '').split(/\r?\n(?=m=)/);
+      const isVideo = (mid: unknown) => sdp.some((p) => p.startsWith('m=video') && p.split(/\r?\n/).includes(`a=mid:${String(mid)}`));
       for (const t of tracks) {
         // Só os dois valores que a API conhece: outro valor passaria por aqui sem a conferência da sala.
         if (t?.location !== 'local' && t?.location !== 'remote') throw new Fail('Faixa inválida');
+        if (t.location === 'local' && String(t.trackName) === 'mic' && isVideo(t.mid)) throw new Fail('Faixa inválida');
         if (t.location === 'local' && String(t.trackName) !== 'mic') noScreen();
         if (t.location === 'remote' && !allowed.has(String(t.sessionId))) throw new Fail('Faixa fora da sua sala');
       }
@@ -3328,10 +3487,21 @@ export class Hub extends DurableObject<Env> {
         await this.closeSession(sid);
         throw new Fail('Você saiu da sala');
       }
+      const telas = tracks.filter((t) => t.location === 'local' && String(t.trackName) !== 'mic').map((t) => String(t.mid));
+      if (telas.length) {
+        const cur = ws.deserializeAttachment() as Att;
+        this.setAtt(ws, { ...cur, tl: [...new Set([...(cur.tl ?? []), ...telas])].slice(0, 20) });
+      }
       return data;
     }
     if (action === 'renegotiate') return call('PUT', `/sessions/${att.sid}/renegotiate`, body);
-    if (action === 'close') return call('PUT', `/sessions/${att.sid}/tracks/close`, body);
+    if (action === 'close') {
+      const data = await call('PUT', `/sessions/${att.sid}/tracks/close`, body);
+      const mids = new Set((Array.isArray(body.tracks) ? (body.tracks as Record<string, unknown>[]) : []).map((t) => String(t?.mid)));
+      const cur = ws.deserializeAttachment() as Att | null;
+      if (cur?.tl?.length && cur.sid === att.sid) this.setAtt(ws, { ...cur, tl: cur.tl.filter((t) => !mids.has(t)) });
+      return data;
+    }
     throw new Fail('Ação de voz desconhecida');
   }
 
@@ -3422,6 +3592,11 @@ export class Hub extends DurableObject<Env> {
 
   private setAtt(ws: WebSocket, att: Att): void {
     const old = ws.deserializeAttachment() as Att | null;
+    // Sessão trocada ou fechada: as telas dela acabaram junto.
+    if (att.tl?.length) {
+      const novo = att.sid !== old?.sid;
+      att = { ...att, tl: att.tl.filter((t) => (t === 'ss' ? Boolean(att.ss) && att.ss === old?.ss : !novo)) };
+    }
     ws.serializeAttachment(att);
     this.endMedia(old, att);
   }

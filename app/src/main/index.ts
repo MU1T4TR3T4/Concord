@@ -283,7 +283,7 @@ function createWindow(): void {
   // menu ficam desligados. Sem isto, andar agachado (Ctrl+W) fecharia o Concord no meio da partida.
   const wc = win.webContents;
   wc.on('before-input-event', () => {
-    wc.setIgnoreMenuShortcuts(/\/games\//.test(wc.focusedFrame?.url ?? ''));
+    wc.setIgnoreMenuShortcuts(/\/(?:games|api\/game)\//.test(wc.focusedFrame?.url ?? ''));
   });
 
   // Links externos abrem no navegador do sistema, nunca dentro do app.
