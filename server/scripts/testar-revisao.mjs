@@ -38,8 +38,15 @@ r = await dec(aviso, 'liberar'); t('aviso sem conferir não libera', r.s === 400
 r = await dec(aviso, 'liberar', { conferido: true }); t('aviso conferido libera', r.s === 200, r.d.error);
 r = await dec(aviso, 'liberar', { conferido: true }); t('não libera duas vezes', r.s === 400);
 r = await dec(limpo, 'apagar'); t('só libera ou segura', r.s === 400);
+r = await bia.op('admin.game.analyze', { gameId: mau }); t('só admin pede análise', !r.ok);
 r = await dec(mau, 'segurar'); t('segura', r.s === 200); f = (await rev()).d; t('segurado fica marcado', de(mau)?.held === 'teste');
 t('admin vê o motivo', (await adm.op('admin.queue')).d.find((g) => g.id === mau)?.review === 'teste');
+r = await adm.op('admin.game.analyze', { gameId: mau }); t('botão pede análise e vê o analisador ligado', r.ok && r.d.reviewerOn, r.error);
+const naFila = async (id) => (await adm.op('admin.queue')).d.find((g) => g.id === id);
+f = (await rev()).d; t('pedida: volta para a revisão', de(mau)?.held === null && (await naFila(mau)).analysis === 'pedida' && script('fila').includes(mau));
+await dec(mau, 'comecar'); t('rodando: aparece e não entra duas vezes', (await naFila(mau)).analysis === 'rodando' && !script('fila').includes(mau));
+await dec(mau, 'segurar'); f = (await rev()).d; t('terminou: mostra o motivo de novo', de(mau)?.held === 'teste' && (await naFila(mau)).analysis === null);
+r = await adm.op('admin.game.analyze', { gameId: aviso }); t('jogo já liberado não entra', !r.ok);
 t('admin foi avisado', adm.ev.some((m) => m.ev === 'admin.alert' && m.d.text.includes('Mau')));
 await ana.op('game.meta', { gameId: mau, short: 'Mudei' }); f = (await rev()).d; t('mexeu: volta para a revisão', de(mau)?.held === null);
 const velho = de(limpo); await ana.op('game.meta', { gameId: limpo, short: 'Outro texto' });

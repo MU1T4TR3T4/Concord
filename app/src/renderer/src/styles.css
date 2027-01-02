@@ -573,6 +573,10 @@ a.link { text-decoration: none; }
 .admin-card h3 { font-size: 15px; margin: 0; }
 .admin-card-head { display: flex; gap: 12px; align-items: flex-start; }
 .admin-thumb { width: 96px; aspect-ratio: 16 / 9; border-radius: 8px; object-fit: cover; background: var(--bg-3); display: grid; place-items: center; color: var(--muted); flex-shrink: 0; }
+.admin-analysis { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg-3); }
+.spin { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: #7c3aff; animation: girar 0.9s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
 .admin-reasons { margin: 0; padding-left: 18px; font-size: 13px; }
 .admin-files { width: 100%; font-size: 12px; border-collapse: collapse; }
 .admin-files td, .admin-files th { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; }

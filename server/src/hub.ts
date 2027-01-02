@@ -150,6 +150,9 @@ const MAX_GAME_IMAGE_BYTES = 1_500_000;
 const MAX_GAME_VIDEO_BYTES = 15 * 1024 * 1024;
 const PHOTO_SLOTS = ['photo1', 'photo2', 'photo3', 'photo4', 'photo5'];
 const GAME_VISIBILITY = ['private', 'friends', 'public'];
+/** Revisão automática de uma versão: o que ela concluiu, e se o dono pediu outra ou ela está rodando (datas). */
+interface Review { note?: string; updatedAt?: number; at?: number; asked?: number; started?: number }
+
 interface GameMeta {
   short?: string;
   long?: string;
@@ -538,6 +541,7 @@ export class Hub extends DurableObject<Env> {
       const key = this.env.ADMIN_KEY?.trim();
       const given = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
       if (!key || !given || !safeEqual(given, key)) return json({ error: 'Não autorizado' }, 401);
+      this.reviewerSeen();
       if (req.method === 'GET') return json(this.reviewQueue());
       try {
         return json(await this.reviewDecide(await readJson(req)));
@@ -1695,12 +1699,32 @@ export class Hub extends DurableObject<Env> {
         short: o.short, long: o.long, controls: o.controls, credits: o.credits, cover: o.cover, photos: o.photos, video: o.video,
         report: this.versionReport(String(g.id), Number(g.ver)),
         // Já analisada e deixada para o dono: só volta para a revisão se o criador mexer em alguma coisa.
-        held: review?.updatedAt === Number(g.updated_at) ? review.note : null,
+        held: review?.note && !review.asked && review.updatedAt === Number(g.updated_at) ? review.note : null,
+        running: this.reviewState(review) === 'rodando',
       };
     });
   }
 
-  private versionReview(id: string, v: number): { note: string; updatedAt: number; at: number } | null {
+  /** O analisador consulta a fila a cada minuto. Grava no máximo uma vez por minuto, para sobreviver a o Hub dormir. */
+  private reviewerSeen() {
+    const last = Number(this.one("SELECT v FROM hub_kv WHERE k = 'revisor'")?.v ?? 0);
+    if (Date.now() - last > 50_000) this.sql.exec("INSERT OR REPLACE INTO hub_kv (k, v) VALUES ('revisor', ?)", String(Date.now()));
+  }
+  private reviewerOn(): boolean {
+    return Date.now() - Number(this.one("SELECT v FROM hub_kv WHERE k = 'revisor'")?.v ?? 0) < 3 * 60_000;
+  }
+
+  /** O dono pediu a análise (e ela ainda não começou), ela está rodando, ou nada. Parada há 15 minutos = caiu no meio. */
+  private reviewState(r: Review | null): 'pedida' | 'rodando' | null {
+    if (r?.started && Date.now() - r.started < 15 * 60_000) return 'rodando';
+    return r?.asked ? 'pedida' : null;
+  }
+
+  private saveReview(id: string, v: number, r: Review) {
+    this.sql.exec('UPDATE game_versions SET review = ? WHERE game_id = ? AND v = ?', JSON.stringify(r), id, v);
+  }
+
+  private versionReview(id: string, v: number): Review | null {
     const r = this.one('SELECT review FROM game_versions WHERE game_id = ? AND v = ?', id, v);
     return r?.review ? JSON.parse(String(r.review)) : null;
   }
@@ -1721,11 +1745,15 @@ export class Hub extends DurableObject<Env> {
     if (!g || g.visibility !== 'public' || g.hidden || Number(g.pubver) === Number(g.ver) || Number(g.reject_ver) === Number(g.ver)) throw new Fail('Este jogo não está na fila');
     // Vale só para o que foi analisado: versão, capa, fotos ou texto novo pedem outra análise.
     if (Number(d.v) !== Number(g.ver) || Number(d.updatedAt) !== Number(g.updated_at)) throw new Fail('O jogo mudou durante a análise. Analise de novo.');
-    const note = str(d.note, 'Resumo da análise', 3, 500);
     const id = String(g.id);
+    if (d.action === 'comecar') {
+      this.saveReview(id, Number(g.ver), { ...this.versionReview(id, Number(g.ver)), started: Date.now() });
+      return { ok: true };
+    }
+    const note = str(d.note, 'Resumo da análise', 3, 500);
     const admin = this.one('SELECT id FROM users WHERE username = ?', this.adminUser());
     if (d.action === 'segurar') {
-      this.sql.exec('UPDATE game_versions SET review = ? WHERE game_id = ? AND v = ?', JSON.stringify({ note, updatedAt: Number(g.updated_at), at: Date.now() }), id, g.ver);
+      this.saveReview(id, Number(g.ver), { note, updatedAt: Number(g.updated_at), at: Date.now() });
       if (admin) this.logAdmin(String(admin.id), 'revisão automática deixou para você', id, `${g.name} versão ${g.ver}: ${note}`);
       this.notifyAdmin(`O jogo "${g.name}" precisa da sua decisão`);
       return { ok: true };
@@ -3666,7 +3694,25 @@ export class Hub extends DurableObject<Env> {
           `SELECT g.*, u.display_name, u.username FROM games g LEFT JOIN users u ON u.id = g.owner_id
            WHERE g.ready = 1 AND g.visibility = 'public' AND g.pubver != g.ver AND g.reject_ver != g.ver AND g.hidden = 0
            ORDER BY g.updated_at`,
-        ).map((g) => ({ ...this.gameObj(uid, g, true), username: g.username, report: this.versionReport(String(g.id), Number(g.ver)), review: this.versionReview(String(g.id), Number(g.ver))?.note ?? null }));
+        ).map((g) => {
+          const review = this.versionReview(String(g.id), Number(g.ver));
+          return {
+            ...this.gameObj(uid, g, true), username: g.username, report: this.versionReport(String(g.id), Number(g.ver)),
+            review: review?.note ?? null, analysis: this.reviewState(review), reviewerOn: this.reviewerOn(),
+          };
+        });
+      }
+      case 'admin.game.analyze': {
+        // Botão "Analisar e liberar": chama a revisão automática, mesmo que ela já tenha deixado o jogo para o dono.
+        this.requireAdmin(uid);
+        const g = this.one("SELECT id, name, ver, pubver, reject_ver, hidden FROM games WHERE id = ? AND ready = 1 AND visibility = 'public'", String(d.gameId ?? ''));
+        if (!g || g.hidden || Number(g.pubver) === Number(g.ver) || Number(g.reject_ver) === Number(g.ver)) throw new Fail('Este jogo não está na fila');
+        const review = this.versionReview(String(g.id), Number(g.ver));
+        if (this.reviewState(review) !== 'rodando') {
+          this.saveReview(String(g.id), Number(g.ver), { ...review, started: 0, asked: Date.now() });
+          this.logAdmin(uid, 'pediu a análise do jogo', String(g.id), `${g.name} versão ${g.ver}`);
+        }
+        return { reviewerOn: this.reviewerOn() };
       }
       case 'admin.games': {
         this.requireAdmin(uid);

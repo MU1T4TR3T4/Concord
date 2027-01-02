@@ -26,7 +26,7 @@ async function api(body) {
   if (!r.ok) throw new Error(d.error ?? `Servidor respondeu ${r.status}`);
   return d;
 }
-const fila = async () => (await api()).filter((g) => !g.held);
+const fila = async () => (await api()).filter((g) => !g.held && !g.running);
 const pasta = (id) => {
   if (!/^[0-9a-f-]{36}$/.test(id ?? '')) throw new Error('Diga o id do jogo');
   return join(BASE, id);
@@ -36,6 +36,7 @@ const linha = (g) => console.log(`${g.id}  versão ${g.v}  ${JSON.stringify(g.na
 async function baixar(id) {
   const g = (await api()).find((x) => x.id === id);
   if (!g) throw new Error('Este jogo não está na fila');
+  await api({ gameId: id, v: g.v, updatedAt: g.updatedAt, action: 'comecar' }).catch(() => {}); // o admin vê "Analisando agora"; se falhar, a análise segue
   const dir = pasta(id);
   rmSync(dir, { recursive: true, force: true });
   const arquivos = resolve(dir, 'arquivos');
