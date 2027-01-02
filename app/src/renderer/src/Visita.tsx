@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { SERVER_URL, patch, vitrine, visitorPlayed, useStore, type Game, type Vitrine } from './store';
+import { SERVER_URL, patch, vitrine, visitorPlayed, useStore, type Game, type Vitrine, setWantsPublish } from './store';
 import { GameFeed } from './Feed';
 import { LegalModal } from './Legal';
 import { Icon } from './ui';
@@ -70,8 +70,8 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
               <h1>Jogue o que a galera está criando.</h1>
               <p>Abra um jogo e jogue na hora, sem instalar nada. Com uma conta você chama os amigos, conversa por voz e publica o seu.</p>
               <div className="game-actions">
-                <button className="btn primary" onClick={() => onAuth('register')}>Criar conta grátis</button>
-                <button className="btn ghost" onClick={() => onAuth('register')}><Icon name="upload" size={15} /> Publicar meu jogo</button>
+                <button className="btn primary" onClick={() => { setWantsPublish(false); onAuth('register'); }}>Criar conta grátis</button>
+                <button className="btn ghost" onClick={() => { setWantsPublish(true); onAuth('register'); }}><Icon name="upload" size={15} /> Publicar meu jogo</button>
               </div>
             </section>
             <GameFeed games={data.games} stats={data.stats} onOpen={setOpen}

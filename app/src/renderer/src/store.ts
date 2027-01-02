@@ -321,6 +321,15 @@ function gameFromUrl(): string | null {
   return parseGameLink(`jogo=${sessionStorage.getItem(GAME_LINK_KEY) ?? ''}`);
 }
 
+/** Quem clicou em "Publicar meu jogo" sem conta cai direto no envio depois de entrar. */
+let wantsPublish = false;
+export const setWantsPublish = (v: boolean) => { wantsPublish = v; };
+export function takeWantsPublish(): boolean {
+  const v = wantsPublish;
+  wantsPublish = false;
+  return v;
+}
+
 /** Abre a página de um jogo (vinda de um link). Se a conta ainda não carregou, espera. */
 export function openGameLink(gameId: string): void {
   sessionStorage.removeItem(GAME_LINK_KEY);
@@ -586,7 +595,8 @@ function applySnapshot(snap: any): void {
   if (wasIn) void joinVoice(wasIn.channelId, wasIn).catch(() => undefined);
   else if (state.play && !state.play.solo) set({ play: null });
   // Link de jogo aberto antes de entrar na conta: abre a página dele agora.
-  if (state.pendingGame) openGameLink(state.pendingGame);
+  if (wantsPublish) set({ pendingGame: null, view: { kind: 'games' }, mobileMain: true });
+  else if (state.pendingGame) openGameLink(state.pendingGame);
 }
 
 function onEvent(ev: string, d: any): void {

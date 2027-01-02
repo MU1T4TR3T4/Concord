@@ -3,8 +3,7 @@ import {
   MAX_GAME_VIDEO_BYTES, MAX_GAME_VIDEO_SECONDS, SERVER_URL,
   appealGame, approveGame, deleteGame, getMap, listMaps, patch, request, gameHooks, gameLink, gameUrl, hideGame, playGame, quitGame, rejectGame, removeBoneco,
   removeGameMedia, sendNow, setGameMeta, setGameVisibility, setView, unhideGame, unpublishGame, uploadBoneco, uploadGameMedia,
-  type Boneco, type Game, type GameStats, type GameVisibility, type State, type User,
-} from './store';
+  type Boneco, type Game, type GameStats, type GameVisibility, type State, type User, takeWantsPublish } from './store';
 import { Back, Icon } from './ui';
 import { GameFeed } from './Feed';
 import { GameUpload } from './Envio';
@@ -374,7 +373,7 @@ function visibilityTag(g: Game, mine: boolean): string | null {
 
 export function GamesView({ s }: { s: State }) {
   const [error, setError] = useState('');
-  const [upload, setUpload] = useState(false);
+  const [upload, setUpload] = useState(takeWantsPublish);
   const [character, setCharacter] = useState(false);
   const [stats, setStats] = useState<GameStats>({});
   const room = s.myVoice ? s.groups.flatMap((g) => g.channels).find((c) => c.id === s.myVoice!.channelId) : undefined;
