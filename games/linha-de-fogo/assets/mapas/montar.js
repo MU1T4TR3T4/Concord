@@ -1,3 +1,4 @@
+import{arvores}from'./arvores.js';
 // Monta um mapa de cidade a partir do arquivo de dados (formato 1, ja conferido por conferir.js com ficha.json). Nenhum mapa traz programa: so a lista de pecas.
 // Medidas em metros, x e z no chao, y para cima; giro em graus. Colisao so em caixas alinhadas, por isso o giro das pecas anda de 90 em 90.
 import{metropole,refletir}from'./metropole.js';import{objetos}from'./objetos.js';export{refletir};
@@ -123,7 +124,7 @@ export async function montarMapa(M,{folga=()=>{},T,scene:cena,box:caixa,mesh:mal
   torre(33+X,20.6+Z,'#f1c21b','#1f8fc4',1);torre(47.5+X,26.6+Z,'#e2572b','#f1c21b',-1);
   for(const[x,z]of[[41+X,26.8+Z],[41+X,19.2+Z]]){for(const a of[-2.4,2.4])for(const b of[-.8,.8])barra([x+a,.15,z+b],[x+a,2.5,z],.1,'#3a4a3a');barra([x-2.5,2.5,z],[x+2.5,2.5,z],.12,'#3a4a3a');for(const u of[-1.2,1.2]){for(const o of[-.22,.22])barra([x+u+o,2.5,z],[x+u+o,.72,z+.1],.02,FER);mesh(x+u-.26,x+u+.26,.68,.73,z-.05,z+.25,'#c8281f');}}},
  };
- if(CID)Object.assign(F,CID.F);box(-140,140,-3,0,-140,140,CID?CID.ASFN:ASF);if(CID)for(const d of[-1,1])mesh(Math.min(d*140,d*250),Math.max(d*140,d*250),-3,0,-140,140,CID.ASFN);for(const p of M.pecas){F[p.tipo]?.(p);await folga();}
+ if(CID)Object.assign(F,CID.F);box(-140,140,-3,0,-140,140,CID?CID.ASFN:ASF);if(CID)for(const d of[-1,1])mesh(Math.min(d*140,d*250),Math.max(d*140,d*250),-3,0,-140,140,CID.ASFN);for(const p of M.pecas){F[p.tipo]?.(p);if(CID&&p.tipo==='piso')CID.beira(p);await folga();}
  // fim da area de jogo: parede invisivel em toda a volta
  box(-mx-1.5,-mx,-5,40,-mz-1.5,mz+1.5,null);box(mx,mx+1.5,-5,40,-mz-1.5,mz+1.5,null);box(-mx,mx,-5,40,-mz-1.5,-mz,null);box(-mx,mx,-5,40,mz,mz+1.5,null);
  // ---------- palmeiras ----------
@@ -138,7 +139,7 @@ export async function montarMapa(M,{folga=()=>{},T,scene:cena,box:caixa,mesh:mal
   if(pt.length){const V=[];for(const p of pt)for(let i=0;i+5<p.length;i+=3)V.push(...p.slice(i,i+6));const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(V,3));scene.add(new T.LineSegments(g,new T.LineBasicMaterial({color:'#17191b'})));}}
  // ---------- arvores: tronco com colisao (menos as de enfeite), copa de folhas recortadas ----------
  const AR=de('arvore').map(p=>[p.x,p.z,p.escala??1.6,p.decoracao?0:1]);
- if(AR.length){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');for(let i=0;i<210;i++){const a=rnd[i*3]*6.283,r=Math.sqrt(rnd[i*3+1])*104,x=128+Math.cos(a)*r,y=128+Math.sin(a)*r,s=9+rnd[i*3+2]*9,l=.55+rnd[(i*5+9)&4095]*.5;g.save();g.translate(x,y);g.rotate(rnd[(i*7+3)&4095]*6.283);g.fillStyle=`rgb(${92*l|0},${122*l|0},${52*l|0})`;g.beginPath();g.ellipse(0,0,s,s*.42,0,0,6.283);g.fill();g.restore();}
+ if(CID&&AR.length)arvores({T,scene,AR,rnd,box,CEL});else if(AR.length){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');for(let i=0;i<210;i++){const a=rnd[i*3]*6.283,r=Math.sqrt(rnd[i*3+1])*104,x=128+Math.cos(a)*r,y=128+Math.sin(a)*r,s=9+rnd[i*3+2]*9,l=.55+rnd[(i*5+9)&4095]*.5;g.save();g.translate(x,y);g.rotate(rnd[(i*7+3)&4095]*6.283);g.fillStyle=`rgb(${92*l|0},${122*l|0},${52*l|0})`;g.beginPath();g.ellipse(0,0,s,s*.42,0,0,6.283);g.fill();g.restore();}
   const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;
   const nf=CEL?46:150,no=CEL?14:24,tot=AR.reduce((s,a)=>s+(a[3]?nf:no),0),im=new T.InstancedMesh(new T.PlaneGeometry(1,1),new T.MeshStandardMaterial({map:t,alphaTest:.5,side:2,roughness:1}),tot),CEN=new Float32Array(tot*3),ob=new T.Object3D(),co=new T.Color();let k=0,sd=17;const r=()=>rnd[sd++&4095];
   // as folhas recebem luz como se a copa fosse uma bola: normais para fora
