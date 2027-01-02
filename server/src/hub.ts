@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { Env } from './index';
 import { hashPassword, inviteCode, randomHex, safeEqual, sha256Hex } from './auth';
 import { cleanEmail, emailKey, ipKey, mailOn, maskEmail, sendMail, sixDigits } from './mail';
+import { inicioDaSemana, pontosDaSemana } from './ranking';
 import { ROOM_MAX_PLAYERS, type RoomStatus } from './room';
 import { gameCsp, gameMime, serveRows, type GameReport } from './store';
 import { conferirMapa, type Ficha } from '../../games/concord/mapa.js';
@@ -68,7 +69,7 @@ const NEW_ACCOUNT_MS = 7 * 86_400_000;
 /** Operações que chegam muitas vezes por segundo em uso normal; têm limite próprio. */
 const REALTIME_OPS = new Set(['game.msg', 'rc.input', 'rc.signal', 'voice.sfu', 'voice.state', 'msg.send', 'sound.play']);
 /** Operações que gravam no banco e avisam outras pessoas. */
-const WRITE_OPS = /^(?:profile|friend|group|channel|entry|block|account|sound\.(?:update|delete)|game\.(?:meta|visibility|media|delete))/;
+const WRITE_OPS = /^(?:profile|friend|group|channel|entry|block|account|sound\.(?:update|delete)|game\.(?:meta|visibility|media|delete|rate|comment|group))/;
 /** Nomes que fariam a pessoa passar pela equipe do Concord. */
 const STAFF_NAMES = new Set(['admin', 'adm', 'administrador', 'administradora', 'administrator', 'concord', 'concordgames', 'concordoficial', 'suporte', 'support', 'moderador', 'moderadora', 'moderacao', 'moderator', 'staff', 'equipe', 'oficial', 'sistema', 'system']);
 const WEAK_PASSWORDS = new Set(['12345678', '123456789', '1234567890', '87654321', '11111111', '00000000', '12341234', '123123123', 'password', 'password1', 'senha123', 'senha1234', 'senhasenha', 'minhasenha', 'qwertyui', 'qwerty123', 'qwertyuiop', 'abcd1234', 'abc12345', '1q2w3e4r', 'iloveyou', 'flamengo', 'corinthians', 'palmeiras', 'concord1', 'concord123', 'concordgames']);
@@ -115,6 +116,16 @@ const MAX_GAMES = 400;
 /** Soma de todos os jogos guardados. A conta inclui 5 GB na Cloudflare: 4 GB deixa folga para conversas e fotos. */
 const MAX_ALL_GAMES_BYTES = 4 * 1024 ** 3;
 const MAX_GAMES_PER_USER = 8;
+// ---- avaliações e comunidade do jogo
+const COMMENT_KINDS = ['elogio', 'critica', 'bug'];
+const COMMENTS_PAGE = 20;
+/** Comentários guardados de uma pessoa em um mesmo jogo. */
+const MAX_COMMENTS_PER_GAME = 20;
+const REMOVED_COMMENT = '[comentário retirado por denúncia]';
+/** Salas com que o grupo de um jogo nasce. O dono cria e apaga outras depois. */
+const COMMUNITY_CHANNELS: [string, 'text' | 'voice'][] = [['geral', 'text'], ['ideias e bugs', 'text'], ['procurando partida', 'text'], ['Voz', 'voice']];
+/** A lista de membros vai inteira para cada pessoa conectada: sem teto, um grupo aberto pesaria no servidor todo. */
+const MAX_COMMUNITY_MEMBERS = 500;
 // ---- uso de chamada: o que custa é mandar voz e, muito mais, tela. Números por pessoa por dia, o admin muda no painel.
 const CALL_LIMITS = { voz: 180, tela: 60, gb: 900, apoio: '' };
 type CallLimits = typeof CALL_LIMITS;
@@ -384,6 +395,8 @@ export class Hub extends DurableObject<Env> {
       ['games', 'hidden INTEGER NOT NULL DEFAULT 0'], ['games', 'hide_reason TEXT'], ['games', 'reject_ver INTEGER NOT NULL DEFAULT 0'],
       ['games', 'reject_reason TEXT'], ['games', "stored TEXT NOT NULL DEFAULT 'hub'"],
       ['game_versions', 'strict INTEGER NOT NULL DEFAULT 0'], ['game_versions', 'report TEXT'],
+      // Grupo público de um jogo: o id do jogo. Nos grupos comuns fica vazio.
+      ['groups', 'game_id TEXT'],
     ]) {
       try {
         this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${col}`);
@@ -393,6 +406,20 @@ export class Hub extends DurableObject<Env> {
     }
     this.sql.exec(`
       CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email_key) WHERE email_key IS NOT NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS groups_game ON groups (game_id) WHERE game_id IS NOT NULL;
+      -- Quem foi removido do grupo de um jogo: a entrada é livre, então só trocar o convite não bastaria.
+      CREATE TABLE IF NOT EXISTS group_bans (group_id TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (group_id, user_id));
+      -- Uma nota por conta e por jogo. at = quando a pessoa deu a nota: é o que decide se ela vale na semana.
+      CREATE TABLE IF NOT EXISTS game_ratings (game_id TEXT NOT NULL, user_id TEXT NOT NULL, stars INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (game_id, user_id));
+      CREATE INDEX IF NOT EXISTS idx_ratings_user ON game_ratings (user_id);
+      -- Placar pronto de cada jogo (n/soma de sempre, wn/wsoma da semana que começou em week): ler a lista não relê as notas.
+      CREATE TABLE IF NOT EXISTS game_scores (
+        game_id TEXT PRIMARY KEY, n INTEGER NOT NULL, soma INTEGER NOT NULL, week INTEGER NOT NULL, wn INTEGER NOT NULL, wsoma INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS game_comments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, game_id TEXT NOT NULL, user_id TEXT NOT NULL, kind TEXT, text TEXT NOT NULL, at INTEGER NOT NULL,
+        reply TEXT, reply_at INTEGER);
+      CREATE INDEX IF NOT EXISTS idx_comments_game ON game_comments (game_id, id);
+      CREATE INDEX IF NOT EXISTS idx_comments_user ON game_comments (user_id, game_id);
       CREATE TABLE IF NOT EXISTS pending_users (
         id TEXT PRIMARY KEY, email TEXT NOT NULL, username TEXT NOT NULL, display_name TEXT NOT NULL, pass_hash TEXT NOT NULL,
         salt TEXT NOT NULL, code_hash TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, expires INTEGER NOT NULL);
@@ -480,6 +507,14 @@ export class Hub extends DurableObject<Env> {
     }
     // Vitrine para quem ainda não tem conta: só jogos já liberados, e só para jogar sozinho.
     if (req.method === 'GET' && url.pathname === '/api/vitrine') return json(this.showcase());
+    // Nota e comentários de um jogo público, para quem não tem conta.
+    if (req.method === 'GET' && url.pathname === '/api/vitrine/avaliacoes') {
+      try {
+        return json(this.reviews('', url.searchParams.get('jogo') ?? '', Number(url.searchParams.get('antes')) || 0));
+      } catch (e) {
+        return json({ error: e instanceof Fail ? e.message : 'Erro interno' }, e instanceof Fail ? 404 : 500);
+      }
+    }
     // Prévia pública de um convite: quem recebe o link vê o nome do grupo antes de entrar.
     if (req.method === 'GET' && url.pathname.startsWith('/api/invite/')) {
       const code = decodeURIComponent(url.pathname.slice('/api/invite/'.length)).trim().toUpperCase();
@@ -634,6 +669,7 @@ export class Hub extends DurableObject<Env> {
     let gid: string | null = null;
     if (scope === 'group') {
       gid = this.memberGroup(uid, url.searchParams.get('groupId'));
+      this.onlyOwnerInCommunity(uid, gid, 'Nesta comunidade, só o dono coloca sons');
       const n = Number(this.one("SELECT COUNT(*) AS n FROM sounds WHERE scope = 'group' AND group_id = ?", gid)!.n);
       if (n >= MAX_SOUNDS) throw new Fail(`Limite de ${MAX_SOUNDS} sons por grupo`);
       const mine = Number(this.one("SELECT COUNT(*) AS n FROM sounds WHERE scope = 'group' AND owner_id = ?", uid)!.n);
@@ -777,17 +813,24 @@ export class Hub extends DurableObject<Env> {
     this.statsAt = 0;
   }
 
-  private stats: Record<string, { semana: number; total: number; agora: number }> = {};
+  /** media e votos = notas de sempre; pontos = ranking da semana (0 = fora dele). */
+  private stats: Record<string, { semana: number; total: number; agora: number; media: number; votos: number; pontos: number }> = {};
   private statsAt = 0;
   /** Por jogo: pessoas na semana (cada uma conta uma vez por dia), desde sempre, e jogando com os outros agora. */
   private gameStats() {
     if (Date.now() - this.statsAt < 10_000) return this.stats;
     const out: typeof this.stats = {};
-    const at = (id: string) => (out[id] ??= { semana: 0, total: 0, agora: 0 });
+    const at = (id: string) => (out[id] ??= { semana: 0, total: 0, agora: 0, media: 0, votos: 0, pontos: 0 });
     for (const r of this.all('SELECT game_id, n FROM game_totals')) at(String(r.game_id)).total = Number(r.n);
     for (const r of this.all('SELECT game_id, COUNT(*) AS n FROM game_plays WHERE day > ? GROUP BY game_id', brDay(Date.now() - 7 * 86_400_000))) at(String(r.game_id)).semana = Number(r.n);
     for (const r of this.all("SELECT game_id, players FROM rooms WHERE players != '[]'")) at(String(r.game_id)).agora += this.roomPlayers(r).length;
     for (const s of this.sockets()) if (s.att.gm) at(s.att.gm).agora++;
+    const week = inicioDaSemana(Date.now());
+    for (const r of this.all('SELECT * FROM game_scores WHERE n > 0')) {
+      Object.assign(at(String(r.game_id)), {
+        media: Number(r.soma) / Number(r.n), votos: Number(r.n), pontos: Number(r.week) === week ? pontosDaSemana(Number(r.wsoma), Number(r.wn)) : 0,
+      });
+    }
     this.statsAt = Date.now();
     return (this.stats = out);
   }
@@ -811,6 +854,101 @@ export class Hub extends DurableObject<Env> {
     if (!this.gameVisible('', gameId)) throw new Fail('Jogo não encontrado');
     if (!this.tooMany(`visita:${ip}:${gameId}`, 1, 86_400_000) && !this.tooMany(`visita:${ip}`, 40, 86_400_000)) this.countPlay(gameId, `v:${randomHex(8)}`);
     return { ok: true };
+  }
+
+  // ---- avaliações e comunidade do jogo
+
+  /** Quem responde pelo jogo: quem enviou. Nos jogos da casa, o admin. */
+  private gameBoss(gameId: string): string {
+    if (BUILTIN_GAMES.some((g) => g.id === gameId)) return String(this.one('SELECT id FROM users WHERE username = ?', this.adminUser())?.id ?? '');
+    return String(this.one('SELECT owner_id FROM games WHERE id = ?', gameId)?.owner_id ?? '');
+  }
+
+  private gameName(gameId: string): string {
+    return String(BUILTIN_GAMES.find((g) => g.id === gameId)?.name ?? this.one('SELECT name FROM games WHERE id = ?', gameId)?.name ?? 'Jogo');
+  }
+
+  /** Liberado para todo mundo? (o mesmo que um visitante sem conta vê) */
+  private publicGame(gameId: string): boolean {
+    return this.gameVisible('', gameId);
+  }
+
+  /** Refaz o placar de um jogo depois que uma nota dele mudou. Nota de conta banida não conta. */
+  private updateScore(gameId: string): void {
+    const week = inicioDaSemana(Date.now());
+    const r = this.one(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(r.stars), 0) AS soma, COALESCE(SUM(r.at >= ?), 0) AS wn, COALESCE(SUM(CASE WHEN r.at >= ? THEN r.stars END), 0) AS wsoma
+       FROM game_ratings r JOIN users u ON u.id = r.user_id AND u.ban = 0 WHERE r.game_id = ?`, week, week, gameId)!;
+    this.sql.exec('INSERT OR REPLACE INTO game_scores (game_id, n, soma, week, wn, wsoma) VALUES (?,?,?,?,?,?)', gameId, r.n, r.soma, week, r.wn, r.wsoma);
+    this.statsAt = 0;
+  }
+
+  private ratedBy(uid: string): string[] {
+    return this.all('SELECT game_id FROM game_ratings WHERE user_id = ?', uid).map((r) => String(r.game_id));
+  }
+
+  /** Nota, comentários (os mais novos primeiro) e grupo de um jogo. `uid` vazio = visitante: não recebe o id de ninguém. */
+  private reviews(uid: string, gameId: string, before = 0) {
+    if (!this.gameVisible(uid, gameId)) throw new Fail('Jogo não encontrado');
+    const admin = Boolean(uid) && this.isAdmin(uid);
+    const boss = this.gameBoss(gameId);
+    const mine = Boolean(uid) && boss === uid;
+    // Bloqueio vale para os dois lados. O admin vê tudo: ele modera.
+    const filter = admin ? '' : 'AND u.ban = 0 AND c.user_id NOT IN (SELECT blocked FROM blocks WHERE blocker = ? UNION SELECT blocker FROM blocks WHERE blocked = ?)';
+    const rows = this.all(
+      `SELECT c.*, u.display_name, u.avatar, r.stars FROM game_comments c JOIN users u ON u.id = c.user_id
+       LEFT JOIN game_ratings r ON r.game_id = c.game_id AND r.user_id = c.user_id
+       WHERE c.game_id = ? AND c.id < ? ${filter} ORDER BY c.id DESC LIMIT ?`,
+      gameId, before > 0 ? before : Number.MAX_SAFE_INTEGER, ...(admin ? [] : [uid, uid]), COMMENTS_PAGE + 1,
+    );
+    const hideReply = Boolean(uid) && !admin && this.blockedEither(uid, boss);
+    const score = this.one('SELECT n, soma FROM game_scores WHERE game_id = ?', gameId);
+    const rating = uid ? this.one('SELECT stars, at FROM game_ratings WHERE game_id = ? AND user_id = ?', gameId, uid) : null;
+    const open = this.publicGame(gameId);
+    const g = this.one('SELECT id, name, (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS n FROM groups g WHERE game_id = ?', gameId);
+    const inside = Boolean(g && uid && this.one('SELECT 1 AS x FROM group_members WHERE group_id = ? AND user_id = ?', g.id, uid));
+    return {
+      media: Number(score?.n) ? Number(score!.soma) / Number(score!.n) : 0, votos: Number(score?.n ?? 0),
+      minhaNota: Number(rating?.stars ?? 0), notaDaSemana: Number(rating?.at ?? 0) >= inicioDaSemana(Date.now()), souCriador: mine,
+      comentarios: rows.slice(0, COMMENTS_PAGE).map((c) => ({
+        id: c.id, autor: c.display_name, autorId: uid ? c.user_id : null, foto: uid ? c.avatar ?? null : null, nota: Number(c.stars ?? 0),
+        tipo: c.kind ?? null, texto: c.text, em: c.at, meu: Boolean(uid) && c.user_id === uid,
+        resposta: hideReply ? null : c.reply ?? null, respostaEm: hideReply ? null : c.reply_at ?? null,
+      })),
+      mais: rows.length > COMMENTS_PAGE,
+      grupo: g && (open || inside) ? { nome: g.name, membros: Number(g.n), groupId: inside ? g.id : null } : null,
+      podeCriarGrupo: mine && open && !g,
+    };
+  }
+
+  /** Comentário que esta pessoa pode ver (ou erro). */
+  private comment(uid: string, id: unknown): Row {
+    const c = this.one('SELECT * FROM game_comments WHERE id = ?', Number(id) || 0);
+    if (!c || !this.gameVisible(uid, String(c.game_id))) throw new Fail('Comentário não encontrado');
+    return c;
+  }
+
+  /** O grupo é a comunidade aberta de um jogo? */
+  private isCommunity(gid: string): boolean {
+    return Boolean(this.one('SELECT game_id FROM groups WHERE id = ?', gid)?.game_id);
+  }
+
+  /** No grupo aberto de um jogo entra qualquer desconhecido: o que mexe com todo mundo fica só com o dono. */
+  private onlyOwnerInCommunity(uid: string, gid: string, why: string): void {
+    if (this.isCommunity(gid) && this.one('SELECT owner_id FROM groups WHERE id = ?', gid)?.owner_id !== uid) throw new Fail(why);
+  }
+
+  private makeGroup(uid: string, name: string, channels: [string, 'text' | 'voice'][], gameId: string | null): string {
+    if (Number(this.one('SELECT COUNT(*) AS n FROM groups WHERE owner_id = ?', uid)!.n) >= MAX_GROUPS_OWNED) {
+      throw new Fail(`Cada pessoa pode ter até ${MAX_GROUPS_OWNED} grupos. Apague algum antes.`);
+    }
+    const gid = crypto.randomUUID();
+    const now = Date.now();
+    this.sql.exec('INSERT INTO groups (id, name, owner_id, invite_code, created_at, game_id) VALUES (?,?,?,?,?,?)', gid, name, uid, inviteCode(), now, gameId);
+    this.sql.exec('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)', gid, uid, now);
+    channels.forEach(([label, type], i) => this.sql.exec('INSERT INTO channels (id, group_id, name, type, position) VALUES (?,?,?,?,?)', crypto.randomUUID(), gid, label, type, i));
+    this.broadcastGroup(gid);
+    return gid;
   }
 
   // ---- limite de chamada
@@ -1001,7 +1139,7 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('DELETE FROM game_files WHERE game_id = ? OR game_id = ? OR game_id LIKE ?', id, this.mediaKey(id), `${id}~%`);
     this.sql.exec('DELETE FROM game_versions WHERE game_id = ?', id);
     this.sql.exec('DELETE FROM game_plays WHERE game_id = ?', id);
-    this.sql.exec('DELETE FROM game_totals WHERE game_id = ?', id);
+    for (const t of ['game_totals', 'game_ratings', 'game_scores', 'game_comments']) this.sql.exec(`DELETE FROM ${t} WHERE game_id = ?`, id);
     this.sql.exec('DELETE FROM games WHERE id = ?', id);
     this.sql.exec('DELETE FROM hub_kv WHERE k = ?', `mig:${id}`);
     await this.gameStore(id).dropAll();
@@ -1973,6 +2111,7 @@ export class Hub extends DurableObject<Env> {
           this.sql.exec('DELETE FROM messages WHERE channel_id IN (SELECT id FROM channels WHERE group_id = ?)', gid);
           this.sql.exec('DELETE FROM channels WHERE group_id = ?', gid);
           this.sql.exec("DELETE FROM sounds WHERE scope = 'group' AND group_id = ?", gid);
+          this.sql.exec('DELETE FROM group_bans WHERE group_id = ?', gid);
           this.sql.exec('DELETE FROM groups WHERE id = ?', gid);
           continue;
         }
@@ -1988,6 +2127,10 @@ export class Hub extends DurableObject<Env> {
     this.sql.exec('DELETE FROM blocks WHERE blocker = ? OR blocked = ?', uid, uid);
     this.sql.exec("DELETE FROM messages WHERE channel_id LIKE ? OR channel_id LIKE ?", `dm:${uid}:%`, `dm:%:${uid}`);
     this.sql.exec('DELETE FROM messages WHERE user_id = ?', uid);
+    // notas e comentários nos jogos dos outros
+    const rated = this.ratedBy(uid);
+    for (const t of ['game_ratings', 'game_comments', 'group_bans']) this.sql.exec(`DELETE FROM ${t} WHERE user_id = ?`, uid);
+    for (const id of rated) this.updateScore(id);
     // jogos e mapas
     for (const g of this.all('SELECT id FROM games WHERE owner_id = ?', uid)) await this.deleteGame(String(g.id));
     for (const m of this.all('SELECT id, pubver FROM maps WHERE owner_id = ?', uid)) {
@@ -2281,6 +2424,8 @@ export class Hub extends DurableObject<Env> {
           mensagens: this.all('SELECT channel_id, content, created_at FROM messages WHERE user_id = ? ORDER BY created_at LIMIT 20000', uid)
             .map((m) => ({ onde: channel(String(m.channel_id)), texto: m.content, em: new Date(Number(m.created_at)).toISOString() })),
           jogos: this.all('SELECT name, visibility, created_at FROM games WHERE owner_id = ?', uid).map((g) => ({ nome: g.name, quemVe: g.visibility, enviadoEm: new Date(Number(g.created_at)).toISOString() })),
+          notas: this.all('SELECT game_id, stars, at FROM game_ratings WHERE user_id = ?', uid).map((r) => ({ jogo: this.gameName(String(r.game_id)), nota: r.stars, em: new Date(Number(r.at)).toISOString() })),
+          comentarios: this.all('SELECT game_id, text, at FROM game_comments WHERE user_id = ?', uid).map((c) => ({ jogo: this.gameName(String(c.game_id)), texto: c.text, em: new Date(Number(c.at)).toISOString() })),
           mapas: this.all('SELECT name, cidade, estado, pubver FROM maps WHERE owner_id = ?', uid).map((m) => ({ nome: m.name, cidade: m.cidade, estado: m.estado, aprovado: Number(m.pubver) > 0 })),
           sons: this.all('SELECT name, scope FROM sounds WHERE owner_id = ?', uid).map((x) => ({ nome: x.name, tipo: x.scope })),
           denunciasFeitas: this.all('SELECT id, at, kind, reason, status FROM reports WHERE reporter = ?', uid).map((r) => ({ numero: r.id, em: new Date(Number(r.at)).toISOString(), tipo: r.kind, motivo: r.reason, situacao: r.status })),
@@ -2410,20 +2555,7 @@ export class Hub extends DurableObject<Env> {
 
       // ---- grupos
       case 'group.create': {
-        const name = str(d.name, 'Nome do grupo', 2, 40);
-        if (Number(this.one('SELECT COUNT(*) AS n FROM groups WHERE owner_id = ?', uid)!.n) >= MAX_GROUPS_OWNED) {
-          throw new Fail(`Cada pessoa pode ter até ${MAX_GROUPS_OWNED} grupos. Apague algum antes.`);
-        }
-        const gid = crypto.randomUUID();
-        const now = Date.now();
-        this.sql.exec('INSERT INTO groups (id, name, owner_id, invite_code, created_at) VALUES (?,?,?,?,?)',
-          gid, name, uid, inviteCode(), now);
-        this.sql.exec('INSERT INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)', gid, uid, now);
-        this.sql.exec('INSERT INTO channels (id, group_id, name, type, position) VALUES (?,?,?,?,?)',
-          crypto.randomUUID(), gid, 'geral', 'text', 0);
-        this.sql.exec('INSERT INTO channels (id, group_id, name, type, position) VALUES (?,?,?,?,?)',
-          crypto.randomUUID(), gid, 'Sala 1', 'voice', 1);
-        this.broadcastGroup(gid);
+        const gid = this.makeGroup(uid, str(d.name, 'Nome do grupo', 2, 40), [['geral', 'text'], ['Sala 1', 'voice']], null);
         return { groupId: gid };
       }
       case 'group.join': {
@@ -2431,6 +2563,7 @@ export class Hub extends DurableObject<Env> {
         const g = this.one('SELECT id FROM groups WHERE invite_code = ?', code);
         if (!g) throw new Fail('Convite inválido');
         const gid = String(g.id);
+        if (this.one('SELECT 1 AS x FROM group_bans WHERE group_id = ? AND user_id = ?', gid, uid)) throw new Fail('Você não pode entrar neste grupo');
         this.addMember(gid, uid);
         return { groupId: gid };
       }
@@ -2458,6 +2591,7 @@ export class Hub extends DurableObject<Env> {
         this.sql.exec('DELETE FROM channels WHERE group_id = ?', gid);
         this.sql.exec('DELETE FROM group_members WHERE group_id = ?', gid);
         this.sql.exec("DELETE FROM sounds WHERE scope = 'group' AND group_id = ?", gid);
+        this.sql.exec('DELETE FROM group_bans WHERE group_id = ?', gid);
         this.sql.exec('DELETE FROM groups WHERE id = ?', gid);
         this.sendTo(members, 'group.removed', { groupId: gid });
         return null;
@@ -2466,6 +2600,7 @@ export class Hub extends DurableObject<Env> {
       // ---- salas
       case 'channel.create': {
         const gid = this.memberGroup(uid, d.groupId);
+        this.onlyOwnerInCommunity(uid, gid, 'Nesta comunidade, só o dono cria salas');
         const type = d.type === 'voice' ? 'voice' : 'text';
         const name = str(d.name, 'Nome da sala', 1, 32);
         const count = Number(this.one('SELECT COUNT(*) AS n FROM channels WHERE group_id = ?', gid)!.n);
@@ -2512,6 +2647,7 @@ export class Hub extends DurableObject<Env> {
       case 'nudge': {
         const channelId = String(d.channelId ?? '');
         const audience = this.textAudience(uid, channelId);
+        if (!channelId.startsWith('dm:') && this.isCommunity(String(this.channel(channelId).group_id))) throw new Fail('Não dá para chamar a atenção na comunidade de um jogo');
         const now = Date.now();
         const wait = 10_000 - (now - (this.lastNudge.get(uid) ?? 0));
         if (wait > 0) throw new Fail(`Espere ${Math.ceil(wait / 1000)} s para chamar a atenção de novo`);
@@ -2604,10 +2740,22 @@ export class Hub extends DurableObject<Env> {
         if (g.owner_id === target) throw new Fail('O dono do grupo não pode ser removido');
         this.kickFromVoice(target, gid);
         this.sql.exec('DELETE FROM group_members WHERE group_id = ? AND user_id = ?', gid, target);
+        // No grupo de um jogo a entrada é livre: fica anotado, até o dono deixar a pessoa voltar.
+        if (this.isCommunity(gid) && this.user(target)) this.sql.exec('INSERT OR IGNORE INTO group_bans (group_id, user_id, at) VALUES (?,?,?)', gid, target, Date.now());
         // A pessoa conhece o convite antigo: troca, para ela não voltar sozinha.
         this.sql.exec('UPDATE groups SET invite_code = ? WHERE id = ?', inviteCode(), gid);
         this.sendTo([target], 'group.removed', { groupId: gid, kicked: true });
         this.broadcastGroup(gid);
+        return null;
+      }
+      // Pessoas removidas da comunidade de um jogo: o dono vê a lista e deixa voltar.
+      case 'group.bans': {
+        const gid = this.ownedGroup(uid, d.groupId);
+        return this.all('SELECT u.id, u.username, u.display_name FROM group_bans b JOIN users u ON u.id = b.user_id WHERE b.group_id = ? ORDER BY b.at DESC LIMIT 200', gid)
+          .map((u) => ({ id: u.id, username: u.username, displayName: u.display_name }));
+      }
+      case 'group.unban': {
+        this.sql.exec('DELETE FROM group_bans WHERE group_id = ? AND user_id = ?', this.ownedGroup(uid, d.groupId), String(d.userId ?? ''));
         return null;
       }
       case 'admin.group.add': {
@@ -2616,6 +2764,7 @@ export class Hub extends DurableObject<Env> {
         if (!this.one('SELECT id FROM groups WHERE id = ?', gid)) throw new Fail('Grupo não encontrado');
         const other = this.one('SELECT id FROM users WHERE username = ?', String(d.username ?? '').trim().toLowerCase());
         if (!other) throw new Fail('Usuário não encontrado');
+        this.sql.exec('DELETE FROM group_bans WHERE group_id = ? AND user_id = ?', gid, other.id);
         this.addMember(gid, String(other.id));
         return null;
       }
@@ -2813,6 +2962,86 @@ export class Hub extends DurableObject<Env> {
       case 'games.stats': {
         const all = this.gameStats();
         return Object.fromEntries(Object.entries(all).filter(([id]) => this.gameVisible(uid, id)));
+      }
+      // ---- avaliações, comentários e comunidade do jogo
+      case 'game.reviews':
+        return this.reviews(uid, String(d.gameId ?? ''), Number(d.before) || 0);
+      case 'game.rate': {
+        // stars de 1 a 5; 0 tira a nota.
+        const gameId = String(d.gameId ?? '');
+        if (!this.gameVisible(uid, gameId)) throw new Fail('Jogo não encontrado');
+        if (this.gameBoss(gameId) === uid) throw new Fail('Você não pode avaliar o seu próprio jogo');
+        const stars = Number(d.stars);
+        if (!Number.isInteger(stars) || stars < 0 || stars > 5) throw new Fail('A nota vai de 1 a 5');
+        const old = this.one('SELECT stars, at FROM game_ratings WHERE game_id = ? AND user_id = ?', gameId, uid);
+        // Repetir a nota de outra semana renova: ela passa a valer nesta também.
+        if (stars === Number(old?.stars ?? 0) && (!stars || Number(old!.at) >= inicioDaSemana(Date.now()))) return null;
+        if (this.tooMany(`nota:${uid}`, 30, 3_600_000)) throw new Fail('Muitas notas em pouco tempo. Espere um pouco.');
+        if (stars) this.sql.exec('INSERT OR REPLACE INTO game_ratings (game_id, user_id, stars, at) VALUES (?,?,?,?)', gameId, uid, stars, Date.now());
+        else this.sql.exec('DELETE FROM game_ratings WHERE game_id = ? AND user_id = ?', gameId, uid);
+        this.updateScore(gameId);
+        return null;
+      }
+      case 'game.comment': {
+        const gameId = String(d.gameId ?? '');
+        if (!this.gameVisible(uid, gameId)) throw new Fail('Jogo não encontrado');
+        const boss = this.gameBoss(gameId);
+        if (boss === uid) throw new Fail('No seu jogo, você responde os comentários dos outros');
+        const text = str(d.text, 'Comentário', 3, 1000).replace(/\n{3,}/g, '\n\n');
+        const kind = COMMENT_KINDS.includes(String(d.kind)) ? String(d.kind) : null;
+        if (this.one('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?', boss, uid)) throw new Fail('Você não pode comentar neste jogo');
+        const mine = this.all('SELECT text FROM game_comments WHERE user_id = ? AND game_id = ?', uid, gameId);
+        if (mine.some((c) => c.text === text)) throw new Fail('Você já escreveu esse comentário');
+        if (mine.length >= MAX_COMMENTS_PER_GAME) throw new Fail(`Cada pessoa pode ter até ${MAX_COMMENTS_PER_GAME} comentários por jogo. Apague algum antes.`);
+        if (this.sql.databaseSize > MAX_HUB_BYTES) throw new Fail('O espaço do Concord encheu. Avise o admin.');
+        if (this.tooMany(`coment:h:${uid}`, 10, 3_600_000) || this.tooMany(`coment:d:${uid}`, 30, 86_400_000)) throw new Fail('Muitos comentários em pouco tempo. Espere um pouco.');
+        this.sql.exec('INSERT INTO game_comments (game_id, user_id, kind, text, at) VALUES (?,?,?,?,?)', gameId, uid, kind, text, Date.now());
+        if (boss) this.sendTo([boss], 'notice', { text: `Comentário novo em "${this.gameName(gameId)}".` });
+        return null;
+      }
+      case 'game.comment.delete': {
+        const c = this.comment(uid, d.id);
+        if (c.user_id !== uid) {
+          this.requireAdmin(uid);
+          this.logAdmin(uid, 'apagou comentário', String(c.user_id), `${this.gameName(String(c.game_id))}: ${c.text}`);
+          this.sendTo([String(c.user_id)], 'notice', { text: `Seu comentário em "${this.gameName(String(c.game_id))}" foi apagado pelo admin.` });
+        }
+        this.sql.exec('DELETE FROM game_comments WHERE id = ?', c.id);
+        return null;
+      }
+      case 'game.comment.reply': {
+        // Só quem fez o jogo responde. Texto vazio tira a resposta (o admin também pode tirar).
+        const c = this.comment(uid, d.id);
+        const gameId = String(c.game_id);
+        const text = d.text ? str(d.text, 'Resposta', 1, 1000) : null;
+        if (this.gameBoss(gameId) !== uid) {
+          if (text) throw new Fail('Só quem fez o jogo pode responder');
+          this.requireAdmin(uid);
+          this.logAdmin(uid, 'apagou resposta do criador', this.gameBoss(gameId), `${this.gameName(gameId)}: ${c.reply ?? ''}`);
+        }
+        if (text && this.blockedEither(uid, String(c.user_id))) throw new Fail('Não dá para responder esta pessoa');
+        this.sql.exec('UPDATE game_comments SET reply = ?, reply_at = ? WHERE id = ?', text, text ? Date.now() : null, c.id);
+        if (text && !c.reply) this.sendTo([String(c.user_id)], 'notice', { text: `O criador de "${this.gameName(gameId)}" respondeu o seu comentário.` });
+        return null;
+      }
+      case 'game.group.create': {
+        const gameId = String(d.gameId ?? '');
+        if (!this.gameVisible(uid, gameId)) throw new Fail('Jogo não encontrado');
+        if (this.gameBoss(gameId) !== uid) throw new Fail('Só quem fez o jogo pode criar a comunidade dele');
+        if (!this.publicGame(gameId)) throw new Fail('O jogo precisa estar liberado para todos antes de ter uma comunidade');
+        if (this.one('SELECT 1 AS x FROM groups WHERE game_id = ?', gameId)) throw new Fail('Este jogo já tem uma comunidade');
+        return { groupId: this.makeGroup(uid, this.gameName(gameId), COMMUNITY_CHANNELS, gameId) };
+      }
+      case 'game.group.join': {
+        const gameId = String(d.gameId ?? '');
+        const g = this.publicGame(gameId) ? this.one('SELECT id, owner_id FROM groups WHERE game_id = ?', gameId) : null;
+        if (!g) throw new Fail('Este jogo ainda não tem uma comunidade');
+        const gid = String(g.id);
+        if (this.one('SELECT 1 AS x FROM group_members WHERE group_id = ? AND user_id = ?', gid, uid)) return { groupId: gid };
+        if (this.one('SELECT 1 AS x FROM group_bans WHERE group_id = ? AND user_id = ?', gid, uid)
+          || this.one('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?', g.owner_id, uid)) throw new Fail('Você não pode entrar nesta comunidade');
+        this.addMember(gid, uid);
+        return { groupId: gid };
       }
       case 'game.quit': {
         if (!att.gm) return null;
@@ -3167,7 +3396,7 @@ export class Hub extends DurableObject<Env> {
       case 'report.create': {
         if (this.tooMany(`report:${uid}`, 10, 3_600_000)) throw new Fail('Muitas denúncias em pouco tempo. Espere um pouco.');
         const kind = String(d.kind ?? '');
-        if (!['game', 'user', 'message', 'map'].includes(kind)) throw new Fail('Denúncia inválida');
+        if (!['game', 'user', 'message', 'map', 'comment'].includes(kind)) throw new Fail('Denúncia inválida');
         const reason = String(d.reason ?? '');
         if (!REPORT_REASONS[reason]) throw new Fail('Escolha um motivo');
         const details = d.details ? str(d.details, 'Detalhes', 0, 1000) : '';
@@ -3194,6 +3423,16 @@ export class Hub extends DurableObject<Env> {
           if (m.owner_id === uid) throw new Fail('Você não pode denunciar o seu próprio mapa');
           snapshot = { name: m.name, ownerId: m.owner_id, ver: m.pubver, cidade: m.cidade };
           if (grave) this.sql.exec('UPDATE maps SET hidden = 1, hide_reason = ? WHERE id = ?', 'Retirado na hora por denúncia grave, esperando o admin', target);
+        } else if (kind === 'comment') {
+          // "12" é o comentário; "12r", a resposta do criador nele.
+          const c = this.comment(uid, target.replace(/r$/, ''));
+          const reply = target.endsWith('r');
+          const gameId = String(c.game_id);
+          const authorId = reply ? this.gameBoss(gameId) : String(c.user_id);
+          if (reply && !c.reply) throw new Fail('Comentário não encontrado');
+          if (authorId === uid) throw new Fail('Você não pode denunciar o seu próprio comentário');
+          snapshot = { content: reply ? c.reply : c.text, authorId, gameId, name: this.gameName(gameId) };
+          if (grave) this.sql.exec(`UPDATE game_comments SET ${reply ? 'reply' : 'text'} = ? WHERE id = ?`, REMOVED_COMMENT, c.id);
         } else if (kind === 'user') {
           const u = this.user(target);
           if (!u) throw new Fail('Usuário não encontrado');
@@ -3308,7 +3547,7 @@ export class Hub extends DurableObject<Env> {
           suspendedUntil: Number(u.suspended_until) > Date.now() ? u.suspended_until : 0, noUpload: Boolean(u.no_upload),
           apoioAte: Number(u.apoio_ate) > Date.now() ? Number(u.apoio_ate) : 0, admin: u.username === this.adminUser(), games,
           reportsAgainst: this.reportRows(this.all(
-            `SELECT * FROM reports WHERE (kind = 'user' AND target = ?) OR (kind = 'message' AND json_extract(snapshot, '$.authorId') = ?)
+            `SELECT * FROM reports WHERE (kind = 'user' AND target = ?) OR (kind IN ('message', 'comment') AND json_extract(snapshot, '$.authorId') = ?)
              OR (kind IN ('game', 'appeal') AND target IN (${gameIds.map(() => '?').join(',') || "''"}))
              OR (kind = 'map' AND target IN (SELECT id FROM maps WHERE owner_id = ?)) ORDER BY id DESC LIMIT 100`,
             target, target, ...gameIds, target,
@@ -3373,6 +3612,7 @@ export class Hub extends DurableObject<Env> {
         const target = this.punishTarget(uid, d.userId);
         const reason = str(d.reason, 'Motivo', 3, 500);
         this.sql.exec('UPDATE users SET ban = 1 WHERE id = ?', target);
+        for (const id of this.ratedBy(target)) this.updateScore(id);
         this.logAdmin(uid, 'baniu', target, reason);
         this.kickUser(target);
         return null;
@@ -3380,6 +3620,7 @@ export class Hub extends DurableObject<Env> {
       case 'admin.user.restore': {
         const target = this.punishTarget(uid, d.userId);
         this.sql.exec('UPDATE users SET ban = 0, suspended_until = 0 WHERE id = ?', target);
+        for (const id of this.ratedBy(target)) this.updateScore(id);
         this.logAdmin(uid, 'tirou suspensão ou banimento', target);
         return null;
       }
@@ -3556,7 +3797,8 @@ export class Hub extends DurableObject<Env> {
     if (!target) throw new Fail('Usuário não encontrado');
     if (target.id === uid) throw new Fail('Você não pode escolher o seu próprio som de entrada. Peça para um amigo!');
     const admin = this.user(uid)?.username === this.adminUser();
-    if (!admin && !this.audienceOf(uid).has(target.id)) throw new Fail('Vocês precisam ser amigos ou estar no mesmo grupo');
+    // Estar na comunidade aberta de um jogo não basta: lá entra qualquer desconhecido.
+    if (!admin && !this.audienceOf(uid, false).has(target.id)) throw new Fail('Vocês precisam ser amigos ou estar no mesmo grupo');
     return target;
   }
 
@@ -3568,6 +3810,8 @@ export class Hub extends DurableObject<Env> {
 
   /** Coloca a pessoa no grupo e manda para ela tudo o que um membro precisa ver. */
   private addMember(gid: string, uid: string): void {
+    const n = Number(this.one('SELECT COUNT(*) AS n FROM group_members WHERE group_id = ? AND user_id != ?', gid, uid)!.n);
+    if (n >= MAX_COMMUNITY_MEMBERS && this.isCommunity(gid)) throw new Fail(`Esta comunidade está cheia (${MAX_COMMUNITY_MEMBERS} pessoas).`);
     this.sql.exec('INSERT OR IGNORE INTO group_members (group_id, user_id, joined_at) VALUES (?,?,?)', gid, uid, Date.now());
     this.broadcastGroup(gid);
     this.sendTo([uid], 'voice.snapshot', this.voiceFor([gid]));
@@ -3575,9 +3819,10 @@ export class Hub extends DurableObject<Env> {
       this.sendTo([uid], 'sound.added', this.soundObj(r));
     }
     const members = this.memberIds(gid);
-    if (this.isOnline(uid)) this.sendTo(members, 'presence', { userId: uid, online: true });
+    const online = new Set(this.sockets().map((s) => s.att.uid));
+    if (online.has(uid)) this.sendTo(members, 'presence', { userId: uid, online: true });
     // Quem entrou também precisa saber quem já está online.
-    for (const m of members) if (m !== uid && this.isOnline(m)) this.sendTo([uid], 'presence', { userId: m, online: true });
+    for (const m of members) if (m !== uid && online.has(m)) this.sendTo([uid], 'presence', { userId: m, online: true });
   }
 
   private sockets(except?: WebSocket): { ws: WebSocket; att: Att }[] {
@@ -3668,13 +3913,14 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** Quem deve saber da presença deste usuário: amigos aceitos e colegas de grupo. */
-  private audienceOf(uid: string): Set<string> {
+  private audienceOf(uid: string, communities = true): Set<string> {
     const out = new Set<string>();
     for (const f of this.friendRows(uid)) {
       if (f.status === 'accepted') out.add(String(f.a === uid ? f.b : f.a));
     }
     for (const r of this.all(
-      'SELECT DISTINCT m2.user_id FROM group_members m1 JOIN group_members m2 ON m1.group_id = m2.group_id WHERE m1.user_id = ?',
+      `SELECT DISTINCT m2.user_id FROM group_members m1 JOIN groups g ON g.id = m1.group_id JOIN group_members m2 ON m1.group_id = m2.group_id
+       WHERE m1.user_id = ?${communities ? '' : ' AND g.game_id IS NULL'}`,
       uid,
     )) out.add(String(r.user_id));
     out.delete(uid);
@@ -3725,6 +3971,7 @@ export class Hub extends DurableObject<Env> {
       name: g.name,
       ownerId: g.owner_id,
       inviteCode: g.invite_code,
+      gameId: g.game_id ?? null,
       channels: this.all('SELECT id, name, type FROM channels WHERE group_id = ? ORDER BY position', gid),
       members: this.all(
         `SELECT u.id, u.username, u.display_name, u.avatar, u.badges, u.boneco FROM group_members m JOIN users u ON u.id = m.user_id

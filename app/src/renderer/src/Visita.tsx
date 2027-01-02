@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { SERVER_URL, patch, vitrine, visitorPlayed, useStore, type Game, type Vitrine, setWantsPublish } from './store';
-import { GameFeed } from './Feed';
+import { SERVER_URL, patch, setPendingCommunity, vitrine, visitorPlayed, useStore, type Game, type Vitrine, setWantsPublish } from './store';
+import { GameFeed, byRank } from './Feed';
+import { Avaliacoes } from './Avaliacoes';
 import { LegalModal } from './Legal';
 import { Icon } from './ui';
 
@@ -65,6 +66,8 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
                 {open.credits && <><dt>Créditos</dt><dd className="game-long">{open.credits}</dd></>}
               </dl>
             </section>
+            <Avaliacoes key={open.id} game={open} onAuth={() => onAuth('register')}
+              onCommunity={() => { setPendingCommunity(open.id); onAuth('register'); }} />
           </>
         )}
         {data && !s.pendingGame && (
@@ -124,10 +127,9 @@ export function Visita({ onAuth }: { onAuth: (mode: 'login' | 'register') => voi
   );
 }
 
-/** Os jogos do palco: só os que têm capa, os mais jogados da semana primeiro. */
+/** Os jogos do palco: só os que têm capa, na mesma ordem da lista. */
 function destaques({ games, stats }: Vitrine): Game[] {
-  const n = (g: Game) => stats[g.id]?.semana ?? 0;
-  return games.filter((g) => g.cover).sort((a, b) => n(b) - n(a)).slice(0, 4);
+  return games.filter((g) => g.cover).sort(byRank(stats)).slice(0, 4);
 }
 
 /** Abertura do site: a imagem grande é de um jogo de verdade, e o botão já abre esse jogo. */

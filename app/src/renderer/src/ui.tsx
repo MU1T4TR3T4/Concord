@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { avatarUrl, patch, useStore } from './store';
+import { SERVER_URL, avatarUrl, patch, useStore } from './store';
 
 const PATHS: Record<string, string> = {
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
@@ -42,8 +42,10 @@ export function Icon({ name, size = 18 }: { name: keyof typeof PATHS | string; s
 
 const AVATAR_COLORS = ['#ffb39a', '#3ecf8e', '#5aa9ff', '#b094ff', '#ffb84d', '#ff6b9a', '#4dd4d4'];
 
-export function Avatar({ name, id, size = 34, online }: { name: string; id: string; size?: number; online?: boolean }) {
-  const photo = avatarUrl(id, useStore());
+/** `foto`: versão da foto de quem não está nos meus grupos nem é amigo (ex.: quem comentou em um jogo). */
+export function Avatar({ name, id, size = 34, online, foto }: { name: string; id: string; size?: number; online?: boolean; foto?: number | null }) {
+  const known = avatarUrl(id, useStore());
+  const photo = known ?? (foto ? `${SERVER_URL}/api/avatar/${id}?v=${foto}` : null);
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
   return (

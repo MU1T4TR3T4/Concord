@@ -426,7 +426,7 @@ function ReportLine({ r }: { r: ReportRow }) {
 
 // ------------------------------------------------------------------ denúncias
 
-const KIND: Record<string, string> = { game: 'Jogo', user: 'Pessoa', message: 'Mensagem', appeal: 'Pedido de revisão', map: 'Mapa' };
+const KIND: Record<string, string> = { game: 'Jogo', user: 'Pessoa', message: 'Mensagem', appeal: 'Pedido de revisão', map: 'Mapa', comment: 'Comentário' };
 
 function ReportsTab({ rev, askThen, setError }: Ctx) {
   const list = useAdmin<ReportRow[]>('admin.reports', rev, setError);
@@ -447,8 +447,8 @@ function ReportsTab({ rev, askThen, setError }: Ctx) {
             </div>
             <span className={`tag${r.status === 'aberta' ? ' warn' : ''}`}>{r.status}</span>
           </div>
-          {r.kind === 'message' && <blockquote className="admin-quote">{String(r.snapshot.content ?? '')}</blockquote>}
-          {(r.kind === 'game' || r.kind === 'appeal') && <div className="small">Jogo: <b>{String(r.snapshot.name ?? '')}</b></div>}
+          {(r.kind === 'message' || r.kind === 'comment') && <blockquote className="admin-quote">{String(r.snapshot.content ?? '')}</blockquote>}
+          {(r.kind === 'game' || r.kind === 'appeal' || r.kind === 'comment') && <div className="small">Jogo: <b>{String(r.snapshot.name ?? '')}</b></div>}
           {Array.isArray(r.snapshot.conversa) && r.snapshot.conversa.length > 0 && (
             <blockquote className="admin-quote">Escreveu na partida ({String(r.snapshot.servidor ?? '')}): {r.snapshot.conversa.map(String).join(' / ')}</blockquote>
           )}
@@ -456,6 +456,15 @@ function ReportsTab({ rev, askThen, setError }: Ctx) {
           {r.decision && <div className="muted small">Decisão: {r.decision}</div>}
           <div className="game-actions">
             {(r.kind === 'game' || r.kind === 'appeal') && <button className="btn ghost small" onClick={() => setView({ kind: 'games', gameId: r.target })}>Abrir o jogo</button>}
+            {r.kind === 'comment' && <button className="btn ghost small" onClick={() => setView({ kind: 'games', gameId: String(r.snapshot.gameId) })}>Abrir o jogo</button>}
+            {r.kind === 'comment' && r.status === 'aberta' && (
+              <button className="btn ghost small danger-text" onClick={() => askThen(`Apagar o comentário da denúncia nº ${r.number}`, 'Decisão (quem denunciou vai ler)', 'Apagar', async (t) => {
+                // Com "r" no fim, a denúncia é da resposta do criador. Se já foi apagado, segue para a decisão.
+                await (r.target.endsWith('r') ? request('game.comment.reply', { id: r.target.slice(0, -1), text: '' }) : request('game.comment.delete', { id: r.target }))
+                  .catch((e: Error) => { if (e.message !== 'Comentário não encontrado') throw e; });
+                await request('admin.report.decide', { number: r.number, status: 'resolvida', decision: t });
+              }, 'Comentário apagado.')}>Apagar comentário</button>
+            )}
             {r.status === 'aberta' && <>
               <button className="btn primary small" onClick={() => decide(r, 'resolvida')}>Resolver</button>
               <button className="btn ghost small" onClick={() => decide(r, 'rejeitada')}>Não procede</button>

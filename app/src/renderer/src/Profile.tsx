@@ -124,7 +124,7 @@ function OwnerKick({ s, user, busy, run }: { s: State; user: User; busy: boolean
   if (!group || group.ownerId !== s.me!.id || !group.members.some((m) => m.id === user.id)) return null;
   return (
     <>
-      {sure && <div className="muted small">O convite do grupo também muda, para a pessoa não voltar pelo link antigo.</div>}
+      {sure && <div className="muted small">{group.gameId ? 'A pessoa não consegue mais entrar. Para deixar voltar: menu do grupo, "Pessoas removidas".' : 'O convite do grupo também muda, para a pessoa não voltar pelo link antigo.'}</div>}
       <button className="btn danger wide" disabled={busy} onClick={() => (sure ? void run('group.kick', { groupId: group.id, userId: user.id }) : setSure(true))}>
         {sure ? `Confirmar: remover de "${group.name}"` : `Remover do grupo "${group.name}"`}
       </button>

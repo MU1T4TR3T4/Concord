@@ -62,6 +62,7 @@ export function PrivacidadeTexto() {
         <li>Seu usuário, o nome que os amigos veem e a senha (guardada embaralhada: ninguém consegue ler).</li>
         <li>A foto, os sons, os jogos e os mapas que você envia.</li>
         <li>Suas mensagens, amigos, grupos, bloqueios e denúncias.</li>
+        <li>As notas e os comentários que você faz nos jogos.</li>
         <li>A conversa por texto dos servidores de jogo, só enquanto o servidor está aberto. Se alguém denunciar, o que a pessoa denunciada escreveu fica guardado com a denúncia.</li>
         <li>Quais jogos você abriu nos últimos 8 dias, para contar os mais jogados. Ninguém vê quem jogou o quê. Depois fica só o número total de cada jogo.</li>
         <li>Os minutos de chamada e de tela de hoje e de ontem, por causa do limite diário.</li>
@@ -80,6 +81,8 @@ export function PrivacidadeTexto() {
       <ul>
         <li>Suas mensagens: só quem está na conversa, no grupo ou no mesmo servidor de jogo.</li>
         <li>Em um servidor de jogo, quem está na partida vê o seu nome, foto e personagem.</li>
+        <li>Seus comentários nos jogos, com o seu nome e a sua nota: todo mundo que pode abrir a página do jogo, até quem não tem conta.</li>
+        <li>Na comunidade de um jogo, que é um grupo aberto: qualquer pessoa com conta pode entrar e ler as mensagens.</li>
         <li>O admin não vê conversas privadas. Uma mensagem só chega a ele se alguém a denunciar.</li>
         <li>O admin vê o que você publicou (jogos e mapas), as denúncias e as punições.</li>
         <li>Os jogos rodam isolados e não enxergam a sua conta. Os jogos enviados desde estas regras também não conseguem falar com sites de fora.</li>

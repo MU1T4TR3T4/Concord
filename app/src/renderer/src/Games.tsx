@@ -6,6 +6,7 @@ import {
   type Boneco, type Game, type GameStats, type GameVisibility, type State, type User, takeWantsPublish } from './store';
 import { Back, Icon } from './ui';
 import { GameFeed } from './Feed';
+import { Avaliacoes } from './Avaliacoes';
 import { GameUpload } from './Envio';
 import { shrinkImage } from './preparo';
 import { ReportModal } from './Safety';
@@ -582,6 +583,8 @@ function GamePage({ s, gameId }: { s: State; gameId: string }) {
             {!game.builtin && <><dt>Tamanho</dt><dd>{(game.size / 1e6).toFixed(1)} MB · versão {game.version}</dd></>}
           </dl>
         </section>
+
+        <Avaliacoes key={game.id} game={game} />
 
         {game.mapas && <MapsSection s={s} game={game} />}
 

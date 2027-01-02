@@ -49,6 +49,8 @@ export interface Group {
   name: string;
   ownerId: string;
   inviteCode: string;
+  /** Comunidade aberta de um jogo: o id dele. Vazio nos grupos comuns. */
+  gameId?: string | null;
   channels: Channel[];
   members: User[];
 }
@@ -220,6 +222,8 @@ export interface State {
   pendingInvite: string | null;
   /** Link de um jogo aberto antes de entrar na conta: a página dele abre logo depois. */
   pendingGame: string | null;
+  /** Jogo cuja comunidade a pessoa quis abrir antes de ter conta: a pergunta aparece logo depois de entrar. */
+  pendingCommunity: string | null;
   /** Pessoas que eu bloqueei: as mensagens delas ficam escondidas e a voz, muda. */
   blocked: string[];
   /** Avisos do admin que eu ainda não li. */
@@ -301,6 +305,14 @@ function inviteFromUrl(): string | null {
 // ---- link direto para a página de um jogo: /?jogo=<id> (web) ou concord://jogo/<id> (computador)
 
 const GAME_LINK_KEY = 'concord.jogo';
+const COMMUNITY_KEY = 'concord.comunidade';
+
+/** Guarda (ou esquece, com null) a comunidade para abrir depois do cadastro. Resiste a recarregar a página. */
+export function setPendingCommunity(gameId: string | null): void {
+  if (gameId) sessionStorage.setItem(COMMUNITY_KEY, gameId);
+  else sessionStorage.removeItem(COMMUNITY_KEY);
+  set({ pendingCommunity: gameId });
+}
 
 /** Acha o id de jogo em um link (ou null se não for link de jogo). */
 export function parseGameLink(text: string | null | undefined): string | null {
@@ -404,6 +416,7 @@ const initial: State = {
   mobileMain: false,
   pendingInvite: inviteFromUrl(),
   pendingGame: gameFromUrl(),
+  pendingCommunity: sessionStorage.getItem(COMMUNITY_KEY),
   blocked: [],
   warnings: [],
   adminAlerts: 0,
@@ -802,8 +815,8 @@ export const resendRegister = (id: string) => postJson('/api/register/resend', {
 export const forgotPassword = (email: string) => postJson('/api/recover/email', { email });
 export const resetByEmail = (email: string, codigo: string, nova: string) => authCall('/api/recover/email/confirm', { email, codigo, nova });
 /** O que o cadastro pede neste servidor. */
-/** Por jogo: quantas pessoas na semana, desde sempre e em partida agora. */
-export type GameStats = Record<string, { semana: number; total: number; agora: number }>;
+/** Por jogo: pessoas na semana, desde sempre e em partida agora; média e quantidade de notas; pontos no ranking da semana (0 = fora). */
+export type GameStats = Record<string, { semana: number; total: number; agora: number; media?: number; votos?: number; pontos?: number }>;
 export interface Vitrine { games: Game[]; stats: GameStats }
 
 /** Os jogos públicos, para quem ainda não tem conta. */
@@ -811,6 +824,49 @@ export async function vitrine(): Promise<Vitrine> {
   const res = await fetch(`${SERVER_URL}/api/vitrine`);
   if (!res.ok) throw new Error('Sem resposta');
   return res.json();
+}
+
+export interface GameComment {
+  id: number;
+  autor: string;
+  /** null para quem está sem conta. */
+  autorId: string | null;
+  foto: number | null;
+  /** Nota que o autor deu ao jogo (0 = não deu). */
+  nota: number;
+  tipo: 'elogio' | 'critica' | 'bug' | null;
+  texto: string;
+  em: number;
+  meu: boolean;
+  resposta: string | null;
+  respostaEm: number | null;
+}
+export interface GameReviews {
+  media: number;
+  votos: number;
+  minhaNota: number;
+  /** A minha nota foi dada nesta semana, então vale no ranking. */
+  notaDaSemana: boolean;
+  souCriador: boolean;
+  comentarios: GameComment[];
+  mais: boolean;
+  /** groupId só vem para quem já está dentro. */
+  grupo: { nome: string; membros: number; groupId: string | null } | null;
+  podeCriarGrupo: boolean;
+}
+
+/** Nota, comentários e comunidade de um jogo. Sem conta, pela página aberta; com conta, pela conexão. */
+export async function gameReviews(gameId: string, before = 0): Promise<GameReviews> {
+  if (state.me) return request<GameReviews>('game.reviews', { gameId, before });
+  const res = await fetch(`${SERVER_URL}/api/vitrine/avaliacoes?${new URLSearchParams({ jogo: gameId, antes: String(before) })}`);
+  if (!res.ok) throw new Error('Não consegui carregar os comentários.');
+  return res.json();
+}
+
+/** Entra na comunidade do jogo e abre o grupo (a lista de grupos chega por evento, um instante depois). */
+export async function joinCommunity(gameId: string): Promise<void> {
+  const { groupId } = await request<{ groupId: string }>('game.group.join', { gameId });
+  setTimeout(() => openGroup(groupId), 150);
 }
 
 export async function visitorPlayed(gameId: string): Promise<void> {
@@ -832,7 +888,7 @@ function signOutLocal(reason: string | null = null): void {
   const old = ws;
   ws = null;
   old?.close();
-  state = { ...initial, status: 'signed-out', settings: state.settings, volumes: state.volumes, update: state.update, appVersion: state.appVersion, pendingInvite: state.pendingInvite, pendingGame: state.pendingGame, authError: reason };
+  state = { ...initial, status: 'signed-out', settings: state.settings, volumes: state.volumes, update: state.update, appVersion: state.appVersion, pendingInvite: state.pendingInvite, pendingGame: state.pendingGame, pendingCommunity: state.pendingCommunity, authError: reason };
   for (const l of listeners) l();
 }
 
@@ -1102,7 +1158,7 @@ export const appealGame = (gameId: string, text: string) => request<{ number: nu
 
 // ------------------------------------------------------------------ denúncia, bloqueio e avisos
 
-export type ReportKind = 'game' | 'user' | 'message' | 'map';
+export type ReportKind = 'game' | 'user' | 'message' | 'map' | 'comment';
 export const REPORT_REASONS: [string, string][] = [
   ['crianca', 'Envolve criança ou adolescente'], ['sexual', 'Conteúdo sexual'], ['odio', 'Ódio ou ameaça'],
   ['violencia', 'Violência real'], ['golpe', 'Golpe, vírus ou roubo de conta'], ['direitos', 'Cópia de obra de outra pessoa'],

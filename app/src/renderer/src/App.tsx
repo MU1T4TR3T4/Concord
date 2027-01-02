@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 're
 import {
   patch,
   clearInvite,
+  joinCommunity,
+  setPendingCommunity,
   inviteInfo,
   inviteLink,
   parseInvite,
@@ -61,7 +63,7 @@ export function App() {
   const site = !window.concord && !window.ConcordNative;
   if (s.status === 'signed-out') {
     if (site && !auth && !s.pendingInvite && !s.authError) return <><Visita onAuth={setAuth} />{gate}</>;
-    return <><AuthScreen key={auth ?? ''} start={auth ?? 'login'} onBack={site ? () => { clearInvite(); patch({ authError: null }); setAuth(null); } : undefined} />{gate}</>;
+    return <><AuthScreen key={auth ?? ''} start={auth ?? 'login'} onBack={site ? () => { clearInvite(); setPendingCommunity(null); patch({ authError: null }); setAuth(null); } : undefined} />{gate}</>;
   }
   if (!s.me) return <><div className="splash">Conectando ao Concord…</div>{gate}</>;
 
@@ -93,6 +95,7 @@ export function App() {
       {settings && <SettingsModal s={s} onClose={() => setSettings(false)} />}
       {s.profileUserId && <ProfileModal key={s.profileUserId} s={s} userId={s.profileUserId} />}
       {s.pendingInvite && s.status === 'ready' && <InviteModal code={s.pendingInvite} s={s} />}
+      {s.pendingCommunity && !s.pendingInvite && s.status === 'ready' && <CommunityModal key={s.pendingCommunity} gameId={s.pendingCommunity} s={s} />}
       <WarningsModal s={s} />
       <LimiteModal s={s} />
       <TermsGate s={s} />
@@ -358,6 +361,57 @@ function InviteModal({ code, s }: { code: string; s: State }) {
   );
 }
 
+/** Quem tocou em "Entrar na comunidade do jogo" sem conta: pergunta de novo, agora já dentro. */
+function CommunityModal({ gameId, s }: { gameId: string; s: State }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const game = s.games.find((g) => g.id === gameId);
+  const close = () => setPendingCommunity(null);
+  const enter = () => {
+    setBusy(true);
+    joinCommunity(gameId).then(close).catch((e: Error) => { setError(e.message); setBusy(false); });
+  };
+  return (
+    <div className="overlay">
+      <div className="modal">
+        <h2>Entrar na comunidade{game ? ` de ${game.name}` : ' do jogo'}?</h2>
+        <p className="muted">É um grupo aberto: quem está nele vê o seu nome e quando você está online. Você pode sair quando quiser.</p>
+        {error && <div className="error">{error}</div>}
+        <div className="modal-actions">
+          <button className="btn ghost" onClick={close}>Agora não</button>
+          {!error && <button className="btn primary" disabled={busy} onClick={enter}>Entrar</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Comunidade de um jogo: quem o dono removeu, com a opção de deixar voltar. */
+function BansModal({ group, onClose }: { group: Group; onClose: () => void }) {
+  const [list, setList] = useState<{ id: string; username: string; displayName: string }[] | null>(null);
+  const [error, setError] = useState('');
+  const load = () => request('group.bans', { groupId: group.id }).then(setList).catch((e: Error) => setError(e.message));
+  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal">
+        <h2>Pessoas removidas</h2>
+        {error && <div className="error">{error}</div>}
+        {list?.length === 0 && <p className="muted">Ninguém foi removido.</p>}
+        <div className="bans">
+          {list?.map((u) => (
+            <div className="safety-row" key={u.id}>
+              <span className="grow ellipsis">{u.displayName} <span className="muted">@{u.username}</span></span>
+              <button className="btn ghost small" onClick={() => void request('group.unban', { groupId: group.id, userId: u.id }).then(load).catch((e: Error) => setError(e.message))}>Deixar voltar</button>
+            </div>
+          ))}
+        </div>
+        <div className="modal-actions"><button className="btn primary" onClick={onClose}>Fechar</button></div>
+      </div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ barra de grupos
 
 function Rail({ s, ask }: { s: State; ask: Ask }) {
@@ -536,6 +590,10 @@ function GroupSidebar({ s, group, ask }: { s: State; group: Group; ask: Ask }) {
     setTimeout(() => setCopied(''), 1500);
   };
   const owner = group.ownerId === s.me!.id;
+  /** Comunidade de um jogo: aberta a todos, então só o dono cria salas. */
+  const canCreate = owner || !group.gameId;
+  const game = group.gameId ? s.games.find((g) => g.id === group.gameId) : undefined;
+  const [bans, setBans] = useState(false);
   const view = s.view as { channelId?: string };
   const nameOf = (id: string) => group.members.find((m) => m.id === id)?.displayName ?? 'Alguém';
 
@@ -583,6 +641,9 @@ function GroupSidebar({ s, group, ask }: { s: State; group: Group; ask: Ask }) {
                 onSubmit: (v) => request('group.rename', { groupId: group.id, name: v.name }),
               }); }}><Icon name="edit" /> Renomear grupo</button>
             )}
+            {owner && group.gameId && (
+              <button onClick={() => { setMenu(false); setBans(true); }}><Icon name="users" /> Pessoas removidas</button>
+            )}
             {owner ? (
               <button className="danger" onClick={() => { setMenu(false); ask({
                 title: 'Apagar grupo?', text: `"${group.name}" e todas as mensagens serão apagados para todos. Não dá para desfazer.`,
@@ -597,9 +658,15 @@ function GroupSidebar({ s, group, ask }: { s: State; group: Group; ask: Ask }) {
           </div>
         )}
       </header>
+      {bans && <BansModal group={group} onClose={() => setBans(false)} />}
       <div className="side-scroll">
+        {game && (
+          <button className="row" onClick={() => setView({ kind: 'games', gameId: game.id })}>
+            <Icon name="game" /> <span className="grow ellipsis">Página do jogo</span>
+          </button>
+        )}
         <div className="section">Texto
-          <button className="mini" title="Nova sala de texto" onClick={() => newChannel('text')}><Icon name="plus" size={15} /></button>
+          {canCreate && <button className="mini" title="Nova sala de texto" onClick={() => newChannel('text')}><Icon name="plus" size={15} /></button>}
         </div>
         {group.channels.filter((c) => c.type === 'text').map((c) => (
           <button key={c.id} className={`row${view.channelId === c.id ? ' active' : ''}`}
@@ -611,7 +678,7 @@ function GroupSidebar({ s, group, ask }: { s: State; group: Group; ask: Ask }) {
         ))}
 
         <div className="section">Voz
-          <button className="mini" title="Nova sala de voz" onClick={() => newChannel('voice')}><Icon name="plus" size={15} /></button>
+          {canCreate && <button className="mini" title="Nova sala de voz" onClick={() => newChannel('voice')}><Icon name="plus" size={15} /></button>}
         </div>
         {group.channels.filter((c) => c.type === 'voice').map((c) => (
           <div key={c.id}>
@@ -645,7 +712,7 @@ function GroupMain({ s, group }: { s: State; group: Group }) {
   const channel = group.channels.find((c) => c.id === view.channelId);
   if (!channel) return <div className="splash">Escolha uma sala ao lado.</div>;
   if (channel.type === 'voice') return <VoiceStage s={s} group={group} channel={channel} />;
-  return <Chat s={s} channelId={channel.id} title={channel.name} icon="hash" placeholder={`Mensagem em #${channel.name}`} />;
+  return <Chat s={s} channelId={channel.id} title={channel.name} icon="hash" placeholder={`Mensagem em #${channel.name}`} semChamar={Boolean(group.gameId)} />;
 }
 
 function Members({ s, group }: { s: State; group: Group }) {
@@ -671,7 +738,7 @@ function Members({ s, group }: { s: State; group: Group }) {
 
 // ------------------------------------------------------------------ chat
 
-function Chat({ s, channelId, title, icon, placeholder }: { s: State; channelId: string; title: string; icon: string; placeholder: string }) {
+function Chat({ s, channelId, title, icon, placeholder, semChamar }: { s: State; channelId: string; title: string; icon: string; placeholder: string; semChamar?: boolean }) {
   const messages = s.messages[channelId];
   const [reporting, setReporting] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<Record<string, true>>({});
@@ -757,8 +824,8 @@ function Chat({ s, channelId, title, icon, placeholder }: { s: State; channelId:
       {reporting && <ReportModal kind="message" targetId={reporting} label="mensagem" onClose={() => setReporting(null)} />}
       <form className="composer" onSubmit={send}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} maxLength={2000} />
-        <button type="button" className="nudge-btn" onClick={() => void nudge()}
-          title="Chamar a atenção: treme a tela e toca um alarme em quem está nesta conversa">📳</button>
+        {!semChamar && <button type="button" className="nudge-btn" onClick={() => void nudge()}
+          title="Chamar a atenção: treme a tela e toca um alarme em quem está nesta conversa">📳</button>}
       </form>
     </>
   );

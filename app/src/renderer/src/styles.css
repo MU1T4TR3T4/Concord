@@ -780,3 +780,42 @@ button.admin-row:hover { border-color: var(--accent-soft); }
 .visita .game-hero { aspect-ratio: auto; height: min(50vh, 56vw); }
 .visita .game-hero img { object-fit: cover; object-position: 50% 25%; }
 .game-hero { flex-shrink: 0; }
+
+/* ---------- avaliações e comunidade do jogo ---------- */
+.comunidade { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 16px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 20%, var(--bg-2)); color: var(--accent-soft); }
+.comunidade > .grow { flex: 1 1 220px; color: var(--text); }
+.comunidade h2, .avaliacoes h2 { font-size: 17px; }
+.avaliacoes { background: var(--bg-2); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.estrelas { color: var(--warn); letter-spacing: 1px; white-space: nowrap; }
+.estrelas i { font-style: normal; color: var(--bg-4); }
+.nota-geral { display: flex; align-items: center; gap: 12px; }
+.nota-geral b { font-size: 38px; line-height: 1; font-weight: 800; }
+.game-nota { color: var(--warn); }
+.avaliar-convite { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 14px; border-radius: 10px; background: var(--bg-3); }
+.avaliar-convite .grow { flex: 1 1 200px; }
+.dar-nota { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.dar-estrelas { display: flex; }
+.dar-estrelas button { width: 42px; height: 44px; font-size: 30px; line-height: 1; color: var(--bg-4); }
+.dar-estrelas button.on, .dar-estrelas:hover button:not(:disabled) { color: var(--warn); }
+.dar-estrelas button:hover ~ button { color: var(--bg-4) !important; }
+.dar-estrelas button:focus-visible { outline: 2px solid var(--accent-soft); border-radius: 8px; }
+.comentar { display: flex; flex-direction: column; gap: 8px; }
+.comentar textarea { width: 100%; resize: vertical; font: inherit; color: var(--text); background: var(--bg-0); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; outline: none; }
+.comentar textarea:focus { border-color: var(--accent-soft); }
+.comentar-pe { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.comentario { display: flex; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.comentario p { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; line-height: 1.5; margin-top: 3px; }
+.comentario-topo { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
+.comentario-topo time { font-size: 12px; }
+.comentario-topo b { overflow-wrap: anywhere; }
+.tag.tipo-elogio { color: var(--ok); } .tag.tipo-critica { color: var(--warn); } .tag.tipo-bug { color: var(--danger); }
+.tag.criador { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.resposta { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--bg-3); }
+.comentario-acoes { display: flex; gap: 0 14px; flex-wrap: wrap; }
+.comentario-acoes button { padding: 6px 0; color: var(--muted); font-size: 12.5px; }
+.comentario-acoes button:hover { color: var(--text); }
+.bans { display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow-y: auto; }
+@media (max-width: 560px) {
+  .comunidade .btn { width: 100%; }
+  .comentario-acoes button { padding: 9px 0; }
+}
